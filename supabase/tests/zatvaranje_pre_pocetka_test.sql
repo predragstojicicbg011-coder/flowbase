@@ -3,7 +3,8 @@
 -- Run in ONE transaction that is rolled back, with the migration (begin/commit
 -- stripped) in front when the database lacks it:
 --   begin; \i <migration>; \i supabase/tests/zatvaranje_pre_pocetka_test.sql; rollback;
--- Fixtures only (company "Test firma (TEST-PB)", users 5a7f1000...10f1-10f6,
+-- Fixtures only (companies "Test firma (TEST-PB)" A and "Test firma B (TEST-PB)",
+-- users 5a7f1000...10f1-10f6,
 -- invented PIBs, numbers and figures, e-mails @primer.rs), always rolled back.
 -- Run as the database owner. Ends with ALL TESTS PASSED.
 --
@@ -26,18 +27,24 @@
 --   A9 purchase P1 'PB 2026 1'  1200 RSD: the same bill number as A1
 --   A10 purchase P1 'PB-2026-10' 70 CHF
 --   A11 purchase, no PIB at all 'PB-2026-16' 30 RSD: nobody's, P0's neither
+--   A9 carries a proposal (proposal_invoice_ids non-empty): has_proposal.
+--   A2 is a credit note: booked when asked directly, never offered (R11).
 -- Inbox (sef_inbox):
 --   Q1 purchase P1 'PB-2026-11' ignored, 450 RSD, issued 05.10.2026, restored once before
 --   Q2 purchase P1 'PB-2026-12' WAITING (pending): not a candidate
 --   Q3 sales    P2 'IZL-PB-13'  ignored, 700 RSD, issued 06.10.2026
 --   Q4 purchase P1 'PB-2026-14' ignored but Cancelled: not offered
+--   Q5 purchase P1 'PB-ODB-17'  ignored credit note: not offered (R11)
+-- Company B (R10), the same supplier PIB as P1; f4 has no access to B:
+--   B1 archive purchase 'PB-2026-1' 1200 RSD (A1's number), B2 archive 'PB-B-2' 200 RSD,
+--   QB inbox purchase 'PB-2026-11' ignored 450 RSD (Q1's number).
 
 \set ON_ERROR_STOP on
 set local timezone = 'UTC';
 
 do $$
 declare
-  v_co uuid; v_p1 uuid; v_p2 uuid; v_p3 uuid; v_p0 uuid;
+  v_co uuid; v_co2 uuid; v_p1 uuid; v_p2 uuid; v_p3 uuid; v_p0 uuid;
 begin
   insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
   select x.id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', x.email, now(), now()
@@ -56,6 +63,7 @@ begin
     ('5a7f1000-0000-4000-8000-0000000010f6', 'Test Asistent 2',    'pb-test-f6@primer.rs', 'administrative_assistant');
 
   insert into public.companies (name, country, currency) values ('Test firma (TEST-PB)', 'Srbija', 'RSD') returning id into v_co;
+  insert into public.companies (name, country, currency) values ('Test firma B (TEST-PB)', 'Srbija', 'RSD') returning id into v_co2;
   update public.profiles set company_access = array[v_co::text] where id = '5a7f1000-0000-4000-8000-0000000010f4';
   update public.profiles set company_access = '{}' where id = '5a7f1000-0000-4000-8000-0000000010f6';
   insert into public.partners (name, tax_id, type) values ('Test dobavljač 1 (TEST-PB)', 'RS900000301', 'supplier') returning id into v_p1;
@@ -64,6 +72,7 @@ begin
   insert into public.partners (name, tax_id, type) values ('Test dobavljač bez PIB-a (TEST-PB)', null, 'supplier') returning id into v_p0;
 
   perform set_config('pb.co', v_co::text, true);
+  perform set_config('pb.co2', v_co2::text, true);
   perform set_config('pb.p1', v_p1::text, true);
   perform set_config('pb.p2', v_p2::text, true);
   perform set_config('pb.p3', v_p3::text, true);
@@ -82,7 +91,10 @@ begin
     (v_co, 'purchase', -9408, 'PB-2026-8',  'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-21', '2026-10-21 08:00+00', null,         null, 'RSD', 'Approved'),
     (v_co, 'purchase', -9409, 'PB 2026 1',  'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-22', '2026-10-22 08:00+00', null,         1200, 'RSD', 'Approved'),
     (v_co, 'purchase', -9410, 'PB-2026-10', 'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-23', '2026-10-23 08:00+00', null,           70, 'CHF', 'Approved'),
-    (v_co, 'purchase', -9415, 'PB-2026-16', 'Invoice',    'Bez PIB-a',        null,          '2026-10-24', '2026-10-24 08:00+00', null,           30, 'RSD', 'Approved');
+    (v_co, 'purchase', -9415, 'PB-2026-16', 'Invoice',    'Bez PIB-a',        null,          '2026-10-24', '2026-10-24 08:00+00', null,           30, 'RSD', 'Approved'),
+    (v_co2, 'purchase', -9501, 'PB-2026-1', 'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-15', '2026-10-15 08:00+00', null,         1200, 'RSD', 'Approved'),
+    (v_co2, 'purchase', -9502, 'PB-B-2',    'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-20', '2026-10-20 08:00+00', null,          200, 'RSD', 'Approved');
+  update public.sef_archive set proposal_invoice_ids = array[gen_random_uuid()] where company_id = v_co and sef_invoice_id = -9409;
 
   insert into public.sef_inbox (company_id, direction, sef_invoice_id, overview_json, supplier_vat_number, customer_vat_number,
                                 document_number, document_type, issue_date, sent_date, delivery_date, due_date, amount, currency,
@@ -91,7 +103,9 @@ begin
     (v_co, 'purchase', -9411, '{}', '900000301', null,        'PB-2026-11', 'Invoice', '2026-10-05', '2026-10-05 08:00+00', '2026-10-05', '2026-11-04', 450, 'RSD', 'Seen',      'ignored', now(), 'Promet pre početka knjiga', '2026-11-20 10:00+00'),
     (v_co, 'purchase', -9412, '{}', '900000301', null,        'PB-2026-12', 'Invoice', '2026-10-07', '2026-10-07 08:00+00', '2026-10-07', null,         80, 'RSD', 'Seen',      'pending', null, null, null),
     (v_co, 'sales',    -9413, '{}', null,        '900000302', 'IZL-PB-13',  'Invoice', '2026-10-06', '2026-10-06 08:00+00', '2026-10-06', null,        700, 'RSD', 'Sent',      'ignored', now(), 'Promet pre početka knjiga', null),
-    (v_co, 'purchase', -9414, '{}', '900000301', null,        'PB-2026-14', 'Invoice', '2026-10-08', '2026-10-08 08:00+00', '2026-10-08', null,         90, 'RSD', 'Cancelled', 'ignored', now(), 'Promet pre početka knjiga', null);
+    (v_co, 'purchase', -9414, '{}', '900000301', null,        'PB-2026-14', 'Invoice', '2026-10-08', '2026-10-08 08:00+00', '2026-10-08', null,         90, 'RSD', 'Cancelled', 'ignored', now(), 'Promet pre početka knjiga', null),
+    (v_co, 'purchase', -9416, '{}', '900000301', null,        'PB-ODB-17',  'CreditNote', '2026-10-09', '2026-10-09 08:00+00', '2026-10-09', null,      50, 'RSD', 'Seen',      'ignored', now(), 'Promet pre početka knjiga', null),
+    (v_co2, 'purchase', -9511, '{}', '900000301', null,       'PB-2026-11', 'Invoice', '2026-10-05', '2026-10-05 08:00+00', '2026-10-05', null,        450, 'RSD', 'Seen',      'ignored', now(), 'Promet pre početka knjiga', null);
 
   insert into public.job_config (key, value, note) values ('books_start', '2026-11-01', 'test')
     on conflict (key) do update set value = excluded.value;
@@ -128,31 +142,53 @@ language sql as $$
   select id from public.sef_inbox where company_id = current_setting('pb.co')::uuid and sef_invoice_id = p_sef
 $$;
 
--- The booking call, as text.
+-- The archive row of a SEF id in company B.
+create function pg_temp.pb_arch2(p_sef bigint) returns uuid
+language sql as $$
+  select id from public.sef_archive where company_id = current_setting('pb.co2')::uuid and sef_invoice_id = p_sef
+$$;
+
+create function pg_temp.pb_inbox2(p_sef bigint) returns uuid
+language sql as $$
+  select id from public.sef_inbox where company_id = current_setting('pb.co2')::uuid and sef_invoice_id = p_sef
+$$;
+
+-- The booking call, as text, for the statement of company p_co ('co' = A, 'co2' = B).
+create function pg_temp.pb_book_in(p_co text, p_source text, p_id uuid, p_partner text, p_rsd numeric, p_eur numeric, p_rate numeric, p_eur_rate numeric) returns text
+language sql as $$
+  select format('select public.book_pre_books_invoice(%L, %L, %L, %L, %s, %s, %s, %s)::text',
+                current_setting('pb.' || p_co), p_source, p_id, current_setting('pb.' || p_partner), p_rsd, p_eur, p_rate, p_eur_rate)
+$$;
+
+-- The same for company A's statement.
 create function pg_temp.pb_book(p_source text, p_id uuid, p_partner text, p_rsd numeric, p_eur numeric, p_rate numeric, p_eur_rate numeric) returns text
 language sql as $$
-  select format('select public.book_pre_books_invoice(%L, %L, %L, %s, %s, %s, %s)::text',
-                p_source, p_id, current_setting('pb.' || p_partner), p_rsd, p_eur, p_rate, p_eur_rate)
+  select pg_temp.pb_book_in('co', p_source, p_id, p_partner, p_rsd, p_eur, p_rate, p_eur_rate)
 $$;
 
--- What the candidates are, as "source:number" in the function's order.
-create function pg_temp.pb_cands(p_user text, p_partner text, p_direction text) returns text
+-- What the candidates are for company p_co, as "source:number" in the function's order.
+create function pg_temp.pb_cands_in(p_co text, p_user text, p_partner text, p_direction text) returns text
 language sql as $$
   select pg_temp.pb_as(p_user, format(
-    'select coalesce(string_agg(source || '':'' || coalesce(document_number, ''-''), '','' order by ord), '''') from public.pre_books_candidates(%L, %L) with ordinality as c(source, source_id, document_number, document_type, issue_date, amount, currency, sef_status, ord)',
-    current_setting('pb.' || p_partner), p_direction))
+    'select coalesce(string_agg(source || '':'' || coalesce(document_number, ''-''), '','' order by ord), '''') from public.pre_books_candidates(%L, %L, %L) with ordinality as c(source, source_id, document_number, document_type, issue_date, amount, currency, sef_status, has_proposal, ord)',
+    current_setting('pb.' || p_co), current_setting('pb.' || p_partner), p_direction))
 $$;
 
--- One candidate row, as the assistant (f4) sees it.
+create function pg_temp.pb_cands(p_user text, p_partner text, p_direction text) returns text
+language sql as $$
+  select pg_temp.pb_cands_in('co', p_user, p_partner, p_direction)
+$$;
+
+-- One candidate row of company A, as the assistant (f4) sees it.
 create type pg_temp.pb_cand as (source text, source_id uuid, document_number text, document_type text,
-                                issue_date date, amount numeric, currency text, sef_status text);
+                                issue_date date, amount numeric, currency text, sef_status text, has_proposal boolean);
 create function pg_temp.pb_cand_row(p_partner text, p_direction text, p_number text) returns pg_temp.pb_cand
 language plpgsql as $$
 declare a text;
 begin
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', format(
-    'select row(c.*)::text from public.pre_books_candidates(%L, %L) c where c.document_number = %L',
-    current_setting('pb.' || p_partner), p_direction, p_number));
+    'select row(c.*)::text from public.pre_books_candidates(%L, %L, %L) c where c.document_number = %L',
+    current_setting('pb.co'), current_setting('pb.' || p_partner), p_direction, p_number));
   assert split_part(a, '|', 1) = '00000', 'candidate row: ' || a;
   return nullif(substr(a, 8), '')::pg_temp.pb_cand;
 end $$;
@@ -162,9 +198,9 @@ end $$;
 do $$
 declare a text; who text;
 begin
-  assert not has_function_privilege('anon', 'public.book_pre_books_invoice(text, uuid, uuid, numeric, numeric, numeric, numeric)', 'execute'), 'anon may book';
-  assert not has_function_privilege('anon', 'public.pre_books_candidates(uuid, text)', 'execute'), 'anon may list';
-  assert has_function_privilege('authenticated', 'public.book_pre_books_invoice(text, uuid, uuid, numeric, numeric, numeric, numeric)', 'execute'), 'authenticated may not book';
+  assert not has_function_privilege('anon', 'public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric)', 'execute'), 'anon may book';
+  assert not has_function_privilege('anon', 'public.pre_books_candidates(uuid, uuid, text)', 'execute'), 'anon may list';
+  assert has_function_privilege('authenticated', 'public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric)', 'execute'), 'authenticated may not book';
 
   -- Not the bookkeepers: the manager, an account with no profile, nobody signed in.
   foreach who in array array['5a7f1000-0000-4000-8000-0000000010f3', '5a7f1000-0000-4000-8000-0000000010f5'] loop
@@ -181,9 +217,20 @@ begin
     get stacked diagnostics a = returned_sqlstate;
   end;
   assert a = '42501', 'owner without a user: ' || a;
-  -- A bookkeeper without access to the invoice's company.
+  -- A bookkeeper without access to the statement's company.
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f6', pg_temp.pb_book('archive', pg_temp.pb_arch(-9401), 'p1', 1200, 10.24, 1, 117.2));
-  assert a = '42501|Nemate pristup firmi kojoj ova faktura sa SEF-a pripada. Ništa nije promenjeno.|', 'assistant without access: ' || a;
+  assert a = '42501|Nemate pristup firmi za koju se faktura knjiži. Ništa nije promenjeno.|', 'assistant without access: ' || a;
+  -- R10: company A's assistant names company B: no access; names A for B's row: another company's invoice.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book_in('co2', 'archive', pg_temp.pb_arch2(-9501), 'p1', 1200, 10.24, 1, 117.2));
+  assert a = '42501|Nemate pristup firmi za koju se faktura knjiži. Ništa nije promenjeno.|', 'A assistant, company B: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book('archive', pg_temp.pb_arch2(-9501), 'p1', 1200, 10.24, 1, 117.2));
+  assert a = 'SEFPB|Ova faktura sa SEF-a pripada drugoj firmi, a ne firmi ovog izvoda. Ništa nije promenjeno.|', 'B1 on A statement: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book('ignored', pg_temp.pb_inbox2(-9511), 'p1', 450, 3.84, 1, 117.2));
+  assert a = 'SEFPB|Ova faktura sa SEF-a pripada drugoj firmi, a ne firmi ovog izvoda. Ništa nije promenjeno.|', 'QB on A statement: ' || a;
+  -- Even the administrator, who sees every company, cannot book B's row on A's statement.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f1', pg_temp.pb_book('archive', pg_temp.pb_arch2(-9501), 'p1', 1200, 10.24, 1, 117.2));
+  assert a = 'SEFPB|Ova faktura sa SEF-a pripada drugoj firmi, a ne firmi ovog izvoda. Ništa nije promenjeno.|', 'admin, B1 on A statement: ' || a;
+  assert pg_temp.pb_arch2(-9501) is not null and (select state from public.sef_inbox where id = pg_temp.pb_inbox2(-9511)) = 'ignored', 'B rows changed';
 
   assert pg_temp.pb_arch(-9401) is not null, 'A1 left the archive on a refusal';
   assert not exists (select 1 from public.invoices where company_id = current_setting('pb.co')::uuid), 'a refusal booked something';
@@ -196,9 +243,15 @@ do $$
 declare a text; r pg_temp.pb_cand;
 begin
   -- Newest issue date first: archive and ignored rows of P1's PIB, purchase.
-  -- Not A4 (Storno), A7 (another PIB), Q2 (waiting), Q4 (Cancelled).
+  -- Not A2 and Q5 (credit notes, R11), A4 (Storno), A7 (another PIB), Q2 (waiting),
+  -- Q4 (Cancelled), nor company B's B1, B2 and QB (R10) of the same PIB.
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'purchase');
-  assert a = '00000||archive:PB-2026-10,archive:PB 2026 1,archive:PB-2026-5,archive:PB-2026-8,archive:PB-ODB-2,archive:PB-2026-1,ignored:PB-2026-11,archive:PB-2026-6', 'P1 purchase: ' || a;
+  assert a = '00000||archive:PB-2026-10,archive:PB 2026 1,archive:PB-2026-5,archive:PB-2026-8,archive:PB-2026-1,ignored:PB-2026-11,archive:PB-2026-6', 'P1 purchase: ' || a;
+  -- Company B's statement: B's rows only, for someone with access to B; nothing for A's assistant.
+  a := pg_temp.pb_cands_in('co2', '5a7f1000-0000-4000-8000-0000000010f1', 'p1', 'purchase');
+  assert a = '00000||archive:PB-B-2,archive:PB-2026-1,ignored:PB-2026-11', 'B for the administrator: ' || a;
+  a := pg_temp.pb_cands_in('co2', '5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'purchase');
+  assert a = '00000||', 'B for A assistant: ' || a;
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p2', 'sales');
   assert a = '00000||archive:IZL-PB-3,ignored:IZL-PB-13', 'P2 sales: ' || a;
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'sales');
@@ -209,20 +262,24 @@ begin
   assert a = '00000||', 'partner without PIB: ' || a;
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'nešto');
   assert a = '00000||', 'unknown direction: ' || a;
-  -- Not a member: nothing. A member without the company: the inbox only (it is read by members).
+  -- Not a member, or a member without access to the company: nothing at all.
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f5', 'p1', 'purchase');
   assert a = '00000||', 'no profile: ' || a;
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f3', 'p1', 'purchase');
-  assert a = '00000||ignored:PB-2026-11', 'manager without access: ' || a;
+  assert a = '00000||', 'manager without access: ' || a;
+  a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f6', 'p1', 'purchase');
+  assert a = '00000||', 'assistant without access: ' || a;
 
   -- The columns: the date the invoice will carry, the currency (none is RSD), SEF's own amount and type.
   r := pg_temp.pb_cand_row('p1', 'purchase', 'PB-2026-5');
   assert r.source = 'archive' and r.source_id = pg_temp.pb_arch(-9405) and r.issue_date = '2026-10-21'
-     and r.currency = 'RSD' and r.amount = 100 and r.document_type = 'Invoice' and r.sef_status = 'Seen', 'A5 columns: ' || row_to_json(r)::text;
-  r := pg_temp.pb_cand_row('p1', 'purchase', 'PB-ODB-2');
-  assert r.amount = 300 and r.document_type = 'CreditNote' and r.issue_date = '2026-10-16', 'A2 columns: ' || row_to_json(r)::text;
+     and r.currency = 'RSD' and r.amount = 100 and r.document_type = 'Invoice' and r.sef_status = 'Seen'
+     and r.has_proposal = false, 'A5 columns: ' || row_to_json(r)::text;
+  r := pg_temp.pb_cand_row('p1', 'purchase', 'PB 2026 1');
+  assert r.source_id = pg_temp.pb_arch(-9409) and r.has_proposal = true, 'A9 has a proposal: ' || row_to_json(r)::text;
   r := pg_temp.pb_cand_row('p1', 'purchase', 'PB-2026-11');
-  assert r.source = 'ignored' and r.source_id = pg_temp.pb_inbox(-9411) and r.issue_date = '2026-10-05', 'Q1 columns: ' || row_to_json(r)::text;
+  assert r.source = 'ignored' and r.source_id = pg_temp.pb_inbox(-9411) and r.issue_date = '2026-10-05'
+     and r.has_proposal = false, 'Q1 columns: ' || row_to_json(r)::text;
   raise notice '2 ok';
 end $$;
 
@@ -343,8 +400,11 @@ begin
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book('inbox', pg_temp.pb_inbox(-9412), 'p1', 80, 0.68, 1, 117.2));
   assert a = '22023|Izvor mora biti archive ili ignored. Ništa nije promenjeno.|', 'bad source: ' || a;
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', format(
-    'select public.book_pre_books_invoice(''archive'', %L, %L, 60, 0.51, 1, null)::text', pg_temp.pb_arch(-9406), current_setting('pb.p1')));
-  assert a = '22004|Nije rečeno koja faktura sa SEF-a, za kog partnera ili sa kojim iznosima i kursom. Ništa nije promenjeno.|', 'null: ' || a;
+    'select public.book_pre_books_invoice(%L, ''archive'', %L, %L, 60, 0.51, 1, null)::text', current_setting('pb.co'), pg_temp.pb_arch(-9406), current_setting('pb.p1')));
+  assert a = '22004|Nije rečeno za koju firmu, koja faktura sa SEF-a, za kog partnera ili sa kojim iznosima i kursom. Ništa nije promenjeno.|', 'null: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', format(
+    'select public.book_pre_books_invoice(null, ''archive'', %L, %L, 60, 0.51, 1, 117.2)::text', pg_temp.pb_arch(-9406), current_setting('pb.p1')));
+  assert split_part(a, '|', 1) = '22004', 'no company: ' || a;
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book('ignored', pg_temp.pb_inbox(-9412), 'p1', 80, 0.68, 1, 117.2));
   assert a = 'SEFPB|Ova faktura više nije među zanemarenim: već je proknjižena, povezana ili vraćena u red. Ništa nije promenjeno.|', 'waiting row: ' || a;
   a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_book('ignored', pg_temp.pb_arch(-9406), 'p1', 60, 0.51, 1, 117.2));
@@ -422,7 +482,7 @@ end $$;
 -- ══ 7. What is in the books now ═══════════════════════════════════════════
 
 do $$
-declare n int;
+declare n int; a text;
 begin
   -- Every booked invoice is an opening invoice with no P&L, unpaid, tagged.
   select count(*) into n from public.invoices
@@ -437,6 +497,13 @@ begin
   -- Left in the archive: A4 (Storno), A7 (another PIB), A8 (no amount), A9 (duplicate), A10 (CHF), A11 (no PIB).
   assert (select string_agg(sef_invoice_id::text, ',' order by sef_invoice_id desc) from public.sef_archive
            where company_id = current_setting('pb.co')::uuid) = '-9404,-9407,-9408,-9409,-9410,-9415', 'archive left';
+  -- Company B's statement books B's row in company B (R10), beside A's own PB-2026-1.
+  assert pg_temp.pb_arch2(-9501) is not null and pg_temp.pb_arch2(-9502) is not null, 'B archive touched by A';
+  assert (select state from public.sef_inbox where id = pg_temp.pb_inbox2(-9511)) = 'ignored', 'QB touched by A';
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f1', pg_temp.pb_book_in('co2', 'archive', pg_temp.pb_arch2(-9501), 'p1', 1200, 10.24, 1, 117.2));
+  assert split_part(a, '|', 1) = '00000', 'B1 on B statement: ' || a;
+  assert (select company_id from public.invoices where id = split_part(a, '|', 3)::uuid) = current_setting('pb.co2')::uuid, 'B1 not in B';
+  assert (select count(*) from public.invoices where company_id = current_setting('pb.co')::uuid) = 7, 'A count changed';
   raise notice '7 ok';
 end $$;
 

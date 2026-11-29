@@ -30,8 +30,8 @@ function client(answer: { data?: any; error?: any } | Error) {
 }
 
 const cand = (over: Partial<PreBooksCandidate> = {}): PreBooksCandidate => ({
-  source: 'archive', sourceId: 'a-1', documentNumber: 'PB-2026-1', documentType: 'Invoice', isCredit: false,
-  issueDate: '2026-10-15', amount: 1200, currency: 'RSD', sefStatus: 'Approved', ...over,
+  source: 'archive', companyId: 'co-a', sourceId: 'a-1', documentNumber: 'PB-2026-1', documentType: 'Invoice', isCredit: false,
+  issueDate: '2026-10-15', amount: 1200, currency: 'RSD', sefStatus: 'Approved', hasProposal: false, ...over,
 })
 
 const line = (over: Partial<RecognitionRow> = {}): RecognitionRow => ({
@@ -53,36 +53,43 @@ describe('isCreditNote', () => {
 })
 
 describe('loadPreBooksCandidates', () => {
-  it('asks for the partner and the direction', async () => {
+  it('asks for the statement company, the partner and the direction', async () => {
     const c = client({ data: [] })
-    await loadPreBooksCandidates(c, 'p-1', true)
-    await loadPreBooksCandidates(c, 'p-1', false)
+    await loadPreBooksCandidates(c, 'co-a', 'p-1', true)
+    await loadPreBooksCandidates(c, 'co-b', 'p-1', false)
     expect(c.calls).toEqual([
-      { fn: 'pre_books_candidates', args: { p_partner_id: 'p-1', p_direction: 'purchase' } },
-      { fn: 'pre_books_candidates', args: { p_partner_id: 'p-1', p_direction: 'sales' } },
+      { fn: 'pre_books_candidates', args: { p_company_id: 'co-a', p_partner_id: 'p-1', p_direction: 'purchase' } },
+      { fn: 'pre_books_candidates', args: { p_company_id: 'co-b', p_partner_id: 'p-1', p_direction: 'sales' } },
     ])
   })
-  it('asks nothing without a partner', async () => {
+  it('asks nothing without a company or a partner', async () => {
     const c = client({ data: [] })
-    expect(await loadPreBooksCandidates(c, '', true)).toEqual([])
+    expect(await loadPreBooksCandidates(c, 'co-a', '', true)).toEqual([])
+    expect(await loadPreBooksCandidates(c, '', 'p-1', true)).toEqual([])
     expect(c.rpc).not.toHaveBeenCalled()
   })
-  it('reads the rows: a credit note recognised, no currency is RSD, the amount positive, a row with no amount left out', async () => {
+  it('reads the rows: the company kept, the proposal flag, no currency is RSD, the amount positive; no amount or a credit note left out', async () => {
     const c = client({ data: [
-      { source: 'archive', source_id: 'a-1', document_number: 'PB-2026-1', document_type: 'Invoice', issue_date: '2026-10-15', amount: 1200, currency: 'RSD', sef_status: 'Approved' },
-      { source: 'ignored', source_id: 'q-1', document_number: 'PB-ODB-2', document_type: 'CreditNote', issue_date: '2026-10-16', amount: '-300.00', currency: null, sef_status: 'Seen' },
-      { source: 'archive', source_id: 'a-8', document_number: 'PB-2026-8', document_type: 'Invoice', issue_date: '2026-10-21', amount: null, currency: 'RSD', sef_status: 'Approved' },
+      { source: 'archive', source_id: 'a-1', document_number: 'PB-2026-1', document_type: 'Invoice', issue_date: '2026-10-15', amount: 1200, currency: 'RSD', sef_status: 'Approved', has_proposal: false },
+      { source: 'ignored', source_id: 'q-1', document_number: 'PB-2026-11', document_type: 'Invoice', issue_date: '2026-10-05', amount: '450.00', currency: null, sef_status: 'Seen', has_proposal: false },
+      { source: 'archive', source_id: 'a-9', document_number: 'PB 2026 1', document_type: 'Invoice', issue_date: '2026-10-22', amount: 1200, currency: 'RSD', sef_status: 'Approved', has_proposal: true },
+      { source: 'archive', source_id: 'a-2', document_number: 'PB-ODB-2', document_type: 'CreditNote', issue_date: '2026-10-16', amount: 300, currency: 'RSD', sef_status: 'Approved', has_proposal: false },
+      { source: 'archive', source_id: 'a-8', document_number: 'PB-2026-8', document_type: 'Invoice', issue_date: '2026-10-21', amount: null, currency: 'RSD', sef_status: 'Approved', has_proposal: false },
       { source: 'nešto', source_id: 'x', amount: 5 },
     ] })
-    expect(await loadPreBooksCandidates(c, 'p-1', true)).toEqual([
+    expect(await loadPreBooksCandidates(c, 'co-a', 'p-1', true)).toEqual([
       cand(),
-      { source: 'ignored', sourceId: 'q-1', documentNumber: 'PB-ODB-2', documentType: 'CreditNote', isCredit: true,
-        issueDate: '2026-10-16', amount: 300, currency: 'RSD', sefStatus: 'Seen' },
+      cand({ source: 'ignored', sourceId: 'q-1', documentNumber: 'PB-2026-11', issueDate: '2026-10-05', amount: 450, sefStatus: 'Seen' }),
+      cand({ sourceId: 'a-9', documentNumber: 'PB 2026 1', issueDate: '2026-10-22', hasProposal: true }),
     ])
   })
+  it('says the proposal warning', () => {
+    expect(PRE_BOOKS_TEXT.proposalWarning).toBe(
+      'Za ovu fakturu postoji predlog povezivanja sa fakturom iz početnog stanja — proverite pre zatvaranja.')
+  })
   it('throws the database refusal word for word, and a Serbian line when the server is silent', async () => {
-    await expect(loadPreBooksCandidates(client({ error: { message: 'Poruka baze.' } }), 'p-1', true)).rejects.toThrow('Poruka baze.')
-    await expect(loadPreBooksCandidates(client(new Error('network')), 'p-1', true)).rejects.toThrow(PRE_BOOKS_TEXT.serverSilent)
+    await expect(loadPreBooksCandidates(client({ error: { message: 'Poruka baze.' } }), 'co-a', 'p-1', true)).rejects.toThrow('Poruka baze.')
+    await expect(loadPreBooksCandidates(client(new Error('network')), 'co-a', 'p-1', true)).rejects.toThrow(PRE_BOOKS_TEXT.serverSilent)
   })
 })
 
@@ -93,13 +100,18 @@ describe('bookPreBooks', () => {
     amount_eur: currency === 'EUR' ? amount : Math.round((amount / 117.3) * 100) / 100,
   })) as any
 
+  it('books in the company the candidate was loaded for', async () => {
+    const c = client({ data: 'inv-b' })
+    await bookPreBooks(c, cand({ companyId: 'co-b' }), 'p-1', booker())
+    expect(c.calls[0].args.p_company_id).toBe('co-b')
+  })
   it('books at the invoice date in its currency and sends the four book columns', async () => {
     const c = client({ data: 'inv-1' })
     const b = booker()
     expect(await bookPreBooks(c, cand(), 'p-1', b)).toBe('inv-1')
     expect(b).toHaveBeenCalledWith(1200, 'RSD', '2026-10-15')
     expect(c.calls).toEqual([{ fn: 'book_pre_books_invoice', args: {
-      p_source: 'archive', p_source_id: 'a-1', p_partner_id: 'p-1',
+      p_company_id: 'co-a', p_source: 'archive', p_source_id: 'a-1', p_partner_id: 'p-1',
       p_amount_rsd: 1200, p_amount_eur: 10.23, p_exchange_rate: 1, p_eur_rate: 117.3,
     } }])
   })
@@ -154,12 +166,12 @@ describe('matchPreBooks', () => {
     const a = cand()
     expect(matchPreBooks(line(), [a, cand({ sourceId: 'a-2', documentNumber: 'PB-2026-2', amount: 50 })])).toBe(a)
   })
-  it('reads the number as the database key: letters and digits, lower case, separators gone', () => {
+  it('reads the number by its key: letters and digits, lower case, separators gone', () => {
     const a = cand({ documentNumber: 'pb/2026 1' })
     expect(matchPreBooks(line({ description: 'uplata PB-2026-1' }), [a])).toBe(a)
     expect(matchPreBooks(line({ description: '', reference: '97 PB20261' }), [a])).toBe(a)
   })
-  it('keeps Serbian letters in the key, as invoice_number_key does', () => {
+  it('keeps Serbian letters in the number key (the TS key; the database key may drop them under a C ctype)', () => {
     const a = cand({ documentNumber: 'RAČ-ŠĐ-15' })
     expect(matchPreBooks(line({ description: 'po računu rač šđ 15' }), [a])).toBe(a)
     // Without the letters it is another number.

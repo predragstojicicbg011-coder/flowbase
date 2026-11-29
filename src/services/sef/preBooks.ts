@@ -9,13 +9,16 @@
 // so on the partner card the two net to zero.
 //
 // The database does the deciding (migration 20261130110000):
-//   * `pre_books_candidates(partner, direction)` lists what may be closed:
-//     archive rows of the partner's PIB and ignored inbox rows of that PIB and
-//     direction, never a voided one; invoker, so RLS applies;
-//   * `book_pre_books_invoice(source, id, partner, rsd, eur, rate, eur rate)`
-//     books it, for the bookkeepers with access to the company, and refuses in
-//     Serbian whatever does not fit (already booked, voided, another PIB, a
-//     closed month, figures that are not the amount at the rate).
+//   * `pre_books_candidates(company, partner, direction)` lists what may be
+//     closed: archive rows of the statement's company and the partner's PIB,
+//     and ignored inbox rows of that company, PIB and direction; never a voided
+//     one, never a credit note (a payment never closes one); invoker, so RLS
+//     applies, and only for someone with access to the company;
+//   * `book_pre_books_invoice(company, source, id, partner, rsd, eur, rate,
+//     eur rate)` books it, for the bookkeepers with access to the company, and
+//     refuses in Serbian whatever does not fit (another company's invoice,
+//     already booked, voided, another PIB, a closed month, figures that are
+//     not the amount at the rate).
 // This file computes the book figures the way the statement does (`makeBooker`:
 // NBS rates of the invoice's own date, never a guessed rate), and recognises a
 // statement line that names one of these invoices.
@@ -29,6 +32,8 @@ export type PreBooksSource = 'archive' | 'ignored'
 /** One SEF invoice from before books start that a statement line may close. */
 export interface PreBooksCandidate {
   source: PreBooksSource
+  /** The statement's company the candidate was loaded for; the booking is in it. */
+  companyId: string
   /** `sef_archive.id` or `sef_inbox.id`. */
   sourceId: string
   documentNumber: string | null
@@ -43,6 +48,8 @@ export interface PreBooksCandidate {
   /** 'RSD' when SEF says none. */
   currency: string
   sefStatus: string | null
+  /** An archive row with a proposal to link it to an opening invoice: warn before closing (PRE_BOOKS_TEXT.proposalWarning). */
+  hasProposal: boolean
 }
 
 /** The minimum of a Supabase client this uses; loosely typed, as tests mock it. */
@@ -58,6 +65,7 @@ export const PRE_BOOKS_TEXT = {
   noDate: 'Faktura sa SEF-a nema datum izdavanja, pa ne može da se proknjiži. Ništa nije promenjeno.',
   noAmount: 'Faktura sa SEF-a nema iznos, pa ne može da se proknjiži. Ništa nije promenjeno.',
   notBooked: 'Faktura nije proknjižena: server nije vratio novu fakturu. Pokušajte ponovo.',
+  proposalWarning: 'Za ovu fakturu postoji predlog povezivanja sa fakturom iz početnog stanja — proverite pre zatvaranja.',
 } as const
 
 /** SEF names a credit note as a word ('CreditNote') or as the UBL code: the matcher's rule. */
@@ -68,13 +76,14 @@ export function isCreditNote(documentType: string | null | undefined): boolean {
 
 const ISO = /^\d{4}-\d{2}-\d{2}/
 
-function toCandidate(r: any): PreBooksCandidate | null {
+function toCandidate(r: any, companyId: string): PreBooksCandidate | null {
   const source = r?.source === 'archive' || r?.source === 'ignored' ? r.source as PreBooksSource : null
   const amount = Number(r?.amount)
   if (!source || !r?.source_id || r?.amount === null || r?.amount === undefined || !Number.isFinite(amount)) return null
   const issue = typeof r.issue_date === 'string' && ISO.test(r.issue_date) ? r.issue_date.slice(0, 10) : null
   return {
     source,
+    companyId,
     sourceId: String(r.source_id),
     documentNumber: r.document_number ?? null,
     documentType: r.document_type ?? null,
@@ -83,30 +92,33 @@ function toCandidate(r: any): PreBooksCandidate | null {
     amount: Math.abs(amount),
     currency: (String(r.currency || '').trim().toUpperCase()) || 'RSD',
     sefStatus: r.sef_status ?? null,
+    hasProposal: r.has_proposal === true,
   }
 }
 
 /**
- * The SEF invoices from before books start that a line of this partner and
- * direction may close, newest first. A row without an amount is left out: it
- * could not be booked. Throws the database's message on a refusal.
+ * The SEF invoices from before books start that a line of this company,
+ * partner and direction may close, newest first. A row without an amount is
+ * left out (it could not be booked), and so is a credit note, should one ever
+ * come back (a payment never closes one). Throws the database's message on a
+ * refusal.
  */
 export async function loadPreBooksCandidates(
-  client: PreBooksClient, partnerId: string, isExpense: boolean,
+  client: PreBooksClient, companyId: string, partnerId: string, isExpense: boolean,
 ): Promise<PreBooksCandidate[]> {
-  if (!partnerId) return []
+  if (!companyId || !partnerId) return []
   let res: { data: any; error: any }
   try {
     res = await client.rpc('pre_books_candidates', {
-      p_partner_id: partnerId, p_direction: isExpense ? 'purchase' : 'sales',
+      p_company_id: companyId, p_partner_id: partnerId, p_direction: isExpense ? 'purchase' : 'sales',
     })
   } catch {
     throw new Error(PRE_BOOKS_TEXT.serverSilent)
   }
   if (res.error) throw new Error(res.error.message || PRE_BOOKS_TEXT.serverSilent)
   return (Array.isArray(res.data) ? res.data : [])
-    .map(toCandidate)
-    .filter((c: PreBooksCandidate | null): c is PreBooksCandidate => c !== null)
+    .map((r: any) => toCandidate(r, companyId))
+    .filter((c: PreBooksCandidate | null): c is PreBooksCandidate => c !== null && !c.isCredit)
 }
 
 /** The same as the statement's `makeBooker`: NBS rates per date, fetched once, never guessed. */
@@ -124,7 +136,8 @@ export function nbsBooker(): BookAtDate {
 }
 
 /**
- * Books the candidate as a late opening-balance invoice of the partner and
+ * Books the candidate as a late opening-balance invoice of the partner, in
+ * the company it was loaded for (`candidate.companyId`), and
  * returns the new invoice's id; the caller then links the payment to it as to
  * any invoice. The book figures are the amount (negative for a credit note) at
  * the NBS rates of the invoice's own date, through `bookDate` (pass the
@@ -143,6 +156,7 @@ export async function bookPreBooks(
   let res: { data: any; error: any }
   try {
     res = await client.rpc('book_pre_books_invoice', {
+      p_company_id: candidate.companyId,
       p_source: candidate.source,
       p_source_id: candidate.sourceId,
       p_partner_id: partnerId,
@@ -167,9 +181,9 @@ const NOISE = 1e-9
 /**
  * The one candidate a statement line names, or null.
  *
- * Named: the candidate's number key (`invoice_number_key`: letters and digits,
- * lower case; at least three characters and one digit, so a short number is
- * never found by chance) is in the key of the line's description and
+ * Named: the candidate's number key (`invoiceNumberKey`: letters and digits,
+ * Serbian letters kept, lower case; at least three characters and one digit,
+ * so a short number is never found by chance) is in the key of the line's description and
  * reference, AND it owes the line's amount (|amount| within 0.01) in the
  * line's currency. A credit note is never closed by a payment. Two or more
  * such candidates: null, as nothing is guessed.

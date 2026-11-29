@@ -22,17 +22,23 @@
 -- row moves into `sef_inbox` as `imported` (the same move as an accepted
 -- proposal) and leaves the archive; an ignored inbox row becomes `imported`.
 --
--- 1. `pre_books_candidates(partner, direction)`: what a statement line of that
---    partner and direction may close besides its regular open invoices. Archive
---    rows whose PIB is the partner's (digits only, as the matcher compares),
---    and ignored inbox rows of that PIB and direction. A voided SEF invoice
---    (Cancelled, Storno, Rejected: the list `sef_inbox_mark_imported` uses) is
---    not offered: nobody owes it. INVOKER, so the caller's row security
---    applies (the archive is read by company access, the inbox by members).
+-- 1. `pre_books_candidates(company, partner, direction)`: what a statement
+--    line of that company, partner and direction may close besides its regular
+--    open invoices. Archive rows OF THAT COMPANY whose PIB is the partner's
+--    (digits only, as the matcher compares), and ignored inbox rows of that
+--    company, PIB and direction (ruling R10: two companies may share a
+--    supplier, and one company's statement never sees the other's invoices).
+--    Only for a member with access to the company. Not offered: a voided SEF
+--    invoice (Cancelled, Storno, Rejected: the list `sef_inbox_mark_imported`
+--    uses), since nobody owes it, and a credit note (ruling R11), since a
+--    payment never closes one. `has_proposal` says an archive row carries a
+--    proposal to link it with an opening invoice, so the screen can warn
+--    before closing it. INVOKER, so the caller's row security applies too.
 --
--- 2. `book_pre_books_invoice(source, id, partner, rsd, eur, rate, eur rate)`:
---    the booking. DEFINER, for the bookkeepers (`can_write_books()`) with
---    access to the invoice's company. The invoice:
+-- 2. `book_pre_books_invoice(company, source, id, partner, rsd, eur, rate,
+--    eur rate)`: the booking. DEFINER, for the bookkeepers
+--    (`can_write_books()`) with access to the statement's company; a SEF row
+--    of another company is refused (R10). The invoice:
 --      type          expense for a purchase invoice, revenue for a sales one
 --      number, partner, company  the SEF row's (the partner must carry the
 --                    row's PIB)
@@ -79,7 +85,7 @@ begin;
 
 -- ── 1. What a statement line may close from before books start ─────────────
 
-create or replace function public.pre_books_candidates(p_partner_id uuid, p_direction text)
+create or replace function public.pre_books_candidates(p_company_id uuid, p_partner_id uuid, p_direction text)
 returns table (
   source          text,
   source_id       uuid,
@@ -88,7 +94,8 @@ returns table (
   issue_date      date,
   amount          numeric,
   currency        text,
-  sef_status      text)
+  sef_status      text,
+  has_proposal    boolean)
 language sql
 stable
 set search_path = public, pg_temp
@@ -103,37 +110,45 @@ as $$
          coalesce(a.issue_date, (a.sent_date at time zone 'Europe/Belgrade')::date),
          a.amount,
          coalesce(nullif(upper(btrim(coalesce(a.currency, ''))), ''), 'RSD'),
-         a.sef_status
+         a.sef_status,
+         cardinality(a.proposal_invoice_ids) > 0
     from public.sef_archive a
     join pa on pa.vat is not null
-   where public.is_member()
+   where public.is_member() and public.has_company_access(p_company_id)
+     and a.company_id = p_company_id
      and a.direction = p_direction
      and regexp_replace(coalesce(a.partner_vat_number, ''), '\D', '', 'g') = pa.vat
      and lower(coalesce(a.sef_status, '')) not in ('cancelled', 'storno', 'rejected')
+     -- A payment never closes a credit note (R11); the matcher's rule.
+     and not (coalesce(a.document_type, '') ~* 'credit' or btrim(coalesce(a.document_type, '')) = '381')
   union all
   select 'ignored'::text, s.id, s.document_number, s.document_type,
          coalesce(s.issue_date, (s.sent_date at time zone 'Europe/Belgrade')::date),
          s.amount,
          coalesce(nullif(upper(btrim(coalesce(s.currency, ''))), ''), 'RSD'),
-         s.sef_status
+         s.sef_status,
+         false
     from public.sef_inbox s
     join pa on pa.vat is not null
-   where public.is_member()
+   where public.is_member() and public.has_company_access(p_company_id)
+     and s.company_id = p_company_id
      and s.direction = p_direction
      and s.state = 'ignored'
      and s.imported_invoice_id is null
      and regexp_replace(coalesce(case when s.direction = 'sales' then s.customer_vat_number
                                       else s.supplier_vat_number end, ''), '\D', '', 'g') = pa.vat
      and lower(coalesce(s.sef_status, '')) not in ('cancelled', 'storno', 'rejected')
+     and not (coalesce(s.document_type, '') ~* 'credit' or btrim(coalesce(s.document_type, '')) = '381')
    order by 5 desc nulls last, 3 nulls last, 2
 $$;
 
-revoke all on function public.pre_books_candidates(uuid, text) from public, anon;
-grant execute on function public.pre_books_candidates(uuid, text) to authenticated;
+revoke all on function public.pre_books_candidates(uuid, uuid, text) from public, anon;
+grant execute on function public.pre_books_candidates(uuid, uuid, text) to authenticated;
 
 -- ── 2. Booking it as a late opening-balance invoice ───────────────────────
 
 create or replace function public.book_pre_books_invoice(
+  p_company_id    uuid,
   p_source        text,
   p_source_id     uuid,
   p_partner_id    uuid,
@@ -170,10 +185,14 @@ begin
     raise exception using errcode = 'insufficient_privilege',
       message = 'Samo administrator, vlasnik ili administrativni asistent može da proknjiži fakturu sa SEF-a iz perioda pre početka knjiga. Ništa nije promenjeno.';
   end if;
-  if p_source is null or p_source_id is null or p_partner_id is null
+  if p_company_id is null or p_source is null or p_source_id is null or p_partner_id is null
      or p_amount_rsd is null or p_amount_eur is null or p_exchange_rate is null or p_eur_rate is null then
     raise exception using errcode = 'null_value_not_allowed',
-      message = 'Nije rečeno koja faktura sa SEF-a, za kog partnera ili sa kojim iznosima i kursom. Ništa nije promenjeno.';
+      message = 'Nije rečeno za koju firmu, koja faktura sa SEF-a, za kog partnera ili sa kojim iznosima i kursom. Ništa nije promenjeno.';
+  end if;
+  if not coalesce(public.has_company_access(p_company_id), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Nemate pristup firmi za koju se faktura knjiži. Ništa nije promenjeno.';
   end if;
 
   if p_source = 'archive' then
@@ -209,9 +228,10 @@ begin
       message = 'Izvor mora biti archive ili ignored. Ništa nije promenjeno.';
   end if;
 
-  if not coalesce(public.has_company_access(v_company), false) then
-    raise exception using errcode = 'insufficient_privilege',
-      message = 'Nemate pristup firmi kojoj ova faktura sa SEF-a pripada. Ništa nije promenjeno.';
+  -- R10: only the statement's own company's SEF invoices.
+  if v_company is distinct from p_company_id then
+    raise exception using errcode = 'SEFPB',
+      message = 'Ova faktura sa SEF-a pripada drugoj firmi, a ne firmi ovog izvoda. Ništa nije promenjeno.';
   end if;
 
   if lower(coalesce(v_status, '')) in ('cancelled', 'storno', 'rejected') then
@@ -308,15 +328,15 @@ begin
   return v_invoice;
 end $$;
 
-revoke all on function public.book_pre_books_invoice(text, uuid, uuid, numeric, numeric, numeric, numeric) from public, anon;
-grant execute on function public.book_pre_books_invoice(text, uuid, uuid, numeric, numeric, numeric, numeric) to authenticated;
+revoke all on function public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric) from public, anon;
+grant execute on function public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric) to authenticated;
 
 -- ── 3. Checks ───────────────────────────────────────────────────────────────
 
 do $$
 declare
-  v_book text := 'public.book_pre_books_invoice(text, uuid, uuid, numeric, numeric, numeric, numeric)';
-  v_cand text := 'public.pre_books_candidates(uuid, text)';
+  v_book text := 'public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric)';
+  v_cand text := 'public.pre_books_candidates(uuid, uuid, text)';
   v_def  boolean;
   v_conf text[];
   v_src  text;
@@ -326,8 +346,9 @@ begin
     raise exception '% is not security definer with search_path public, pg_temp -- rolling back', v_book;
   end if;
   if v_src not like '%if not coalesce(public.can_write_books(), false) then%'
-     or v_src not like '%if not coalesce(public.has_company_access(v_company), false) then%' then
-    raise exception '% does not ask can_write_books() and has_company_access() -- rolling back', v_book;
+     or v_src not like '%if not coalesce(public.has_company_access(p_company_id), false) then%'
+     or v_src not like '%if v_company is distinct from p_company_id then%' then
+    raise exception '% does not ask can_write_books(), has_company_access() and the company of the source -- rolling back', v_book;
   end if;
   if v_src not like '%''unpaid'', false, true, array[''Početno stanje — dodato iz izvoda'']%' then
     raise exception '% does not book unpaid, without P&L, as opening balance, with the tag -- rolling back', v_book;
@@ -340,8 +361,14 @@ begin
   if v_def or not ('search_path=public, pg_temp' = any (coalesce(v_conf, '{}'::text[]))) then
     raise exception '% must be invoker with search_path public, pg_temp -- rolling back', v_cand;
   end if;
-  if (length(v_src) - length(replace(v_src, 'where public.is_member()', ''))) / length('where public.is_member()') <> 2 then
-    raise exception '% does not ask is_member() in both branches -- rolling back', v_cand;
+  if (length(v_src) - length(replace(v_src, 'where public.is_member() and public.has_company_access(p_company_id)', '')))
+     / length('where public.is_member() and public.has_company_access(p_company_id)') <> 2
+     or (length(v_src) - length(replace(v_src, '_id = p_company_id', ''))) / length('_id = p_company_id') <> 2 then
+    raise exception '% does not ask is_member(), company access and the company in both branches -- rolling back', v_cand;
+  end if;
+  if (length(v_src) - length(replace(v_src, '_type, '''') ~* ''credit'' or btrim(coalesce(', '')))
+     / length('_type, '''') ~* ''credit'' or btrim(coalesce(') <> 2 then
+    raise exception '% does not leave credit notes out of both branches -- rolling back', v_cand;
   end if;
 
   if has_function_privilege('anon', v_book, 'execute') or has_function_privilege('anon', v_cand, 'execute') then
