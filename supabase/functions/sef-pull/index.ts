@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { linkOpening } from './linkOpening.ts'
 
 // ─── Reading the post without opening it ────────────────────────────────────
 //
@@ -239,6 +240,10 @@ Deno.serve(async (req) => {
     const inserted = m.inserted ?? 0
     const skipped = m.skipped ?? 0
 
+    // The merge worked: invoices that are an opening-balance invoice are linked
+    // now. Whatever this answers, the pass stays complete.
+    const linked = await linkOpening(supabase, extra.company_id)
+
     const closed = await close({
       status: 'complete',
       transactions: seen,
@@ -251,6 +256,7 @@ Deno.serve(async (req) => {
     return json({
       provider: 'sef', status: 'complete',
       seen, inserted, skipped,
+      ...linked,
       from: w.date_from, to: w.date_to,
       ...closed,
     })

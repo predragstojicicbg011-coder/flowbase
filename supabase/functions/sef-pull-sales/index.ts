@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { linkOpening } from './linkOpening.ts'
 import {
   PULLED_STATUSES, MAX_NEW_PER_PASS, isVoided, idsUrl, readIds, readStatus, readChanges,
   headerFromUbl, slimXml, ublPdfAttachments, salesPdfPath, salesAttachmentPath,
@@ -236,6 +237,7 @@ Deno.serve(async (req) => {
 
     // ── 3. NEW INVOICES: STATUS, DOCUMENT, PDF ────────────────────────────
     let inserted = 0
+    let upserted = 0
     const problems: string[] = []
     for (const id of toFetch) {
       if (Date.now() - startedAt > PASS_BUDGET_MS) { more = true; break }
@@ -275,6 +277,7 @@ Deno.serve(async (req) => {
       })
       if (upErr) throw new Error(`the inbox refused the row: ${upErr.message}`)
       const m = Array.isArray(merged) ? merged[0] : merged
+      upserted++
 
       const { data: row, error: rowErr } = await supabase.from('sef_inbox').select('id')
         .eq('company_id', companyId).eq('direction', 'sales').eq('sef_invoice_id', id).maybeSingle()
@@ -417,6 +420,10 @@ Deno.serve(async (req) => {
       refreshed = Number(n ?? 0)
     }
 
+    // At least one row was stored: invoices that are an opening-balance invoice
+    // are linked now. Whatever this answers, the pass stays complete.
+    const linked = upserted > 0 ? await linkOpening(supabase, companyId) : {}
+
     const closed = await close({
       status: 'complete',
       transactions: listed.size,
@@ -427,6 +434,7 @@ Deno.serve(async (req) => {
     return json({
       provider: PROVIDER, status: 'complete',
       listed: listed.size, inserted, refreshed, more,
+      ...linked,
       from: w.date_from, to: w.date_to,
       ...(problems.length ? { problems: problems.length } : {}),
       ...closed,
