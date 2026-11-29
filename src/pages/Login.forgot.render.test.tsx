@@ -26,7 +26,7 @@ const db = () => (jest.requireMock('../supabase') as any).__db
 beforeEach(() => { db().resets = []; db().signIns = []; db().answer = null })
 
 const NEW_SENTENCES = [
-  'Promenite lozinku', 'Pošalji link', 'Nazad na prijavu',
+  'Nova lozinka', 'Pošalji link', 'Nazad na prijavu',
   'Unesite email adresu kojom se prijavljujete.',
   /link za postavljanje nove lozinke stiže/,
 ]
@@ -35,7 +35,7 @@ const openForgot = () => fireEvent.click(screen.getByRole('button', { name: 'Zab
 const typeEmail = (v: string) => fireEvent.change(screen.getByLabelText('Email adresa'), { target: { value: v } })
 const send = () => fireEvent.click(screen.getByRole('button', { name: 'Pošalji link' }))
 const onItsWay = (email: string) =>
-  `Ako ${email} ima nalog ovde, link za postavljanje nove lozinke stiže na tu adresu. Radi samo jednom; proverite i folder za neželjenu poštu.`
+  `Ako ${email} ima nalog ovde, link za postavljanje nove lozinke stiže na tu adresu. Može da se iskoristi samo jednom; proverite i folder za neželjenu poštu.`
 
 describe('the sign-in screen, as it was', () => {
   it('is the same screen, with only "Zaboravili ste lozinku?" under the form', () => {
@@ -78,7 +78,7 @@ describe('Zaboravili ste lozinku?', () => {
   it('opens the reset form in place of the sign-in form, focused on its heading', () => {
     render(<Login />)
     openForgot()
-    expect(screen.getByRole('heading', { name: 'Promenite lozinku' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Nova lozinka' })).toHaveFocus()
     expect(screen.queryByRole('button', { name: 'Prijavi se' })).toBeNull()
     expect(screen.queryByText('Dobro došli')).toBeNull()
     expect(screen.getByLabelText('Email adresa')).toBeInTheDocument()
@@ -92,7 +92,7 @@ describe('Zaboravili ste lozinku?', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Nazad na prijavu' }))
     expect(screen.getByText('Dobro došli')).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Prijavi se' })).toBeInTheDocument()
-    expect(screen.queryByText('Promenite lozinku')).toBeNull()
+    expect(screen.queryByText('Nova lozinka')).toBeNull()
   })
 
   it.each(['', '   ', 'not-an-address', 'a@b', '@example.test'])('refuses %p itself and asks nothing', v => {

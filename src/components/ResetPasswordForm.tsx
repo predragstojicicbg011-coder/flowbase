@@ -12,7 +12,7 @@ type Said =
   | { kind: 'alert'; text: string }
 
 /**
- * "Promenite lozinku" (reset your password): asks Supabase to mail a link that
+ * "Nova lozinka" (reset your password): asks Supabase to mail a link that
  * brings the person back here to set a new password. Used on the sign-in screen
  * (in place of the sign-in form) and on "Ovaj link ne može da se koristi".
  *
@@ -66,13 +66,13 @@ export default function ResetPasswordForm({ level, focusHeading, initialEmail = 
     <section aria-labelledby="reset-password-heading">
       <Heading id="reset-password-heading" ref={heading} tabIndex={-1}
         style={level === 1 ? { ...styles.heading, marginBottom: '2rem' } : styles.subheading}>
-        Promenite lozinku
+        Nova lozinka
       </Heading>
 
       {said.kind === 'alert' && <div role="alert" style={styles.errorBox}>{said.text}</div>}
       {said.kind === 'sent' && (
         <div role="status" style={styles.statusBox}>
-          Ako {said.email} ima nalog ovde, link za postavljanje nove lozinke stiže na tu adresu. Radi samo jednom; proverite i folder za neželjenu poštu.
+          Ako {said.email} ima nalog ovde, link za postavljanje nove lozinke stiže na tu adresu. Može da se iskoristi samo jednom; proverite i folder za neželjenu poštu.
         </div>
       )}
 

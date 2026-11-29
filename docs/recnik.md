@@ -272,6 +272,10 @@ fajl.
 | Email address / Password | Email adresa / Lozinka |
 | Role / Owner / Manager / Administrative assistant | Uloga / Vlasnik / Menadžer / Administrativni asistent |
 | Invite user | Pozovi korisnika |
+| Full name / Company access | Ime i prezime / Pristup firmama |
+| Send invite / Invite sent | Pošalji poziv / Poziv je poslat |
+| (Supabase's) response, shown verbatim | Supabase je odgovorio: … |
+| Can be used only once (link) | Može da se iskoristi samo jednom |
 | Read only | Samo pregled |
 | Lock / unlock (period) | Zaključaj / otključaj |
 | Active / inactive | Aktivan / neaktivan |
@@ -302,7 +306,7 @@ fajl.
 | Set your password (screen) / Set password (button) | Postavite lozinku / Postavi lozinku |
 | New password / Repeat the new password | Nova lozinka / Ponovite novu lozinku |
 | Forgot your password? | Zaboravili ste lozinku? |
-| Reset your password (heading) / password reset (link) | Promenite lozinku / (link) za promenu lozinke |
+| Reset your password (heading) / password reset (link) | Nova lozinka / (link) za promenu lozinke |
 | Send the link | Pošalji link |
 | Back to sign in | Nazad na prijavu |
 | Sign out (button) | Odjavi se |

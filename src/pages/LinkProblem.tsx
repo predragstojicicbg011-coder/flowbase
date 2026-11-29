@@ -28,9 +28,9 @@ export default function LinkProblem({ description, leave, onLeave }: {
     <AuthFrame>
       <h1 ref={heading} tabIndex={-1} style={{ ...styles.heading, marginBottom: '1rem' }}>Ovaj link ne može da se koristi</h1>
       <p style={styles.text}>
-        Link iz poziva ili za promenu lozinke radi samo jednom i posle nekog vremena ističe. Ovaj nije mogao da se iskoristi: istekao je, već je iskorišćen ili nije potpun.
+        Link iz poziva ili za promenu lozinke može da se iskoristi samo jednom i posle nekog vremena ističe. Ovaj nije mogao da se iskoristi: istekao je, već je iskorišćen ili nije potpun.
       </p>
-      {description && <p style={styles.text}>Odgovor: {description.slice(0, DESCRIPTION_MAX)}</p>}
+      {description && <p style={styles.text}>Supabase je odgovorio: {description.slice(0, DESCRIPTION_MAX)}</p>}
       <p style={styles.text}>
         Ako već imate lozinku, prijavite se. Ako nemate, zatražite novi link ovde ili zamolite osobu koja vas je pozvala da vas ponovo pozove.
       </p>

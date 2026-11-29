@@ -322,7 +322,7 @@ describe('a link supabase-js did NOT turn into a session, signed out', () => {
   it('refused: Ovaj link ne može da se koristi, Nazad na prijavu', async () => {
     const { screen, rtl } = boot(`/${tokenFragment('invite')}`, d => { d.urlLogin = 'refused' })
     await rtl.waitFor(() => expect(screen.getByRole('heading', { name: 'Ovaj link ne može da se koristi' })).toBeInTheDocument())
-    expect(screen.queryByText(/Odgovor:/)).toBeNull()
+    expect(screen.queryByText(/Supabase je odgovorio:/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Dalje' })).toBeNull()
     noTokenInAddress()
     rtl.fireEvent.click(screen.getByRole('button', { name: 'Nazad na prijavu' }))
@@ -420,7 +420,7 @@ describe('an error arrival', () => {
   it('says so with what came back when a code came with it, and the application itself cleans the address', async () => {
     const { screen, rtl } = boot('/#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired')
     expect(await screen.findByRole('heading', { name: 'Ovaj link ne može da se koristi' })).toBeInTheDocument()
-    expect(screen.getByText('Odgovor: Email link is invalid or has expired')).toBeInTheDocument()
+    expect(screen.getByText('Supabase je odgovorio: Email link is invalid or has expired')).toBeInTheDocument()
     expect(window.location.href).toBe('http://localhost/#/')
     expect(flag()).toBeNull()
     rtl.fireEvent.click(screen.getByRole('button', { name: 'Nazad na prijavu' }))
@@ -430,7 +430,7 @@ describe('an error arrival', () => {
   it('shows no description that came without a code', async () => {
     const { screen } = boot('/#error=access_denied&error_description=Something+else')
     expect(await screen.findByRole('heading', { name: 'Ovaj link ne može da se koristi' })).toBeInTheDocument()
-    expect(screen.queryByText(/Odgovor:/)).toBeNull()
+    expect(screen.queryByText(/Supabase je odgovorio:/)).toBeNull()
     noTokenInAddress()
   })
 })
