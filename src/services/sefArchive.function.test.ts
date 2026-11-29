@@ -7,7 +7,8 @@ import {
   NOT_SIGNED_IN, ONLY_ADMINISTRATOR, ONLY_MEMBERS, BOOKS_START_MISSING, PERIOD_EMPTY, SALES_NOT_YET,
   SALES_PDF_NOT_YET, ARCHIVE_BUSY, NO_CREDENTIALS, NO_COMPANY, SEF_KEY_REJECTED, CONFIRM_SEEN,
   CONFIRM_UNKNOWN_STATUS, NOT_IN_ARCHIVE, OTHER_COMPANY, NO_PDF_IN_DOCUMENT, NOTE_ARCHIVE_RENDERING,
-  NOTE_ARCHIVE_ATTACHMENT, NOTE_OPENING_RENDERING,
+  NOTE_ARCHIVE_ATTACHMENT, NOTE_OPENING_RENDERING, ONLY_BOOKKEEPERS_OPEN_NEW, SEF_TIMEOUT_MS,
+  OPENING_PDFS_DEADLINE_MS, OPENING_PDFS_UPLOAD_MARGIN_MS,
 } from '../../supabase/functions/sef-archive/archive'
 
 /**
@@ -47,14 +48,15 @@ const T0 = Date.UTC(2026, 10, 29, 9, 0, 0) // 29.11.2026 09:00 UTC
 
 type Handler = typeof handleSefArchive
 
-interface Caller { id: string; role: string; member: boolean; companies: string[] | 'all' }
+interface Caller { id: string; role: string; member: boolean; books: boolean; companies: string[] | 'all' }
 
 const CALLERS: Record<string, Caller> = {
-  'admin-token': { id: 'u-admin', role: 'administrator', member: true, companies: 'all' },
-  'owner-token': { id: 'u-owner', role: 'owner', member: true, companies: 'all' },
-  'manager-token': { id: 'u-manager', role: 'manager', member: true, companies: [COMPANY] },
-  'outsider-manager-token': { id: 'u-out', role: 'manager', member: true, companies: [OTHER_CO] },
-  'stranger-token': { id: 'u-stranger', role: 'none', member: false, companies: [] },
+  'admin-token': { id: 'u-admin', role: 'administrator', member: true, books: true, companies: 'all' },
+  'owner-token': { id: 'u-owner', role: 'owner', member: true, books: true, companies: 'all' },
+  'assistant-token': { id: 'u-assistant', role: 'administrative_assistant', member: true, books: true, companies: [COMPANY] },
+  'manager-token': { id: 'u-manager', role: 'manager', member: true, books: false, companies: [COMPANY] },
+  'outsider-manager-token': { id: 'u-out', role: 'manager', member: true, books: false, companies: [OTHER_CO] },
+  'stranger-token': { id: 'u-stranger', role: 'none', member: false, books: false, companies: [] },
 }
 
 const b64 = (s: string) => Buffer.from(s, 'latin1').toString('base64')
@@ -104,6 +106,9 @@ interface Stubs {
   uploadError?: (path: string) => string | undefined
   unreadableBody?: boolean
   clockStepMs?: number
+  /** An error for an update of `sef_archive_runs` with this patch, or undefined to let it land. */
+  runsUpdateError?: (patch: any) => string | undefined
+  booksError?: string
 }
 
 interface World {
@@ -121,7 +126,7 @@ interface Run {
   clients: { key: string; token: string | null }[]
   serviceClients: number
   rpcCalls: { name: string; key: string; token: string | null; args: any; serviceClientsBefore: number }[]
-  sefCalls: { url: string; headers: Record<string, string> }[]
+  sefCalls: { url: string; headers: Record<string, string>; at?: number }[]
   order: string[]
   world: World
   sleeps: number[]
@@ -187,6 +192,8 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
         }
         if (!isService) return { data: null, error: { message: `permission denied for table ${table}` } }
         if (st.op === 'update') {
+          const failure = table === 'sef_archive_runs' ? stubs.runsUpdateError?.(st.payload) : undefined
+          if (failure) { run.order.push(`${table}.update:failed`); return { data: null, error: { message: failure } } }
           const hit = matching()
           for (const r of hit) Object.assign(r, st.payload)
           run.order.push(`${table}.update`)
@@ -267,6 +274,10 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
           if (stubs.roleError) return { data: null, error: { message: stubs.roleError } }
           return { data: !!caller && caller.member, error: null }
         }
+        if (name === 'can_write_books') {
+          if (stubs.booksError) return { data: null, error: { message: stubs.booksError } }
+          return { data: !!caller && caller.member && caller.books, error: null }
+        }
         if (name === 'books_start') {
           if (stubs.booksStartError) return { data: null, error: { message: stubs.booksStartError } }
           const answers = isService || (!!caller && caller.member)
@@ -292,7 +303,7 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
   for (const name of stubs.missingEnv ?? []) delete env[name]
 
   const sefFetch = async (url: string, init: { method: string; headers: Record<string, string> }) => {
-    run.sefCalls.push({ url, headers: init.headers })
+    run.sefCalls.push({ url, headers: init.headers, ...(stubs.clockStepMs ? { at: clock - T0 } : {}) })
     run.order.push(`sef:${url.replace(SEF_BASE, '')}`)
     const a = stubs.sef ? stubs.sef(url) : defaultSef(url)
     if (a.throws) throw new Error(a.throws)
@@ -664,6 +675,44 @@ describe('pull', () => {
     expect(r.sefCalls[0].url.startsWith('https://efaktura.mfin.gov.rs/api/publicApi/purchase-invoice/overview?')).toBe(true)
   })
 
+  it('M1: a cursor write that fails is followed by one write that releases the lease alone', async () => {
+    const r = await callFunction(pull(), { runsUpdateError: p => ('month_done' in p ? 'connection lost' : undefined) })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ done: false, cursor_kept: false })
+    expect(r.body.message).toContain('Mesto do kog se stiglo nije zapamćeno (connection lost); sledeći klik ponovo čita ovaj mesec, bez dupliranja.')
+    expect(r.order.filter(s => s.startsWith('sef_archive_runs.update'))).toEqual(['sef_archive_runs.update:failed', 'sef_archive_runs.update'])
+    expect(r.world.runs[0]).toMatchObject({ month_done: null, running_until: null, last_error: 'connection lost' })
+  })
+
+  it('M1: a release that fails is tried once more', async () => {
+    let failures = 0
+    const r = await callFunction(pull(), {
+      sef: () => ({ status: 500, text: 'down' }),
+      runsUpdateError: p => (p.last_error && failures++ === 0 ? 'timeout' : undefined),
+    })
+    expect(r.status).toBe(502)
+    expect(r.order.filter(s => s.startsWith('sef_archive_runs.update'))).toEqual(['sef_archive_runs.update:failed', 'sef_archive_runs.update'])
+    expect(r.world.runs[0]).toMatchObject({ running_until: null, last_error: r.body.error })
+  })
+
+  it('M1: a lease lost to another pass is not touched by a second write', async () => {
+    const runs = [{ company_id: COMPANY, direction: 'purchase', period_from: '2026-01-01', period_to: '2026-10-31', month_done: null, finished_at: null, running_until: null, inserted: 0, refreshed: 0, skipped_in_inbox: 0 }]
+    const stolen = new Date(T0 + 999_000).toISOString()
+    const r = await callFunction(pull(), { runs, duringLink: w => { w.runs[0].running_until = stolen } })
+    // The claim, then the one fenced cursor write that finds no row.
+    expect(r.order.filter(s => s.startsWith('sef_archive_runs.update'))).toEqual(['sef_archive_runs.update', 'sef_archive_runs.update'])
+    expect(r.world.runs[0].running_until).toBe(stolen)
+  })
+
+  it('M2: rows SEF listed with no usable id are reported in the counts and the message', async () => {
+    const r = await callFunction(pull(), { upsertAnswer: { inserted: 1, refreshed: 0, skipped_in_inbox: 0, unreadable: 2, removed_now_in_inbox: 0 } })
+    expect(r.body.unreadable).toBe(2)
+    expect(r.body.message).toBe('Ulazne fakture za 01.2026: novih 1, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Bez upotrebljivog broja fakture na SEF-u, pa nisu upisane: 2. Sledeći prolaz čita 02.2026.')
+    const none = await callFunction(pull())
+    expect(none.body.unreadable).toBe(0)
+    expect(none.body.message).not.toContain('Bez upotrebljivog broja')
+  })
+
   it('never asks SEF for a document during a pull', async () => {
     const r = await callFunction(pull(), { sef: url => (url.includes('overview') ? { body: [overviewRow(1, { Status: 'New' })] } : { status: 500 }) })
     expect(r.sefCalls.every(c => c.url.includes('/purchase-invoice/overview'))).toBe(true)
@@ -687,10 +736,54 @@ describe('pdf on a click', () => {
     const row = archiveRow({ sef_status: 'New' })
     const r = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row] })
     expect(r.status).toBe(200)
-    expect(r.body).toMatchObject({ needsConfirm: true, message: CONFIRM_SEEN })
+    expect(r.body).toMatchObject({ needsConfirm: true, canConfirm: true, message: CONFIRM_SEEN })
     expect(r.body.message).toBe('SEF će ovu fakturu označiti kao viđenu. Nastaviti?')
     expect(r.sefCalls).toEqual([])
     expect(r.serviceClients).toBe(0)
+  })
+
+  it('R7: a manager is told he cannot confirm (canConfirm false), and a confirm from him is refused before any service client', async () => {
+    const row = archiveRow({ sef_status: 'New' })
+    const ask = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], token: 'manager-token' })
+    expect(ask.status).toBe(200)
+    expect(ask.body).toMatchObject({ needsConfirm: true, canConfirm: false, message: ONLY_BOOKKEEPERS_OPEN_NEW })
+    expect(ask.body.message).toBe('Fakturu koja je na SEF-u još nova može da otvori samo ko knjiži, jer je SEF tada označava kao viđenu.')
+    expect(ask.serviceClients).toBe(0)
+    const forced = await callFunction({ action: 'pdf', archiveId: row.id, confirmSeen: true }, { archive: [row], token: 'manager-token' })
+    expect(forced.status).toBe(403)
+    expect(forced.body.error).toBe(ONLY_BOOKKEEPERS_OPEN_NEW)
+    expect(forced.serviceClients).toBe(0)
+    expect(forced.sefCalls).toEqual([])
+    expect(forced.world.uploads).toEqual([])
+    const books = forced.rpcCalls.find(c => c.name === 'can_write_books')!
+    expect(books).toMatchObject({ key: ANON_KEY, token: 'manager-token', serviceClientsBefore: 0 })
+  })
+
+  it('R7: a bookkeeper (administrative assistant) is offered the confirm and the confirmed fetch succeeds', async () => {
+    const row = archiveRow({ sef_status: 'New' })
+    const ask = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], token: 'assistant-token' })
+    expect(ask.body).toMatchObject({ needsConfirm: true, canConfirm: true, message: CONFIRM_SEEN })
+    const ok = await callFunction({ action: 'pdf', archiveId: row.id, confirmSeen: true }, { archive: [row], token: 'assistant-token' })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toMatchObject({ path: `${COMPANY}/7001.pdf`, already_had_it: false })
+    expect(seenNoDocCalls(ok)).toBe(1)
+  })
+
+  it('R7: a manager opens an Approved invoice (is_member is enough there; can_write_books is not asked)', async () => {
+    const row = archiveRow({ sef_status: 'Approved' })
+    const r = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], token: 'manager-token' })
+    expect(r.status).toBe(200)
+    expect(r.body.path).toBe(`${COMPANY}/7001.pdf`)
+    expect(r.rpcCalls.map(c => c.name)).not.toContain('can_write_books')
+  })
+
+  it('R7: a failed can_write_books check refuses, nothing fetched', async () => {
+    const row = archiveRow({ sef_status: 'New' })
+    const r = await callFunction({ action: 'pdf', archiveId: row.id, confirmSeen: true }, { archive: [row], booksError: 'boom' })
+    expect(r.status).toBe(500)
+    expect(r.body.error).toBe('Vaša uloga nije mogla da se proveri, pa ništa nije preuzeto: boom')
+    expect(r.serviceClients).toBe(0)
+    expect(r.sefCalls).toEqual([])
   })
 
   it('ReNotified and an unknown status also ask first; confirmSeen other than true does not count', async () => {
@@ -698,7 +791,7 @@ describe('pdf on a click', () => {
     expect((await callFunction({ action: 'pdf', archiveId: re.id }, { archive: [re] })).body.needsConfirm).toBe(true)
     const unknown = archiveRow({ sef_status: null })
     const u = await callFunction({ action: 'pdf', archiveId: unknown.id, confirmSeen: 'true' }, { archive: [unknown] })
-    expect(u.body).toMatchObject({ needsConfirm: true, message: CONFIRM_UNKNOWN_STATUS })
+    expect(u.body).toMatchObject({ needsConfirm: true, canConfirm: true, message: CONFIRM_UNKNOWN_STATUS })
     expect(u.sefCalls).toEqual([])
   })
 
@@ -861,6 +954,19 @@ describe('opening-pdfs', () => {
     expect(r.world.inbox[0].pdf_path).toBe(`${COMPANY}/8001.pdf`)
   })
 
+  it('M3: a fetch starts only while one more SEF call at its timeout still ends before the deadline', async () => {
+    expect(SEF_TIMEOUT_MS).toBe(60_000)
+    expect(OPENING_PDFS_DEADLINE_MS).toBeLessThanOrEqual(120_000)
+    const inbox = Array.from({ length: MAX_OPENING_PDFS_PER_CALL }, (_, i) => inboxRow(i + 1))
+    const r = await callFunction({ action: 'opening-pdfs' }, { inbox, invoices: INVOICES, clockStepMs: 2000 })
+    expect(r.sefCalls.length).toBeGreaterThan(0)
+    expect(r.sefCalls.length).toBeLessThan(MAX_OPENING_PDFS_PER_CALL)
+    // The check is a few clock reads before the fetch; the margin covers them.
+    for (const c of r.sefCalls) expect(c.at! + SEF_TIMEOUT_MS).toBeLessThanOrEqual(OPENING_PDFS_DEADLINE_MS - OPENING_PDFS_UPLOAD_MARGIN_MS + 5000)
+    expect(r.body.remaining).toBe(MAX_OPENING_PDFS_PER_CALL - r.sefCalls.length)
+    expect(r.body.done).toBe(false)
+  })
+
   it('does not need books start', async () => {
     const r = await callFunction({ action: 'opening-pdfs' }, { booksStart: null, inbox: [inboxRow(1)], invoices: INVOICES })
     expect(r.body.saved).toBe(1)
@@ -871,7 +977,7 @@ describe('opening-pdfs', () => {
 
 describe('index.ts', () => {
   it('only hands the request to archive.ts, with a timeout on every SEF call', () => {
-    expect(INDEX_SOURCE).toContain("import { handleSefArchive } from './archive.ts'")
+    expect(INDEX_SOURCE).toContain("import { handleSefArchive, SEF_TIMEOUT_MS } from './archive.ts'")
     expect(INDEX_SOURCE).toContain('AbortSignal.timeout(SEF_TIMEOUT_MS)')
     expect(INDEX_SOURCE).not.toMatch(/purchase-invoice|integration_credentials|\.rpc\(/)
   })
@@ -911,10 +1017,30 @@ describe('each guard is what a test above depends on', () => {
   })
 
   it('without the confirmation check a New invoice is fetched', async () => {
-    const h = mutant([['!fetchIsQuiet(row.sef_status) && body.confirmSeen !== true', 'false']])
+    const h = mutant([['if (body.confirmSeen !== true) {', 'if (false) {']])
     const row = archiveRow({ sef_status: 'New' })
     const r = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row] }, h)
     expect(seenNoDocCalls(r)).toBe(1)
+  })
+
+  it('R7: without the bookkeeper check a manager turns a New invoice Seen', async () => {
+    const h = mutant([['if (!canConfirm) return refuse(403, ONLY_BOOKKEEPERS_OPEN_NEW)', '']])
+    const row = archiveRow({ sef_status: 'New' })
+    const r = await callFunction({ action: 'pdf', archiveId: row.id, confirmSeen: true }, { archive: [row], token: 'manager-token' }, h)
+    expect(seenNoDocCalls(r)).toBe(1)
+  })
+
+  it('M3: with the old 100 s budget a fetch starts so late that its timeout passes the deadline', async () => {
+    const h = mutant([['deps.now() - startedAt + SEF_TIMEOUT_MS + OPENING_PDFS_UPLOAD_MARGIN_MS > OPENING_PDFS_DEADLINE_MS', 'deps.now() - startedAt > 100_000']])
+    const inbox = Array.from({ length: MAX_OPENING_PDFS_PER_CALL }, (_, i) => inboxRow(i + 1))
+    const r = await callFunction({ action: 'opening-pdfs' }, { inbox, invoices: INVOICES, clockStepMs: 2000 }, h)
+    expect(Math.max(...r.sefCalls.map(c => c.at!)) + SEF_TIMEOUT_MS).toBeGreaterThan(OPENING_PDFS_DEADLINE_MS)
+  })
+
+  it('M1: without the second release a failed cursor write leaves the lease held', async () => {
+    const h = mutant([['if (first.error) await fenced(', 'if (false) await fenced(']])
+    const r = await callFunction(pull(), { runsUpdateError: p => ('month_done' in p ? 'connection lost' : undefined) }, h)
+    expect(r.world.runs[0].running_until).not.toBeNull()
   })
 
   it('without the quiet filter opening-pdfs fetches a New invoice', async () => {

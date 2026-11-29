@@ -49,9 +49,12 @@
 //     src/services/sef/documentPrefetch.ts: seen, approved, rejected,
 //     cancelled, storno). New, ReNotified and unknown are counted as
 //     `skipped_new` and never fetched;
-//   * `pdf` on such an invoice answers `{ needsConfirm: true, message }` unless
-//     the body says `confirmSeen: true`, which the screen sends only after the
-//     person has said yes.
+//   * `pdf` on such an invoice answers `{ needsConfirm: true, canConfirm,
+//     message }` unless the body says `confirmSeen: true`, which the screen
+//     sends only after the person has said yes; and the yes counts only from
+//     someone who keeps the books (`can_write_books()`, asked as the caller,
+//     as sef-fetch-invoice asks it). A member who does not may open only what
+//     SEF has already seen (ruling R7).
 //
 // The SEF key and base URL are read exactly as sef-pull and sef-fetch-invoice
 // read them: the active `integration_credentials` row with provider `sef`,
@@ -81,6 +84,8 @@ export const SEF_RATE_LIMITED = 'SEF je ograničio broj zahteva (429). Sačekajt
 export const CONFIRM_SEEN = 'SEF će ovu fakturu označiti kao viđenu. Nastaviti?'
 export const CONFIRM_UNKNOWN_STATUS =
   'SEF status ove fakture nije poznat. Ako je na SEF-u još nova, SEF će je označiti kao viđenu. Nastaviti?'
+export const ONLY_BOOKKEEPERS_OPEN_NEW =
+  'Fakturu koja je na SEF-u još nova može da otvori samo ko knjiži, jer je SEF tada označava kao viđenu.'
 export const NOT_IN_ARCHIVE =
   'Te fakture više nema u arhivi: povezana je sa početnim stanjem ili je stigla u sanduče. Osvežite prikaz.'
 export const OTHER_COMPANY =
@@ -99,10 +104,18 @@ export const NOTE_OPENING_ATTACHMENT =
 export const LEASE_MS = 240_000
 /** The gap between two SEF calls of one request (SEF allows about 3 a second; the other pulls share the key). */
 export const MIN_GAP_MS = 400
+/** The bound `index.ts` puts on every SEF call (the same as sef-pull and sef-fetch-invoice). */
+export const SEF_TIMEOUT_MS = 60_000
 /** `opening-pdfs`: at most this many documents per call ... */
 export const MAX_OPENING_PDFS_PER_CALL = 20
-/** ... and no new one is started after this long. */
-export const OPENING_PDFS_BUDGET_MS = 100_000
+/**
+ * ... and a fetch is started only while (time spent + one SEF call at its
+ * timeout + this margin for the uploads and the writes) stays under
+ * `OPENING_PDFS_DEADLINE_MS`, so the answer arrives well inside the gateway's
+ * 150 s limit even when the last SEF call hangs to its timeout.
+ */
+export const OPENING_PDFS_UPLOAD_MARGIN_MS = 10_000
+export const OPENING_PDFS_DEADLINE_MS = 120_000
 
 const DEFAULT_BASE = 'https://efaktura.mfin.gov.rs/api/publicApi'
 
@@ -598,14 +611,22 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
     .update({ ...patch, updated_at: new Date(deps.now()).toISOString() })
     .eq('company_id', companyId).eq('direction', direction).eq('running_until', lease)
     .select('month_done')
+  // A write that ends the pass releases the lease. If it fails (not: finds
+  // the lease gone, which is another pass's run now), one best-effort second
+  // write releases it alone, so the run is not held for the whole lease.
+  const endPass = async (patch: Record<string, unknown>, lastError: string | null) => {
+    const first = await fenced(patch)
+    if (first.error) await fenced({ running_until: null, last_error: lastError ?? first.error.message })
+    return first
+  }
   const release = async (message: string, status: number, extra: Record<string, unknown> = {}) => {
-    await fenced({ running_until: null, last_error: message })
+    await endPass({ running_until: null, last_error: message }, message)
     return answer(status, { error: message, ...extra })
   }
 
   const month = nextMonth(run.month_done ?? null, period)
   if (!month) {
-    await fenced({ running_until: null, finished_at: new Date(deps.now()).toISOString(), last_error: null })
+    await endPass({ running_until: null, finished_at: new Date(deps.now()).toISOString(), last_error: null }, null)
     return answer(200, {
       done: true, month: null, inserted: 0, refreshed: 0, skipped_in_inbox: 0, linked: 0, proposals: 0,
       message: `Ulazne fakture ${periodLabel(period)} su povučene.`, period,
@@ -650,6 +671,8 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
     inserted: Number(u.inserted ?? 0),
     refreshed: Number(u.refreshed ?? 0),
     skipped_in_inbox: Number(u.skipped_in_inbox ?? 0),
+    // Rows SEF listed with no usable invoice id: not stored, and said so.
+    unreadable: Number(u.unreadable ?? 0),
     linked: Number(l.linked ?? 0),
     proposals: Number(l.proposed ?? 0),
   }
@@ -666,15 +689,18 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
     refreshed: (run.refreshed ?? 0) + counts.refreshed,
     skipped_in_inbox: (run.skipped_in_inbox ?? 0) + counts.skipped_in_inbox,
   }
-  const { data: wrote, error: cursorErr } = await fenced({
+  const { data: wrote, error: cursorErr } = await endPass({
     month_done: firstOfMonth(month.from), ...totals, running_until: null, last_error: null,
     finished_at: done ? new Date(deps.now()).toISOString() : null,
-  })
+  }, null)
   const kept = !cursorErr && Array.isArray(wrote) && wrote.length > 0
 
   let message = `Ulazne fakture za ${srMonth(month.from)}: novih ${counts.inserted}, osveženih ${counts.refreshed}, `
     + `već u sandučetu ${counts.skipped_in_inbox}. Povezano sa početnim stanjem: ${counts.linked}; `
     + `predloga za potvrdu: ${counts.proposals}.`
+  if (counts.unreadable > 0) {
+    message += ` Bez upotrebljivog broja fakture na SEF-u, pa nisu upisane: ${counts.unreadable}.`
+  }
   if (afterStart > 0) {
     message += ` Sa prometom od početka knjiga (${sr(start)}): ${afterStart}; ostaju u arhivi dok ih redovno povlačenje ne preuzme.`
   }
@@ -715,10 +741,22 @@ async function archivePdf(body: Payload, asCaller: any, deps: Deps, url: string,
 
   if (row.direction !== 'purchase') return refuse(400, SALES_PDF_NOT_YET)
 
-  // A fetch would mark a New invoice Seen. Only the person's explicit yes.
-  if (!fetchIsQuiet(row.sef_status) && body.confirmSeen !== true) {
-    const known = String(row.sef_status ?? '').trim() !== ''
-    return answer(200, { needsConfirm: true, message: known ? CONFIRM_SEEN : CONFIRM_UNKNOWN_STATUS, sef_status: row.sef_status ?? null })
+  // A fetch would mark a New invoice Seen. Only the person's explicit yes,
+  // and only from someone who keeps the books (R7, as sef-fetch-invoice):
+  // a member who does not may open what SEF has already seen, nothing else.
+  if (!fetchIsQuiet(row.sef_status)) {
+    const { data: books, error: booksErr } = await asCaller.rpc('can_write_books')
+    if (booksErr) return refuse(500, `Vaša uloga nije mogla da se proveri, pa ništa nije preuzeto: ${booksErr.message}`)
+    const canConfirm = books === true
+    if (body.confirmSeen !== true) {
+      const known = String(row.sef_status ?? '').trim() !== ''
+      return answer(200, {
+        needsConfirm: true, canConfirm,
+        message: canConfirm ? (known ? CONFIRM_SEEN : CONFIRM_UNKNOWN_STATUS) : ONLY_BOOKKEEPERS_OPEN_NEW,
+        sef_status: row.sef_status ?? null,
+      })
+    }
+    if (!canConfirm) return refuse(403, ONLY_BOOKKEEPERS_OPEN_NEW)
   }
 
   // ── The service-role client, from here on ────────────────────────────────
@@ -804,7 +842,7 @@ async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise
 
   for (const row of quiet) {
     if (attempted >= MAX_OPENING_PDFS_PER_CALL) break
-    if (deps.now() - startedAt > OPENING_PDFS_BUDGET_MS) break
+    if (deps.now() - startedAt + SEF_TIMEOUT_MS + OPENING_PDFS_UPLOAD_MARGIN_MS > OPENING_PDFS_DEADLINE_MS) break
     attempted++
     try {
       const xml = await fetchPurchaseDocument(sef, row.sef_invoice_id)

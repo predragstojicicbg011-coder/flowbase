@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { handleSefArchive } from './archive.ts'
+import { handleSefArchive, SEF_TIMEOUT_MS } from './archive.ts'
 
 // sef-archive: the SEF archive before books start -- the month-by-month pull,
 // an archive invoice's PDF on a click, and the PDFs of opening-balance
@@ -15,8 +15,8 @@ const corsHeaders = {
 }
 
 // A hung connection would otherwise hold the run's lease until it expires.
-// Same bound as sef-pull and sef-fetch-invoice.
-const SEF_TIMEOUT_MS = 60_000
+// `SEF_TIMEOUT_MS` (60 s, as sef-pull and sef-fetch-invoice) lives in
+// archive.ts, whose opening-pdfs deadline counts on it.
 
 Deno.serve(async (req) => {
   const result = await handleSefArchive(
