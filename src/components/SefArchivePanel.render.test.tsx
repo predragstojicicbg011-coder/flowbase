@@ -13,6 +13,7 @@ type Answer = { data: any; error: any } | Promise<{ data: any; error: any }>
 const mockState = {
   booksStart: null as string | null,
   runs: [] as any[],
+  keyStatus: [{ configured: false }] as any[],
   unmatched: [] as any[],
   proposals: [] as any[],
   invoices: [] as any[],
@@ -30,7 +31,11 @@ function mockQuery(table: string) {
   const result = () => {
     if (mockState.fromError[table]) return { data: null, error: mockState.fromError[table] }
     if (table === 'feature_flags') return { data: { enabled: false }, error: null }
-    if (table === 'sef_archive_runs') return { data: mockState.runs, error: null }
+    if (table === 'sef_archive_runs') {
+      const byCompany = rec.calls.find(([m, a]) => m === 'eq' && a[0] === 'company_id')
+      const rows = byCompany ? (mockState.runs || []).filter(r => r.company_id === byCompany[1][1]) : mockState.runs
+      return { data: [...(rows || [])].sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))), error: null }
+    }
     if (table === 'sef_archive') return { data: mockState.proposals, error: null }
     if (table === 'invoices') return { data: mockState.invoices, error: null }
     return { data: [], error: null }
@@ -50,7 +55,7 @@ jest.mock('../supabase', () => ({
       if (mockState.rpcError[fn]) return { data: null, error: mockState.rpcError[fn] }
       if (fn === 'books_start') return { data: mockState.booksStart, error: null }
       if (fn === 'sef_archive_unmatched_partners') return { data: mockState.unmatched, error: null }
-      if (fn === 'sef_key_status') return { data: [{ configured: false }], error: null }
+      if (fn === 'sef_key_status') return { data: mockState.keyStatus, error: null }
       return { data: null, error: null }
     },
     functions: {
@@ -90,6 +95,7 @@ const bodies = () => mockState.invokes.map(i => i.body)
 beforeEach(() => {
   mockState.booksStart = null
   mockState.runs = []
+  mockState.keyStatus = [{ configured: false }]
   mockState.unmatched = []
   mockState.proposals = []
   mockState.invoices = []
@@ -222,15 +228,16 @@ describe('books start', () => {
 describe('the pull', () => {
   beforeEach(() => { mockState.booksStart = '2026-11-01' })
 
-  it('pulls purchase until done, then sales until done, then opening PDFs while some are saved, then stops', async () => {
+  it('pulls purchase until done, its opening PDFs while some are saved, then sales until done and the PDFs again, then stops', async () => {
     mockState.answers = [
       pass({ month: '2026-01' }),
       pass({ month: '2026-02', linked: 2, proposals: 1 }),
       pass({ month: '2026-10', done: true, message: 'Ulazne fakture za 10.2026: novih 1. Povučeno je sve od 01.01. do 31.10.2026.' }),
-      pass({ month: '2026-01', remaining: 3, listed: 43, message: 'Izlazne fakture za 01.2026: novih 40. Za 01.2026 ostalo je još 3; sledeći prolaz nastavlja.' }),
-      pass({ month: '2026-10', remaining: 0, done: true, proposals: 2, message: 'Izlazne fakture za 10.2026: novih 3. Povučeno je sve od 01.01. do 31.10.2026.' }),
       pdfs({ saved: 20, remaining: 5, done: false, message: 'PDF sačuvan: 20; nije uspelo: 0. Ostalo je još 5; sledeći prolaz nastavlja.' }),
       pdfs({ saved: 5, remaining: 0, done: true, message: 'PDF sačuvan: 5; nije uspelo: 0.' }),
+      pass({ month: '2026-01', remaining: 3, listed: 43, message: 'Izlazne fakture za 01.2026: novih 40. Za 01.2026 ostalo je još 3; sledeći prolaz nastavlja.' }),
+      pass({ month: '2026-10', remaining: 0, done: true, proposals: 2, message: 'Izlazne fakture za 10.2026: novih 3. Povučeno je sve od 01.01. do 31.10.2026.' }),
+      pdfs({ saved: 2, remaining: 0, done: true, message: 'PDF sačuvan: 2; nije uspelo: 0.' }),
     ]
     render(<SefArchivePanel isAdministrator />)
     fireEvent.click(await screen.findByText(BUTTON))
@@ -240,14 +247,15 @@ describe('the pull', () => {
       { action: 'pull', direction: 'purchase' },
       { action: 'pull', direction: 'purchase' },
       { action: 'pull', direction: 'purchase' },
-      { action: 'pull', direction: 'sales' },
-      { action: 'pull', direction: 'sales' },
       { action: 'opening-pdfs' },
+      { action: 'opening-pdfs' },
+      { action: 'pull', direction: 'sales' },
+      { action: 'pull', direction: 'sales' },
       { action: 'opening-pdfs' },
     ])
     expect(mockState.invokes.every(i => i.name === 'sef-archive')).toBe(true)
     expect(screen.getByText('Ulazne fakture za 10.2026: novih 1. Povučeno je sve od 01.01. do 31.10.2026.')).toBeInTheDocument()
-    expect(screen.getByText('PDF sačuvan: 5; nije uspelo: 0.')).toBeInTheDocument()
+    expect(screen.getByText('PDF sačuvan: 2; nije uspelo: 0.')).toBeInTheDocument()
     expect(screen.getByText('PDF-ovi faktura iz početnog stanja')).toBeInTheDocument()
     expect(screen.getByText('U ovom povlačenju: povezano sa početnim stanjem 2; predloga za potvrdu 3.')).toBeInTheDocument()
     expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('Ulazne fakture: povučene')
@@ -256,19 +264,20 @@ describe('the pull', () => {
     expect(screen.getByText('Osveži statuse sa SEF-a')).toBeInTheDocument()
     expect(screen.getByText('Arhiva od 01.01. do 31.10.2026 je povučena.')).toBeInTheDocument()
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(mockState.invokes).toHaveLength(7)
+    expect(mockState.invokes).toHaveLength(8)
   })
 
   it('stops asking for opening PDFs when a call saves none', async () => {
     mockState.answers = [
       pass({ done: true }),
+      pdfs({ saved: 0, failed: 3, remaining: 3, done: false, message: 'PDF sačuvan: 0; nije uspelo: 3.' }),
       pass({ done: true }),
       pdfs({ saved: 0, failed: 3, remaining: 3, done: false, message: 'PDF sačuvan: 0; nije uspelo: 3.' }),
     ]
     render(<SefArchivePanel isAdministrator />)
     fireEvent.click(await screen.findByText(BUTTON))
     expect(await screen.findByText(/^Gotovo: arhiva/)).toBeInTheDocument()
-    expect(bodies().filter(b => b.action === 'opening-pdfs')).toHaveLength(1)
+    expect(bodies().map(b => b.action === 'opening-pdfs' ? 'pdfs' : b.direction)).toEqual(['purchase', 'pdfs', 'sales', 'pdfs'])
     expect(screen.getByText('PDF sačuvan: 0; nije uspelo: 3.')).toBeInTheDocument()
   })
 
@@ -319,10 +328,10 @@ describe('the pull', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
     expect(mockState.invokes).toHaveLength(1)
     // The next click continues.
-    mockState.answers = [pass({ done: true }), pass({ done: true }), pdfs()]
+    mockState.answers = [pass({ done: true }), pdfs(), pass({ done: true }), pdfs()]
     fireEvent.click(screen.getByText(BUTTON))
     expect(await screen.findByText(/^Gotovo: arhiva/)).toBeInTheDocument()
-    expect(mockState.invokes).toHaveLength(4)
+    expect(mockState.invokes).toHaveLength(5)
   })
 
   it('leaving the page stops the loop', async () => {
@@ -355,7 +364,7 @@ describe('the pull', () => {
     mockState.runs = [
       { direction: 'purchase', period_from: '2026-01-01', period_to: '2026-09-30', month_done: '2026-09-01', finished_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z' },
     ]
-    mockState.answers = [pass({ done: true }), pass({ done: true }), pdfs()]
+    mockState.answers = [pass({ done: true }), pdfs(), pass({ done: true }), pdfs()]
     render(<SefArchivePanel isAdministrator />)
     expect(await screen.findByText(BUTTON)).toBeInTheDocument()
     expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('Ulazne fakture: još nisu povučene')
@@ -368,9 +377,8 @@ describe('the pull', () => {
     const fin = (direction: string) => ({ direction, period_from: PERIOD.from, period_to: PERIOD.to, month_done: '2026-10-01', finished_at: '2026-11-29T10:00:00Z', updated_at: '2026-11-29T10:00:00Z' })
     mockState.runs = [fin('purchase'), fin('sales')]
     mockState.answers = [
-      pass({ month: '2026-01' }), pass({ month: '2026-10', done: true }),
-      pass({ month: '2026-10', done: true }),
-      pdfs(),
+      pass({ month: '2026-01' }), pass({ month: '2026-10', done: true }), pdfs(),
+      pass({ month: '2026-10', done: true }), pdfs(),
     ]
     render(<SefArchivePanel isAdministrator />)
     expect(await screen.findByText('Arhiva od 01.01. do 31.10.2026 je povučena.')).toBeInTheDocument()
@@ -380,6 +388,7 @@ describe('the pull', () => {
     expect(bodies()).toEqual([
       { action: 'pull', direction: 'purchase' },
       { action: 'pull', direction: 'purchase' },
+      { action: 'opening-pdfs' },
       { action: 'pull', direction: 'sales' },
       { action: 'opening-pdfs' },
     ])
@@ -389,6 +398,7 @@ describe('the pull', () => {
     const error = 'SEF nije dostupan: timeout. Faktura 602 nije preuzeta; ono što je preuzeto pre nje je sačuvano, a sledeći klik nastavlja od nje.'
     mockState.answers = [
       pass({ done: true }),
+      pdfs(),
       refusal(502, { fnVersion: 'v1', error, message: 'Izlazne fakture za 01.2026: novih 1.', month: '2026-01', done: false }),
     ]
     render(<SefArchivePanel isAdministrator />)
@@ -396,8 +406,8 @@ describe('the pull', () => {
     expect(await screen.findByText(error)).toBeInTheDocument()
     expect(screen.getByText('Izlazne fakture za 01.2026: novih 1.')).toBeInTheDocument()
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(mockState.invokes).toHaveLength(2)
-    expect(bodies().some(b => b.action === 'opening-pdfs')).toBe(false)
+    expect(mockState.invokes).toHaveLength(3)
+    expect(bodies()[2]).toEqual({ action: 'pull', direction: 'sales' })
     expect(screen.getByText(BUTTON)).toBeInTheDocument()
     expect(screen.queryByText(/^Gotovo/)).not.toBeInTheDocument()
   })
@@ -421,18 +431,27 @@ describe('the pull', () => {
   })
 
   it('a refusal of opening PDFs is shown and ends the run', async () => {
-    mockState.answers = [pass({ done: true }), pass({ done: true }), refusal(403, { error: 'SEF je odbio zahtev — ključ možda nema dozvolu za ulazne fakture.' })]
+    mockState.answers = [pass({ done: true }), refusal(403, { error: 'SEF je odbio zahtev — ključ možda nema dozvolu za ulazne fakture.' })]
     render(<SefArchivePanel isAdministrator />)
     fireEvent.click(await screen.findByText(BUTTON))
     expect(await screen.findByText('SEF je odbio zahtev — ključ možda nema dozvolu za ulazne fakture.')).toBeInTheDocument()
+    expect(bodies()).toEqual([{ action: 'pull', direction: 'purchase' }, { action: 'opening-pdfs' }])
     expect(screen.queryByText(/^Gotovo/)).not.toBeInTheDocument()
   })
 
-  it('a function that does not answer is said so', async () => {
+  it('a function that does not answer is said so, without technical names', async () => {
     mockState.answers = [() => ({ data: null, error: { name: 'FunctionsFetchError', message: 'Failed to send a request to the Edge Function' } })]
     render(<SefArchivePanel isAdministrator />)
     fireEvent.click(await screen.findByText(BUTTON))
-    expect(await screen.findByText('Failed to send a request to the Edge Function')).toBeInTheDocument()
+    expect(await screen.findByText('Server nije odgovorio. Pokušajte ponovo.')).toBeInTheDocument()
+    expect(screen.queryByText(/Edge Function|sef-archive/)).not.toBeInTheDocument()
+  })
+
+  it('an invoke that throws is said the same way', async () => {
+    mockState.answers = [() => { throw new Error('network down') }]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText(BUTTON))
+    expect(await screen.findByText('Server nije odgovorio. Pokušajte ponovo.')).toBeInTheDocument()
   })
 
   it('cannot read where the pull stands: says so and offers no button, so a finished run is never restarted by accident', async () => {
@@ -441,6 +460,7 @@ describe('the pull', () => {
     expect(await screen.findByText('Stanje povlačenja nije moglo da se pročita: veza je prekinuta')).toBeInTheDocument()
     expect(screen.queryByText(BUTTON)).not.toBeInTheDocument()
     expect(screen.queryByText('Osveži statuse sa SEF-a')).not.toBeInTheDocument()
+    expect(screen.getByText('Preuzmi PDF-ove faktura iz početnog stanja')).toBeInTheDocument()
   })
 })
 
@@ -461,7 +481,7 @@ describe('PIBs without a partner', () => {
       ['100000001', 'Primer Jedan doo', 'Ulazne', '3'],
       ['bez PIB-a', 'Primer Dva', 'Izlazne', '1'],
     ])
-    expect(Array.from(box.querySelectorAll('th')).map(t => t.textContent)).toEqual(['PIB', 'Naziv', 'Smer', 'Faktura'])
+    expect(Array.from(box.querySelectorAll('th')).map(t => t.textContent)).toEqual(['PIB', 'Naziv', 'Smer', 'Broj faktura'])
   })
 
   it('says when every archive invoice has a partner', async () => {
@@ -473,5 +493,152 @@ describe('PIBs without a partner', () => {
     mockState.rpcError.sef_archive_unmatched_partners = { message: 'veza je prekinuta' }
     render(<SefArchivePanel isAdministrator />)
     expect(await screen.findByText('Spisak nije mogao da se učita: veza je prekinuta')).toBeInTheDocument()
+  })
+})
+
+describe('fix round 1', () => {
+  beforeEach(() => { mockState.booksStart = '2026-11-01' })
+  const PDF_BUTTON = 'Preuzmi PDF-ove faktura iz početnog stanja'
+  const fin = (direction: string, over: any = {}) => ({
+    company_id: 'c1', direction, period_from: PERIOD.from, period_to: PERIOD.to, month_done: '2026-10-01',
+    finished_at: '2026-11-29T10:00:00Z', updated_at: '2026-11-29T10:00:00Z', ...over,
+  })
+
+  it('the opening-PDF button loops opening-pdfs while some are saved and asks no pull', async () => {
+    mockState.runs = [fin('purchase'), fin('sales')]
+    mockState.answers = [
+      pdfs({ saved: 20, remaining: 4, done: false, message: 'PDF sačuvan: 20; nije uspelo: 0. Ostalo je još 4; sledeći prolaz nastavlja.' }),
+      pdfs({ saved: 4, remaining: 0, done: true, message: 'PDF sačuvan: 4; nije uspelo: 0.' }),
+    ]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText(PDF_BUTTON))
+    expect(await screen.findByText('PDF sačuvan: 4; nije uspelo: 0.')).toBeInTheDocument()
+    expect(bodies()).toEqual([{ action: 'opening-pdfs' }, { action: 'opening-pdfs' }])
+    expect(screen.queryByText(/^Gotovo: arhiva/)).not.toBeInTheDocument()
+    expect(screen.getByText(PDF_BUTTON)).toBeInTheDocument()
+  })
+
+  it('the opening-PDF button is there whenever books start is set, even for books start on 1 January', async () => {
+    mockState.booksStart = '2027-01-01'
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(PDF_BUTTON)).toBeInTheDocument()
+  })
+
+  it('no opening-PDF button without books start, and none while something runs', async () => {
+    mockState.booksStart = null
+    const { unmount } = render(<SefArchivePanel isAdministrator />)
+    await screen.findByLabelText('Početak knjiga')
+    expect(screen.queryByText(PDF_BUTTON)).not.toBeInTheDocument()
+    unmount()
+    mockState.booksStart = '2026-11-01'
+    mockState.answers = [() => new Promise(() => {})]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText(BUTTON))
+    expect(await screen.findByText('■ Zaustavi')).toBeInTheDocument()
+    expect(screen.queryByText(PDF_BUTTON)).not.toBeInTheDocument()
+  })
+
+  it('a stop during the PDF loop stops it', async () => {
+    let answer: (v: any) => void = () => {}
+    mockState.answers = [() => new Promise(r => { answer = r })]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText(PDF_BUTTON))
+    fireEvent.click(await screen.findByText('■ Zaustavi'))
+    await act(async () => { answer(pdfs({ saved: 20, done: false })()) })
+    expect(await screen.findByText('Zaustavljeno. Sledeći klik nastavlja odatle gde je stalo.')).toBeInTheDocument()
+    expect(mockState.invokes).toHaveLength(1)
+  })
+
+  it('linking a proposal with „Poveži“ fetches the opening PDFs', async () => {
+    mockState.runs = [fin('purchase'), fin('sales')]
+    mockState.proposals = [{
+      id: 'aaaaaaaa-0000-4000-8000-000000000001', direction: 'purchase', sef_invoice_id: 91001, document_number: 'PR-1/2026',
+      document_type: 'Invoice', partner_name: 'Primer doo', partner_vat_number: '100000003', issue_date: '2026-09-01',
+      amount: 100, currency: 'RSD', sef_status: 'Approved', proposal_invoice_ids: ['bbbbbbbb-0000-4000-8000-000000000001'],
+    }]
+    mockState.invoices = [{ id: 'bbbbbbbb-0000-4000-8000-000000000001', invoice_number: 'PR 1/2026', invoice_date: '2026-09-01', amount: 90, currency: 'RSD', partners: { name: 'Primer doo' } }]
+    mockState.answers = [pdfs({ saved: 1, done: true, message: 'PDF sačuvan: 1; nije uspelo: 0.' })]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText('Poveži'))
+    expect(await screen.findByText('PDF sačuvan: 1; nije uspelo: 0.')).toBeInTheDocument()
+    expect(mockState.rpcCalls.map(c => c.fn)).toContain('sef_archive_decide')
+    expect(bodies()).toEqual([{ action: 'opening-pdfs' }])
+  })
+
+  it('a stale tab: the skips come from a fresh read, so a run finished elsewhere is not restarted', async () => {
+    mockState.runs = [fin('purchase', { month_done: '2026-05-01', finished_at: null })]
+    mockState.answers = [pass({ month: '2026-10', done: true }), pdfs()]
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('pročitane do 05.2026')
+    // Another window finished purchase meanwhile.
+    mockState.runs = [fin('purchase', { updated_at: '2026-11-29T12:00:00Z' })]
+    fireEvent.click(screen.getByText(BUTTON))
+    expect(await screen.findByText(/^Gotovo: arhiva/)).toBeInTheDocument()
+    expect(bodies()).toEqual([{ action: 'pull', direction: 'sales' }, { action: 'opening-pdfs' }])
+  })
+
+  it('a stale tab where both finished elsewhere: nothing is called, and the refresh is offered', async () => {
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    mockState.runs = [fin('purchase'), fin('sales')]
+    fireEvent.click(screen.getByText(BUTTON))
+    expect(await screen.findByText('Osveži statuse sa SEF-a')).toBeInTheDocument()
+    expect(mockState.invokes).toEqual([])
+  })
+
+  it('the fresh read failing at the start of a run: nothing is called', async () => {
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    mockState.fromError.sef_archive_runs = { message: 'veza je prekinuta' }
+    fireEvent.click(screen.getByText(BUTTON))
+    expect(await screen.findByText('Stanje povlačenja nije moglo da se pročita: veza je prekinuta')).toBeInTheDocument()
+    expect(mockState.invokes).toEqual([])
+  })
+
+  it('after an error the run states are read again: a run the server reset is not shown as pulled', async () => {
+    mockState.runs = [fin('purchase'), fin('sales')]
+    const error = 'SEF nije dostupan: timeout. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.'
+    mockState.answers = [() => {
+      // The refresh call reset the finished purchase run before SEF failed.
+      mockState.runs = [fin('purchase', { month_done: null, finished_at: null, updated_at: '2026-11-29T12:00:00Z' }), fin('sales')]
+      return refusal(502, { fnVersion: 'v1', error, month: '2026-01' })()
+    }]
+    render(<SefArchivePanel isAdministrator />)
+    fireEvent.click(await screen.findByText('Osveži statuse sa SEF-a'))
+    expect(await screen.findByText(error)).toBeInTheDocument()
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    expect(screen.queryByText('Arhiva od 01.01. do 31.10.2026 je povučena.')).not.toBeInTheDocument()
+    expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('Ulazne fakture: još nisu povučene')
+  })
+
+  it('the run states are read for the company of the SEF key', async () => {
+    mockState.keyStatus = [{ configured: true, company_id: 'c1', company_name: 'Firma A' }]
+    mockState.runs = [
+      fin('purchase', { company_id: 'c2', updated_at: '2026-11-29T15:00:00Z' }),
+      fin('purchase', { company_id: 'c1', month_done: '2026-04-01', finished_at: null }),
+    ]
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('pročitane do 04.2026')
+    const runsRead = mockState.fromCalls.find(c => c.table === 'sef_archive_runs')!
+    expect(runsRead.calls).toContainEqual(['eq', ['company_id', 'c1']])
+  })
+
+  it('with no key company known, the newest row counts', async () => {
+    mockState.runs = [
+      fin('purchase', { company_id: 'c2', updated_at: '2026-11-29T15:00:00Z' }),
+      fin('purchase', { company_id: 'c1', month_done: '2026-04-01', finished_at: null }),
+    ]
+    render(<SefArchivePanel isAdministrator />)
+    expect(await screen.findByText(BUTTON)).toBeInTheDocument()
+    expect(screen.getByTestId('archive-progress-purchase').textContent).toContain('Ulazne fakture: povučene')
+    const runsRead = mockState.fromCalls.find(c => c.table === 'sef_archive_runs')!
+    expect(runsRead.calls.some(([m]) => m === 'eq')).toBe(false)
+  })
+
+  it('the loop guard sentence', () => {
+    const { passCapLine } = jest.requireActual('./SefArchivePanel')
+    expect(passCapLine(400)).toBe('Zaustavljeno posle 400 prolaza; povlačenje nije završeno. Kliknite ponovo da biste nastavili.')
   })
 })

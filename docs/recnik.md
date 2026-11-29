@@ -117,6 +117,9 @@ fajl.
 | No PIB | bez PIB-a |
 | No number (invoice) | bez broja |
 | Opening-balance PDFs | PDF-ovi faktura iz početnog stanja |
+| Download opening-balance PDFs (button) | Preuzmi PDF-ove faktura iz početnog stanja |
+| Number of invoices (column) | Broj faktura |
+| Server did not answer (no technical names) | Server nije odgovorio. Pokušajte ponovo. |
 
 ## Klasifikacija
 

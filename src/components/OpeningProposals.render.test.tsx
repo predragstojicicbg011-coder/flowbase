@@ -69,7 +69,7 @@ describe('the list', () => {
   it('shows each SEF invoice beside its candidate opening invoices', async () => {
     render(<OpeningProposals />)
     expect(await screen.findByText('Povezivanje sa početnim stanjem (2)')).toBeInTheDocument()
-    expect(screen.getByText('Za ove fakture sa SEF-a postoji faktura iz početnog stanja koja liči, ali ne dovoljno da bi se povezale same. „Poveži“: faktura sa SEF-a postaje dokument te fakture, sa PDF-om. „Nije ista“: predlog se uklanja i više se ne nudi.')).toBeInTheDocument()
+    expect(screen.getByText('Za ove fakture sa SEF-a postoji faktura iz početnog stanja koja liči, ali ne dovoljno da bi se povezale same. „Poveži“: faktura sa SEF-a postaje dokument te fakture, a njen PDF se zatim preuzima sa SEF-a; ulazna faktura koja je na SEF-u još nova preskače se, da je SEF ne označi kao viđenu. „Nije ista“: predlog se uklanja i više se ne nudi.')).toBeInTheDocument()
 
     const a1 = screen.getByTestId(`proposal-${A1}`)
     expect(a1.textContent).toContain('Faktura sa SEF-a · ulazna')
@@ -129,6 +129,23 @@ describe('deciding', () => {
     expect(mockState.rpcCalls).toEqual([{ fn: 'sef_archive_decide', args: { p_archive_id: A1, p_invoice_id: O2, p_accept: true } }])
     expect(await screen.findByText('Povezivanje sa početnim stanjem (1)')).toBeInTheDocument()
     expect(screen.queryByTestId(`proposal-${A1}`)).not.toBeInTheDocument()
+  })
+
+  it('a link tells the panel (onLinked); a rejection and a refusal do not', async () => {
+    const onLinked = jest.fn()
+    render(<OpeningProposals onLinked={onLinked} />)
+    const o1 = await screen.findByTestId(`candidate-${O1}`)
+    fireEvent.click(within(o1).getByText('Nije ista'))
+    await screen.findByText('Predlog je uklonjen.')
+    expect(onLinked).not.toHaveBeenCalled()
+    mockState.rpcError = { code: 'SEFAR', message: 'Ništa nije promenjeno.' }
+    fireEvent.click(within(screen.getByTestId(`candidate-${O2}`)).getByText('Poveži'))
+    await screen.findByText('Ništa nije promenjeno.')
+    expect(onLinked).not.toHaveBeenCalled()
+    mockState.rpcError = null
+    fireEvent.click(within(screen.getByTestId(`candidate-${O2}`)).getByText('Poveži'))
+    await screen.findByText(/^Povezano: faktura PR-15\/2026/)
+    expect(onLinked).toHaveBeenCalledTimes(1)
   })
 
   it('"Nije ista" calls decide with accept = false and says the proposal is gone', async () => {

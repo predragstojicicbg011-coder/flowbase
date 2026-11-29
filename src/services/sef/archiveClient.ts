@@ -124,7 +124,8 @@ async function failureBody(err: any): Promise<{ status: number | null; body: any
 const num = (v: any): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 const str = (v: any): string | null => (typeof v === 'string' && v ? v : null)
 
-export const FUNCTION_SILENT = 'Funkcija sef-archive nije odgovorila.'
+/** A call that got no answer of the function's own (network, gateway): no technical names. */
+export const SERVER_SILENT = 'Server nije odgovorio. Pokušajte ponovo.'
 
 export interface PassCounts {
   inserted: number
@@ -178,21 +179,21 @@ export async function runArchivePass(client: ArchiveClientLike, direction: Archi
   try {
     ({ data, error } = await client.functions.invoke('sef-archive', { body: { action: 'pull', direction } }))
   } catch (e) {
-    return { ok: false, status: null, error: `${FUNCTION_SILENT} ${e instanceof Error ? e.message : String(e)}`.trim(), busy: false, message: null, month: null }
+    return { ok: false, status: null, error: SERVER_SILENT, busy: false, message: null, month: null }
   }
   if (error) {
     const { status, body } = await failureBody(error)
     return {
       ok: false,
       status,
-      error: str(body?.error) || str(error?.message) || FUNCTION_SILENT,
+      error: str(body?.error) || SERVER_SILENT,
       busy: status === 409,
       message: str(body?.message),
       month: str(body?.month),
     }
   }
   if (!data || typeof data !== 'object' || typeof data.done !== 'boolean') {
-    return { ok: false, status: null, error: str(data?.error) || FUNCTION_SILENT, busy: false, message: null, month: null }
+    return { ok: false, status: null, error: str(data?.error) || SERVER_SILENT, busy: false, message: null, month: null }
   }
   const t = data.totals
   return {
@@ -219,14 +220,14 @@ export async function runOpeningPdfs(client: ArchiveClientLike): Promise<Opening
   try {
     ({ data, error } = await client.functions.invoke('sef-archive', { body: { action: 'opening-pdfs' } }))
   } catch (e) {
-    return { ok: false, status: null, error: `${FUNCTION_SILENT} ${e instanceof Error ? e.message : String(e)}`.trim() }
+    return { ok: false, status: null, error: SERVER_SILENT }
   }
   if (error) {
     const { status, body } = await failureBody(error)
-    return { ok: false, status, error: str(body?.error) || str(error?.message) || FUNCTION_SILENT }
+    return { ok: false, status, error: str(body?.error) || SERVER_SILENT }
   }
   if (!data || typeof data !== 'object' || typeof data.done !== 'boolean') {
-    return { ok: false, status: null, error: str(data?.error) || FUNCTION_SILENT }
+    return { ok: false, status: null, error: str(data?.error) || SERVER_SILENT }
   }
   return {
     ok: true,
@@ -249,18 +250,36 @@ export interface ArchiveRunState {
 }
 
 /**
- * Where each direction stands for THIS period. A run of another period
- * (books start moved) counts as not started: the function resets it. With
- * several rows of one direction (several companies), the latest one counts.
+ * The company the SEF key belongs to: `sef_key_status().company_id`, which
+ * is the active key's `extra.company_id`, the same value `sef-archive` files
+ * the archive and its runs under. Null when no key is set or it cannot be read.
+ */
+export async function loadKeyCompany(client: ArchiveClientLike): Promise<string | null> {
+  try {
+    const { data, error } = await client.rpc('sef_key_status')
+    if (error) return null
+    const r: any = Array.isArray(data) ? data[0] : data
+    return r && r.configured === true && typeof r.company_id === 'string' && r.company_id ? r.company_id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Where each direction stands for THIS period, for the key's company when it
+ * is known. A run of another period (books start moved) counts as not
+ * started: the function resets it. With the company unknown and several rows
+ * of one direction, the latest one counts.
  */
 export async function loadRunStates(
-  client: ArchiveClientLike, period: ArchivePeriod,
+  client: ArchiveClientLike, period: ArchivePeriod, companyId: string | null = null,
 ): Promise<Record<ArchiveDirection, ArchiveRunState>> {
   const empty = (direction: ArchiveDirection): ArchiveRunState => ({ direction, monthDone: null, finished: false })
   const out: Record<ArchiveDirection, ArchiveRunState> = { purchase: empty('purchase'), sales: empty('sales') }
-  const { data, error } = await client.from('sef_archive_runs')
-    .select('direction, period_from, period_to, month_done, finished_at, updated_at')
-    .order('updated_at', { ascending: false })
+  let q = client.from('sef_archive_runs')
+    .select('company_id, direction, period_from, period_to, month_done, finished_at, updated_at')
+  if (companyId) q = q.eq('company_id', companyId)
+  const { data, error } = await q.order('updated_at', { ascending: false })
   if (error) throw new Error(`Stanje povlačenja nije moglo da se pročita: ${error.message}`)
   const seen = new Set<string>()
   for (const r of (data || []) as any[]) {

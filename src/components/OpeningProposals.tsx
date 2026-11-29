@@ -11,13 +11,16 @@ import { loadProposals, decideProposal, srDate, type OpeningProposal, type Openi
 // link pass). The administrator links one ("Poveži": the SEF invoice moves
 // into the inbox as that invoice's document) or rejects it ("Nije ista": it
 // is never proposed again). The database checks the administrator and
-// re-checks the match before it links (sef_archive_decide).
+// re-checks the match before it links (sef_archive_decide). After a link,
+// `onLinked` lets the panel fetch the opening-balance PDFs (`opening-pdfs`),
+// which skip a received invoice that is still New on SEF.
 
 export const PROPOSALS_TEXT = {
   title: 'Povezivanje sa početnim stanjem',
   hint:
     'Za ove fakture sa SEF-a postoji faktura iz početnog stanja koja liči, ali ne dovoljno da bi se povezale same. ' +
-    '„Poveži“: faktura sa SEF-a postaje dokument te fakture, sa PDF-om. „Nije ista“: predlog se uklanja i više se ne nudi.',
+    '„Poveži“: faktura sa SEF-a postaje dokument te fakture, a njen PDF se zatim preuzima sa SEF-a; ulazna faktura koja je ' +
+    'na SEF-u još nova preskače se, da je SEF ne označi kao viđenu. „Nije ista“: predlog se uklanja i više se ne nudi.',
   empty: 'Nema predloga za potvrdu.',
   sefInvoice: 'Faktura sa SEF-a',
   openingInvoice: 'Faktura iz početnog stanja',
@@ -40,7 +43,7 @@ export const proposalsCount = (n: number) => `${PROPOSALS_TEXT.title} (${n})`
 const amount = (n: number | null, currency: string | null) => (n === null ? '—' : fmtMoney(n, currency || 'RSD'))
 const date = (iso: string | null) => (iso ? srDate(iso.slice(0, 10)) : '—')
 
-export default function OpeningProposals({ refreshKey = 0 }: { refreshKey?: number }) {
+export default function OpeningProposals({ refreshKey = 0, onLinked }: { refreshKey?: number; onLinked?: () => void }) {
   const [rows, setRows] = useState<OpeningProposal[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
@@ -65,6 +68,7 @@ export default function OpeningProposals({ refreshKey = 0 }: { refreshKey?: numb
     setBusyKey(null)
     if (!r.ok) { setNotice({ ok: false, text: r.message || PROPOSALS_TEXT.decideFailed }); return }
     setNotice({ ok: true, text: accept ? linkedNotice(p.documentNumber) : PROPOSALS_TEXT.rejected })
+    if (accept) onLinked?.()
     await load()
   }
 
