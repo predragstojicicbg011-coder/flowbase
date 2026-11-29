@@ -169,6 +169,26 @@ describe('the sales inbox with books start 01.11.2026', () => {
     expect(chipCount('Na čekanju')).toBe('2')
   })
 
+  it('clears the green notice when another action starts', async () => {
+    mockState.rows = [row('s1'), row('d1', { state: 'dismissed', dismiss_reason: 'Greška', dismissed_at: '2026-10-25T10:00:00Z' })]
+    const c = await show()
+    fireEvent.click(within(rowEl(c, 's1')!).getByRole('button', { name: 'Zanemari' }))
+    await screen.findByText('Zanemareno: 1 faktura. Nalaze se u kartici „Zanemarene“.')
+    fireEvent.click(chip('Odbijene'))
+    fireEvent.click(within(rowEl(c, 'd1')!).getByRole('button', { name: 'Vrati u red' }))
+    await waitFor(() => expect(screen.queryByText('Zanemareno: 1 faktura. Nalaze se u kartici „Zanemarene“.')).toBeNull())
+  })
+
+  it('shows a refused link after a Serbian lead', async () => {
+    mockState.matches = { 'IF-s1': [{ invoice_id: 'o9', sure: true }] }
+    mockState.opening = [{ id: 'o9', invoice_number: 'IF-9/2026', invoice_date: '2026-10-20', amount: 120000, currency: 'RSD' }]
+    mockState.rpcError.sef_inbox_mark_imported = 'nije dozvoljeno'
+    const c = await show()
+    const p = await within(rowEl(c, 's1')!).findByText('Predlog: faktura IF-9/2026 iz početnog stanja')
+    fireEvent.click(within(p.closest('[data-proposal]') as HTMLElement).getByRole('button', { name: 'Poveži sa početnim stanjem' }))
+    expect(await within(rowEl(c, 's1')!).findByRole('alert')).toHaveTextContent('Povezivanje nije uspelo: nije dozvoljeno')
+  })
+
   it('proposes an opening-balance invoice and links it with the existing manual link', async () => {
     mockState.matches = { 'IF-s1': [{ invoice_id: 'o9', sure: false }], 'IF-s3': [{ invoice_id: 'o8', sure: true }] }
     mockState.opening = [
@@ -182,7 +202,8 @@ describe('the sales inbox with books start 01.11.2026', () => {
       p_doc_type: 'Invoice', p_amount: 120000, p_currency: 'RSD',
     })
     const p = await within(rowEl(c, 's1')!).findByText('Predlog: faktura IF-9/2026 iz početnog stanja')
-    // A voided invoice is never offered a link.
+    // A voided invoice is never asked about, and never offered a link.
+    expect(asked.map(a => a.p_number)).toEqual(['IF-s1'])
     expect(rowEl(c, 's3')!.querySelector('[data-proposal]')).toBeNull()
     fireEvent.click(within(p.closest('[data-proposal]') as HTMLElement).getByRole('button', { name: 'Poveži sa početnim stanjem' }))
     await screen.findByText('Povezano: faktura sa SEF-a je sada dokument fakture IF-9/2026 iz početnog stanja.')

@@ -29,7 +29,7 @@ import { loadBooksStart } from '../services/sef/archiveClient'
 import { linkInvoiceToSef } from '../services/sef/invoiceDocuments'
 import {
   isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag, proposalLine, linkedLine,
-  ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
+  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
 } from '../services/sef/beforeBooks'
 
 // The inbox of invoices WE issued, as SEF lists them (direction 'sales').
@@ -170,7 +170,8 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
   const [booksStart, setBooksStart] = useState<string | null>(null)
   const [proposals, setProposals] = useState<Map<string, OpeningCandidate[]>>(new Map())
   const [proposalProblem, setProposalProblem] = useState('')
-  const [loadEpoch, setLoadEpoch] = useState(0)
+  // Rows already asked about, for the life of the dialog: a reload asks only new ones.
+  const proposalsAsked = useRef(new Set<string>())
 
   const inFlight = useRef(false)
   const markedRows = useRef(new Set<string>())
@@ -241,7 +242,6 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
     setCompanies(companyRows)
     setAttachments(attachmentsByInbox(attachmentRows))
     setBooksStart(start)
-    setLoadEpoch(n => n + 1)
     setError(problems.join(' '))
     setLoading(false)
   }, [])
@@ -270,23 +270,24 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
     () => rows.filter(r => r.state === 'pending' && isBeforeBooks(r, booksStart)), [rows, booksStart])
   const markedKey = marked.map(r => r.id).join(',')
 
+  // Each row is asked once for the life of the dialog; a reload asks only rows
+  // marked since. A voided invoice is never asked: it cannot be linked.
   useEffect(() => {
-    if (!keepsBooks || !booksStart || marked.length === 0) {
-      setProposals(prev => (prev.size ? new Map() : prev)); setProposalProblem('')
-      return
-    }
-    let live = true
-    loadOpeningProposals(supabase, marked.map(r => ({
+    if (!keepsBooks || !booksStart) return
+    const todo = marked.filter(r => !isVoidedOnSef(r.sef_status) && !proposalsAsked.current.has(r.id))
+    if (todo.length === 0) return
+    todo.forEach(r => proposalsAsked.current.add(r.id))
+    loadOpeningProposals(supabase, todo.map(r => ({
       rowId: r.id, companyId: r.company_id, direction: 'sales' as const,
       vatNumber: r.customer_vat_number, number: r.document_number, documentType: r.document_type,
       amount: r.amount, currency: r.currency,
     }))).then(a => {
-      if (!live || !mounted.current) return
-      setProposals(a.byRow); setProposalProblem(a.problem || '')
+      if (!mounted.current) return
+      if (a.byRow.size) setProposals(prev => { const next = new Map(prev); a.byRow.forEach((v, k) => next.set(k, v)); return next })
+      if (a.problem) setProposalProblem(a.problem)
     })
-    return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markedKey, booksStart, keepsBooks, loadEpoch])
+  }, [markedKey, booksStart, keepsBooks])
 
   const visible = useMemo(
     () => (filter === 'all' ? rows : rows.filter(r => r.state === filter)), [rows, filter])
@@ -315,7 +316,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
 
   const decline = () => exclusive(async () => {
     if (!declining || !reason.trim()) return
-    setError(''); setRowError(null)
+    setError(''); setNotice(''); setRowError(null)
     const { data, error: err } = await supabase.from('sef_inbox').update({
       state: 'dismissed',
       dismiss_reason: reason.trim(),
@@ -361,7 +362,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
     try {
       await linkInvoiceToSef(supabase, row.id, c.invoiceId)
     } catch (e) {
-      setRowError({ id: row.id, text: e instanceof Error ? e.message : String(e) })
+      setRowError({ id: row.id, text: linkFailedLine(e instanceof Error ? e.message : String(e)) })
       return
     }
     await load()
@@ -371,7 +372,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
   })
 
   const restore = (row: SalesRow) => exclusive(async () => {
-    setError(''); setRowError(null)
+    setError(''); setNotice(''); setRowError(null)
     const { data, error: err } = await supabase.from('sef_inbox').update({
       state: 'pending', restored_at: new Date().toISOString(),
     }).eq('id', row.id).select('id')
@@ -400,7 +401,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
    * a revenue invoice and opens the invoice dialog on it.
    */
   const book = (row: SalesRow) => exclusive(async () => {
-    setError(''); setRowError(null)
+    setError(''); setNotice(''); setRowError(null)
     const { data, error: readErr } = await supabase.from('sef_inbox').select('ubl_xml').eq('id', row.id).maybeSingle()
     const xml = (data as any)?.ubl_xml
     if (readErr || !xml) {
@@ -528,6 +529,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
   const markImported = async (row: SalesRow, invoiceId: string, what: string) => {
     if (markedRows.current.has(row.id)) return
     markedRows.current.add(row.id)
+    setNotice('')
     try {
       const { error: rpcErr } = await supabase.rpc('sef_inbox_mark_imported', { p_id: row.id, p_invoice_id: invoiceId })
       if (rpcErr) throw rpcErr
@@ -544,7 +546,7 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
   }
 
   const link = (row: SalesRow, invoiceId: string) => exclusive(async () => {
-    setError(''); setRowError(null)
+    setError(''); setNotice(''); setRowError(null)
     await markImported(row, invoiceId, 'Faktura je povezana')
   })
 

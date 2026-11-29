@@ -10,7 +10,7 @@
 export const DECLINED_REFUSAL = 'That invoice was declined. Put it back in the queue first if you mean to book it.'
 
 export const IGNORED_REFUSAL =
-  'Ova faktura je zanemarena jer joj je promet pre početka knjiga. Vratite je u red ako želite da je proknjižite. Ništa nije preuzeto sa SEF-a.'
+  'Ova faktura je zanemarena jer joj je promet pre početka knjiga. Ako želite da je proknjižite, prvo kliknite „Vrati“ u kartici „Zanemarene“. Ništa nije preuzeto sa SEF-a.'
 
 /** The refusal for a row in this state, or null when its document may be fetched. */
 export function stateRefusal(state: string | null | undefined): { error: string; status: number } | null {

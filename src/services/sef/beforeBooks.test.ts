@@ -1,6 +1,6 @@
 import {
   turnoverOf, isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag,
-  proposalLine, linkedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT,
+  proposalLine, linkedLine, linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT,
 } from './beforeBooks'
 
 // The rule the inboxes mark rows by, its words, and the calls behind
@@ -68,6 +68,7 @@ describe('the words', () => {
     expect(proposalLine(null)).toBe('Predlog: faktura bez broja iz početnog stanja')
     expect(linkedLine('F-1')).toBe('Povezano: faktura sa SEF-a je sada dokument fakture F-1 iz početnog stanja.')
     expect(linkedLine('  ')).toBe('Povezano: faktura sa SEF-a je sada dokument fakture bez broja iz početnog stanja.')
+    expect(linkFailedLine('nije dozvoljeno')).toBe('Povezivanje nije uspelo: nije dozvoljeno')
   })
   it('keeps the fixed words', () => {
     expect(BEFORE_BOOKS_TEXT).toMatchObject({
@@ -170,6 +171,21 @@ describe('loadOpeningProposals', () => {
     const a = await loadOpeningProposals(f.c, [q(), q({ rowId: 'r2', number: 'F-2' }), q({ rowId: 'r3', number: 'F-3' })])
     expect(Array.from(a.byRow.keys())).toEqual(['r2'])
     expect(a.problem).toMatch(/^Predlozi iz početnog stanja nisu mogli da se pročitaju: /)
+  })
+
+  it('reads the candidates in chunks of 200 ids', async () => {
+    const n = 201
+    const matches: Record<string, any> = {}
+    const invoices: any[] = []
+    for (let i = 0; i < n; i++) {
+      matches[`N${i}`] = { data: [{ invoice_id: `o${i}`, sure: true }], error: null }
+      invoices.push({ id: `o${i}`, invoice_number: `P-${i}`, invoice_date: null, amount: 1, currency: 'RSD' })
+    }
+    const f = fake(matches, invoices)
+    const a = await loadOpeningProposals(f.c, Array.from({ length: n }, (_, i) => q({ rowId: `r${i}`, number: `N${i}` })))
+    expect(f.ins.map(x => x[2].length)).toEqual([200, 1])
+    expect(a.byRow.size).toBe(n)
+    expect(a.problem).toBeNull()
   })
 
   it('reports an unreadable invoices list', async () => {

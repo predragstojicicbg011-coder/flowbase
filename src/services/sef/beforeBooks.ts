@@ -86,6 +86,12 @@ export const proposalLine = (number: string | null): string =>
 export const linkedLine = (number: string | null): string =>
   `Povezano: faktura sa SEF-a je sada dokument fakture ${number && number.trim() ? number.trim() : 'bez broja'} iz početnog stanja.`
 
+/** A refused link: a Serbian lead before the database's own words. */
+export const linkFailedLine = (message: string): string => `Povezivanje nije uspelo: ${message}`
+
+/** How many invoice ids one `.in()` read carries. */
+export const INVOICE_CHUNK = 200
+
 // ── The writes ──────────────────────────────────────────────────────────────
 
 /** The minimum of a Supabase client this uses; loosely typed, as tests mock it. */
@@ -193,10 +199,14 @@ export async function loadOpeningProposals(client: BeforeBooksClient, questions:
 
   const invoices = new Map<string, any>()
   try {
-    const { data, error } = await client.from('invoices')
-      .select('id, invoice_number, invoice_date, amount, currency').in('id', ids)
-    if (error) problem = problem || error.message || BEFORE_BOOKS_TEXT.serverSilent
-    ;(data || []).forEach((r: any) => invoices.set(r.id, r))
+    // In chunks of 200, as invoiceDocuments does: a few hundred ids in one
+    // `.in()` is a URL too long for PostgREST.
+    for (let i = 0; i < ids.length; i += INVOICE_CHUNK) {
+      const { data, error } = await client.from('invoices')
+        .select('id, invoice_number, invoice_date, amount, currency').in('id', ids.slice(i, i + INVOICE_CHUNK))
+      if (error) problem = problem || error.message || BEFORE_BOOKS_TEXT.serverSilent
+      ;(data || []).forEach((r: any) => invoices.set(r.id, r))
+    }
   } catch {
     problem = problem || BEFORE_BOOKS_TEXT.serverSilent
   }

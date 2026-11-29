@@ -305,13 +305,30 @@ describe('proposals from the opening balance', () => {
     expect(mockState.invoked).toEqual([])
   })
 
-  it('shows a refused link on the row, as it came', async () => {
+  it('shows a refused link on the row, after a Serbian lead', async () => {
     mockState.matches = { 'F-a1': [{ invoice_id: 'o1', sure: true }] }
     mockState.opening = [{ id: 'o1', invoice_number: 'P-7', invoice_date: '2026-10-01', amount: 1200, currency: 'RSD' }]
     mockState.rpcError.sef_inbox_mark_imported = 'That row is not waiting to be booked — it is already decided, or already linked to an invoice.'
     const c = await show()
     const p = await within(rowEl(c, 'a1')!).findByText('Predlog: faktura P-7 iz početnog stanja')
     fireEvent.click(within(p.closest('[data-proposal]') as HTMLElement).getByRole('button', { name: 'Poveži sa početnim stanjem' }))
-    await waitFor(() => expect(within(rowEl(c, 'a1')!).getByRole('alert')).toHaveTextContent('That row is not waiting to be booked'))
+    await waitFor(() => expect(within(rowEl(c, 'a1')!).getByRole('alert')).toHaveTextContent(
+      'Povezivanje nije uspelo: That row is not waiting to be booked — it is already decided, or already linked to an invoice.'))
+  })
+
+  it('asks each row once: a reload asks only rows not asked yet', async () => {
+    mockState.matches = { 'F-a3': [{ invoice_id: 'o3', sure: false }] }
+    mockState.opening = [{ id: 'o3', invoice_number: 'P-3', invoice_date: '2026-10-01', amount: 1200, currency: 'RSD' }]
+    const c = await show()
+    const asked = () => mockState.rpcs.filter(([fn]) => fn === 'opening_match').map(([, a]) => a.p_number).sort()
+    expect(asked()).toEqual(['F-a1', 'F-a3'])
+    // A row that becomes marked between loads (books start unchanged, turnover moved back).
+    mockState.rows = mockState.rows.map(r => (r.id === 'a2' ? { ...r, turnover_date: '2026-10-05' } : r))
+    fireEvent.click(within(rowEl(c, 'a1')!).getByRole('button', { name: 'Zanemari' }))
+    await screen.findByText('Zanemareno: 1 faktura. Nalaze se u kartici „Zanemarene“.')
+    await act(async () => { await new Promise(res => setTimeout(res, 0)) })
+    expect(asked()).toEqual(['F-a1', 'F-a2', 'F-a3'])
+    // The cached answer still shows after the reload.
+    expect(within(rowEl(c, 'a3')!).getByText('Predlog: faktura P-3 iz početnog stanja')).toBeInTheDocument()
   })
 })

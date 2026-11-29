@@ -21,7 +21,7 @@ describe('stateRefusal', () => {
   it('refuses an ignored row the same way, in Serbian', () => {
     expect(stateRefusal('ignored')).toEqual({ error: IGNORED_REFUSAL, status: 409 })
     expect(IGNORED_REFUSAL).toBe(
-      'Ova faktura je zanemarena jer joj je promet pre početka knjiga. Vratite je u red ako želite da je proknjižite. Ništa nije preuzeto sa SEF-a.')
+      'Ova faktura je zanemarena jer joj je promet pre početka knjiga. Ako želite da je proknjižite, prvo kliknite „Vrati“ u kartici „Zanemarene“. Ništa nije preuzeto sa SEF-a.')
   })
 
   it('lets every other state through', () => {

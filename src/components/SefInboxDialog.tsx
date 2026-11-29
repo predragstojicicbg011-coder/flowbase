@@ -38,7 +38,7 @@ import { loadBooksStart } from '../services/sef/archiveClient'
 import { linkInvoiceToSef } from '../services/sef/invoiceDocuments'
 import {
   isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag, proposalLine, linkedLine,
-  ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
+  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
 } from '../services/sef/beforeBooks'
 
 // The inbox of invoices SEF has sent us.
@@ -253,10 +253,11 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
   // Books start (Podešavanja → SEF). Without it nothing is marked and nothing
   // can be ignored. Read through the function: `job_config` is not readable here.
   const [booksStart, setBooksStart] = useState<string | null>(null)
-  // Opening-balance invoices that may be a marked waiting row, asked again after every load.
+  // Opening-balance invoices that may be a marked waiting row, by row id.
   const [proposals, setProposals] = useState<Map<string, OpeningCandidate[]>>(new Map())
   const [proposalProblem, setProposalProblem] = useState('')
-  const [loadEpoch, setLoadEpoch] = useState(0)
+  // Rows already asked about, for the life of the dialog: a reload asks only new ones.
+  const proposalsAsked = useRef(new Set<string>())
 
   // State is asynchronous and a double click arrives faster than a render, so
   // the guard is a ref. What a second click would cost is a SEF call and a
@@ -378,7 +379,6 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     setAttachments(attachmentsByInbox(attachmentRows))
     setInstalments(instalmentRows)
     setBooksStart(start)
-    setLoadEpoch(n => n + 1)
     setError(problems.join(' '))
     setLoading(false)
   }, [])
@@ -458,24 +458,24 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
   const markedKey = marked.map(r => r.id).join(',')
 
   // Proposals only for the people who can link one (sef_inbox_mark_imported is
-  // theirs); asked again after every load, because a link takes the invoice.
+  // theirs). Each row is asked once for the life of the dialog; a reload asks
+  // only rows marked since, and a row that left the queue drops out of `marked`.
   useEffect(() => {
-    if (!keepsBooks || !booksStart || marked.length === 0) {
-      setProposals(prev => (prev.size ? new Map() : prev)); setProposalProblem('')
-      return
-    }
-    let live = true
-    loadOpeningProposals(supabase, marked.map(r => ({
+    if (!keepsBooks || !booksStart) return
+    const todo = marked.filter(r => !proposalsAsked.current.has(r.id))
+    if (todo.length === 0) return
+    todo.forEach(r => proposalsAsked.current.add(r.id))
+    loadOpeningProposals(supabase, todo.map(r => ({
       rowId: r.id, companyId: r.company_id, direction: 'purchase' as const,
       vatNumber: r.supplier_vat_number, number: r.document_number, documentType: r.document_type,
       amount: r.amount, currency: r.currency,
     }))).then(a => {
-      if (!live || !mounted.current) return
-      setProposals(a.byRow); setProposalProblem(a.problem || '')
+      if (!mounted.current) return
+      if (a.byRow.size) setProposals(prev => { const next = new Map(prev); a.byRow.forEach((v, k) => next.set(k, v)); return next })
+      if (a.problem) setProposalProblem(a.problem)
     })
-    return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markedKey, booksStart, keepsBooks, loadEpoch])
+  }, [markedKey, booksStart, keepsBooks])
 
   // New invoices (still New on SEF) first, the rest in the order they came
   // (newest sent first). The sort is stable, so within each group it holds.
@@ -653,7 +653,7 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     try {
       await linkInvoiceToSef(supabase, row.id, c.invoiceId)
     } catch (e) {
-      setRowError({ id: row.id, text: e instanceof Error ? e.message : String(e) })
+      setRowError({ id: row.id, text: linkFailedLine(e instanceof Error ? e.message : String(e)) })
       return
     }
     await load()
