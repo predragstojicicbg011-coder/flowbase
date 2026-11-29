@@ -120,6 +120,11 @@ fajl.
 | Download opening-balance PDFs (button) | Preuzmi PDF-ove faktura iz početnog stanja |
 | Number of invoices (column) | Broj faktura |
 | Server did not answer (no technical names) | Server nije odgovorio. Pokušajte ponovo. |
+| Partner card section of archive invoices | Fakture sa SEF-a pre 01.11.2026 (ne ulaze u saldo) |
+| Received / issued (one invoice, column Smer) | Ulazna / Izlazna |
+| SEF status (column) | Status na SEF-u |
+| Fetch the PDF from SEF (button tooltip) / Show the PDF | Preuzmi PDF sa SEF-a / Prikaži PDF |
+| Fetching would mark it Seen (confirm) | SEF će ovu fakturu označiti kao viđenu. Nastaviti? |
 
 ## Klasifikacija
 

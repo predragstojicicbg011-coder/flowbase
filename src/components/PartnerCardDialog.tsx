@@ -4,10 +4,15 @@ import { useCompanies } from '../contexts/CompaniesContext'
 import { DIALOG, chrome } from './dialogTheme'
 import { fmtMoney } from '../utils/formatters'
 import { buildPartnerCard } from '../services/partnerCard'
-import { loadPartnerCard, type CardCurrency, type PartnerCardData } from '../services/loadPartnerCard'
-import DocumentViewerDialog from './DocumentViewerDialog'
+import {
+  archiveDirectionWord, archiveSectionTitle, balanceInput, loadPartnerCard,
+  type ArchiveCardRow, type CardCurrency, type PartnerCardData,
+} from '../services/loadPartnerCard'
+import DocumentViewerDialog, { type ViewerDocument } from './DocumentViewerDialog'
 import { partnerCardPrintHtml } from '../services/partnerCardPrint'
 import { iosNumber, iosPrintHtml, iosVoidedWarning, openItemsAsOf } from '../services/iosStatement'
+import { CONFIRM_SEEN_TEXT, requestArchivePdf } from '../services/sef/archiveClient'
+import { sefStatusWord } from '../services/sef/sefStatusWords'
 
 // ─── Kartica partnera ───────────────────────────────────────────────────────
 //
@@ -16,6 +21,9 @@ import { iosNumber, iosPrintHtml, iosVoidedWarning, openItemsAsOf } from '../ser
 // Advances to suppliers and direct payments are listed below the balance and
 // do not move it. „PDF“ shows the bill and the supplier's attachments in place.
 // In dinars or in euros, as booked.
+// Below those, the SEF invoices from before books start (sef_archive): not in
+// the books, never in the balance or the IOS, whatever Od/Do, each in its own
+// currency; their PDF is fetched from SEF on a click (sef-archive `pdf`).
 
 const dateSr = (d: string | null) => (d ? d.split('-').reverse().join('.') : '—')
 
@@ -28,6 +36,9 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
   const [data, setData] = useState<PartnerCardData | null>(null)
   const [error, setError] = useState('')
   const [viewing, setViewing] = useState<{ id: string; title: string } | null>(null)
+  const [viewingArchive, setViewingArchive] = useState<{ documents: ViewerDocument[]; title: string } | null>(null)
+  const [archiveBusy, setArchiveBusy] = useState<string | null>(null)
+  const [archiveNotice, setArchiveNotice] = useState<{ text: string; tone: 'red' | 'amber' } | null>(null)
   const [currency, setCurrency] = useState<CardCurrency>('RSD')
 
   useEffect(() => { if (!companyId && defaultCompany?.id) setCompanyId(defaultCompany.id) }, [defaultCompany?.id]) // eslint-disable-line
@@ -59,6 +70,7 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
         card,
         generatedOn: today,
         currency,
+        archive: data?.booksStart ? { booksStart: data.booksStart, rows: data.archive } : null,
       })
       printInFrame(html, 'Kartica za štampu')
     } catch (err) {
@@ -101,8 +113,9 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
     try {
       const { company, who, today } = await parties()
       const asOf = to || today
-      const onDay = buildPartnerCard(data, { from: null, to: asOf })
-      const statement = openItemsAsOf(data, asOf)
+      // The archive is not in the books: neither the balance nor the IOS sees it.
+      const onDay = buildPartnerCard(balanceInput(data), { from: null, to: asOf })
+      const statement = openItemsAsOf(balanceInput(data), asOf)
       // An invoice stornoed on SEF still stands in the books: the IOS would
       // say it is owed. Printed only when asked again, with a note on it.
       const warning = iosVoidedWarning(statement.items)
@@ -123,7 +136,41 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
     }
   }
 
-  const card = useMemo(() => data && buildPartnerCard(data, { from: from || null, to: to || null }), [data, from, to])
+  const card = useMemo(() => data && buildPartnerCard(balanceInput(data), { from: from || null, to: to || null }), [data, from, to])
+
+  /**
+   * An archive invoice's PDF: served from storage when kept, else fetched from
+   * SEF. A received invoice still New would turn Seen, so the function asks
+   * first; the confirm is offered only to someone allowed to give it, and any
+   * refusal is shown as the function words it.
+   */
+  const openArchivePdf = async (row: ArchiveCardRow) => {
+    setArchiveBusy(row.id); setArchiveNotice(null)
+    try {
+      let answer = await requestArchivePdf(supabase, row.id)
+      if (answer.kind === 'confirm') {
+        if (!answer.canConfirm) {
+          setArchiveNotice({ text: answer.message || CONFIRM_SEEN_TEXT, tone: 'amber' })
+          return
+        }
+        if (!window.confirm(answer.message || CONFIRM_SEEN_TEXT)) return
+        answer = await requestArchivePdf(supabase, row.id, true)
+      }
+      if (answer.kind === 'path') {
+        const path = answer.path
+        setData(d => d && ({ ...d, archive: d.archive.map(a => (a.id === row.id ? { ...a, hasPdf: true } : a)) }))
+        setViewingArchive({ documents: [{ key: 'sef', label: 'Račun', path }], title: `${partner.name} · ${row.number || 'bez broja'}` })
+      } else if (answer.kind === 'error') {
+        setArchiveNotice({ text: answer.error, tone: 'red' })
+      } else {
+        // A second confirm request after a yes: say so rather than loop.
+        setArchiveNotice({ text: answer.message || CONFIRM_SEEN_TEXT, tone: 'amber' })
+      }
+    } finally {
+      setArchiveBusy(null)
+    }
+  }
+
   const money = (n: number) => fmtMoney(n, currency)
   /** The document's PDF, named by its number: on a payment's row it is the bill paid. */
   const clip = (id: string | null) => {
@@ -267,11 +314,51 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
                   ))}
                 </div>
               )}
+
+              {data?.archiveError && (
+                <div style={{ ...box, color: DIALOG.red, fontSize: '12px' }}>{data.archiveError}</div>
+              )}
+
+              {data?.booksStart && data.archive.length > 0 && (
+                <div style={box}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: DIALOG.text, marginBottom: '6px' }}>{archiveSectionTitle(data.booksStart)}</div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        <th style={th}>Datum</th><th style={th}>Broj</th><th style={th}>Smer</th>
+                        <th style={{ ...th, textAlign: 'right' }}>Iznos</th><th style={th}>Status na SEF-u</th><th style={th}></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.archive.map(a => (
+                        <tr key={a.id}>
+                          <td style={{ ...td, whiteSpace: 'nowrap' }}>{dateSr(a.date)}</td>
+                          <td style={td}>{a.number || 'bez broja'}</td>
+                          <td style={td}>{archiveDirectionWord(a.direction)}</td>
+                          <td style={num}>{a.amount == null ? '—' : fmtMoney(a.amount, a.currency || 'RSD')}</td>
+                          <td style={td}>{sefStatusWord(a.status) ?? '—'}</td>
+                          <td style={{ ...td, textAlign: 'right' }}>
+                            <button aria-label={`PDF sa SEF-a ${a.number || 'bez broja'}`} disabled={archiveBusy !== null}
+                              title={a.hasPdf ? 'Prikaži PDF' : 'Preuzmi PDF sa SEF-a'}
+                              onClick={() => openArchivePdf(a)} style={{ ...pdfChip, cursor: archiveBusy !== null ? 'default' : 'pointer' }}>
+                              {archiveBusy === a.id ? '…' : 'PDF'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {archiveNotice && (
+                    <div role="alert" style={{ fontSize: '11.5px', marginTop: '6px', color: archiveNotice.tone === 'red' ? DIALOG.red : DIALOG.amber }}>{archiveNotice.text}</div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
       </div>
       {viewing && <DocumentViewerDialog invoiceId={viewing.id} title={viewing.title} onClose={() => setViewing(null)} />}
+      {viewingArchive && <DocumentViewerDialog documents={viewingArchive.documents} title={viewingArchive.title} onClose={() => setViewingArchive(null)} />}
     </div>
   )
 }

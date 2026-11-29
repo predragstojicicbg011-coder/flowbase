@@ -10,6 +10,8 @@
 
 import { fmtMoney, fmtNum } from '../utils/formatters'
 import type { PartnerCard } from './partnerCard'
+import { archiveDirectionWord, archiveSectionTitle, type ArchiveCardRow } from './loadPartnerCard'
+import { sefStatusWord } from './sef/sefStatusWords'
 
 export interface PrintParty { name?: string | null; full_legal_name?: string | null; tax_id?: string | null; pib?: string | null; address?: string | null; city?: string | null }
 
@@ -35,6 +37,11 @@ export function partnerCardPrintHtml(p: {
   generatedOn: string
   /** The currency the card is in (loadPartnerCard); dinars when not given. */
   currency?: string
+  /**
+   * SEF invoices from before books start: printed after the balance, as on
+   * screen, each in its own currency. Not part of the balance (nor of the IOS).
+   */
+  archive?: { booksStart: string; rows: ArchiveCardRow[] } | null
 }): string {
   const { card, period } = p
   const currency = p.currency || 'RSD'
@@ -61,6 +68,14 @@ export function partnerCardPrintHtml(p: {
   const direct = card.direct.length
     ? `<h3>Direktna plaćanja bez računa (ne menjaju saldo)</h3><table class="list">`
       + card.direct.map(t => `<tr><td>${dateSr(t.date)}</td><td>${t.direction === 'in' ? 'Uplata' : 'Isplata'} — ${esc(t.bank || 'banka')}${t.note ? ` · „${esc(t.note)}“` : ''}</td><td class="n">${money(t.amount)}</td></tr>`).join('')
+      + '</table>'
+    : ''
+
+  const archive = p.archive && p.archive.rows.length
+    ? `<h3>${esc(archiveSectionTitle(p.archive.booksStart))}</h3><table class="list">`
+      + '<thead><tr><th>Datum</th><th>Broj</th><th>Smer</th><th class="n">Iznos</th><th>Status na SEF-u</th></tr></thead>'
+      + p.archive.rows.map(a => `<tr><td>${dateSr(a.date)}</td><td>${esc(a.number || 'bez broja')}</td><td>${archiveDirectionWord(a.direction)}</td>`
+        + `<td class="n">${a.amount == null ? '—' : esc(fmtMoney(a.amount, a.currency || 'RSD'))}</td><td>${esc(sefStatusWord(a.status) ?? '—')}</td></tr>`).join('')
       + '</table>'
     : ''
 
@@ -104,6 +119,7 @@ ${rows}
 <div class="total"><span>${esc(card.verdict)}${period.to ? ` na ${dateSr(period.to)}` : ''}</span><span>${money(Math.abs(card.closing))}</span></div>
 ${advances}
 ${direct}
+${archive}
 <script>window.addEventListener('load', function () { window.focus(); window.print(); });</script>
 </body></html>`
 }

@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
 import PartnerCardDialog from './PartnerCardDialog'
 
 // The partner's card on screen: the running balance, the verdict, the two
@@ -8,11 +8,13 @@ import PartnerCardDialog from './PartnerCardDialog'
 
 const mockData: any = {}
 const mockLoads: string[] = []
-jest.mock('../services/loadPartnerCard', () => ({ loadPartnerCard: async (_c: any, _p: string, _co: string, currency: string) => { mockLoads.push(currency); return mockData } }))
+jest.mock('../services/loadPartnerCard', () => ({ ...jest.requireActual('../services/loadPartnerCard'), loadPartnerCard: async (_c: any, _p: string, _co: string, currency: string) => { mockLoads.push(currency); return mockData } }))
 jest.mock('../contexts/CompaniesContext', () => ({
   useCompanies: () => ({ companies: [{ id: 'co', name: 'Firma doo' }], defaultCompany: { id: 'co', name: 'Firma doo' }, showPicker: false }),
 }))
-jest.mock('./DocumentViewerDialog', () => ({ invoiceId, title }: any) => <div>Pregled {invoiceId} · {title}</div>)
+jest.mock('./DocumentViewerDialog', () => ({ invoiceId, documents, title }: any) =>
+  <div>Pregled {invoiceId ?? documents.map((d: any) => d.path).join(',')} · {title}</div>)
+const mockInvoke: { answers: any[]; sent: any[] } = { answers: [], sent: [] }
 jest.mock('../supabase', () => {
   const rows: Record<string, any> = {
     company_profiles: { full_legal_name: 'Firma doo', address: 'Ulica 1', city: 'Beograd', pib: '100000001' },
@@ -22,7 +24,17 @@ jest.mock('../supabase', () => {
     const b: any = { select: () => b, eq: () => b, maybeSingle: async () => ({ data: rows[t] ?? null, error: null }) }
     return b
   }
-  return { supabase: { from: (t: string) => q(t) } }
+  return {
+    supabase: {
+      from: (t: string) => q(t),
+      functions: {
+        invoke: async (name: string, o: any) => {
+          mockInvoke.sent.push({ name, body: o.body })
+          return mockInvoke.answers.shift() ?? { data: null, error: null }
+        },
+      },
+    },
+  }
 })
 
 const doc = (over: any) => ({
@@ -42,7 +54,10 @@ beforeEach(() => {
     usage: [{ final_invoice_id: 'f745', advance_invoice_id: 'av1', amount_rsd: 323125.57 }], coverage: [],
     direct: [{ id: 'd1', date: '2026-10-15', amount_rsd: 8400, bank: 'Banca Intesa', note: 'prevoz robe', direction: 'out' }],
     withDocs: new Set(['f412']),
+    booksStart: null, archive: [], archiveError: null,
   })
+  mockInvoke.answers.length = 0
+  mockInvoke.sent.length = 0
 })
 
 const open = async () => {
@@ -167,5 +182,173 @@ describe('an invoice stornoed on SEF', () => {
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
     const frame = document.querySelector('iframe[title="IOS za štampu"]') as HTMLIFrameElement
     expect(frame.srcdoc).toContain('<div class="void">Stornirana na SEF-u</div>')
+  })
+})
+
+// ── SEF invoices from before books start ───────────────────────────────────
+
+const TITLE = 'Fakture sa SEF-a pre 01.11.2026 (ne ulaze u saldo)'
+const archiveRow = (over: any) => ({
+  id: 'a', direction: 'purchase', date: '2026-03-10', number: null, amount: 1000, currency: 'RSD', status: 'Approved', hasPdf: false, isNew: false, ...over,
+})
+const withArchive = () => Object.assign(mockData, {
+  booksStart: '2026-11-01',
+  archive: [
+    archiveRow({ id: 'a1', number: 'UF-7/26', date: '2026-02-01', amount: 12000, status: 'Approved', hasPdf: true }),
+    archiveRow({ id: 'a2', number: 'UF-9/26', date: '2026-05-02', amount: 2500.5, currency: 'EUR', status: 'New', isNew: true }),
+    archiveRow({ id: 'a3', number: null, direction: 'sales', date: '2026-06-06', amount: 4800, status: 'Sent' }),
+  ],
+})
+const verdictText = () => screen.getByText(/^Dugujemo partneru/).parentElement!.textContent
+
+describe('SEF invoices from before books start on the card', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it('are listed below the balance, each in its own currency, with the SEF status in words', async () => {
+    withArchive()
+    await open()
+    expect(screen.getByText(TITLE)).toBeInTheDocument()
+    const section = screen.getByText(TITLE).parentElement!
+    const rows = Array.from(section.querySelectorAll('tbody tr')).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent))
+    expect(rows).toEqual([
+      ['01.02.2026', 'UF-7/26', 'Ulazna', '12.000,00 RSD', 'Odobrena', 'PDF'],
+      ['02.05.2026', 'UF-9/26', 'Ulazna', '2.500,50 EUR', 'Nova', 'PDF'],
+      ['06.06.2026', 'bez broja', 'Izlazna', '4.800,00 RSD', 'Poslata', 'PDF'],
+    ])
+    expect(Array.from(section.querySelectorAll('th')).map(th => th.textContent)).toEqual(['Datum', 'Broj', 'Smer', 'Iznos', 'Status na SEF-u', ''])
+  })
+
+  it('leave the balance exactly as it was without them', async () => {
+    await open()
+    const without = verdictText()
+    const rowsWithout = document.querySelectorAll('table')[0].querySelectorAll('tbody tr').length
+    cleanup()
+    withArchive()
+    await open()
+    expect(verdictText()).toBe(without)
+    expect(document.querySelectorAll('table')[0].querySelectorAll('tbody tr').length).toBe(rowsWithout)
+  })
+
+  it('stay whatever the period Od/Do', async () => {
+    withArchive()
+    await open()
+    fireEvent.change(screen.getByLabelText('Od'), { target: { value: '2026-10-10' } })
+    fireEvent.change(screen.getByLabelText('Do'), { target: { value: '2026-10-11' } })
+    expect(screen.queryByText('Račun F-412/26')).not.toBeInTheDocument()
+    expect(screen.getByText(TITLE)).toBeInTheDocument()
+    expect(screen.getByText('UF-7/26')).toBeInTheDocument()
+    expect(screen.getByText('UF-9/26')).toBeInTheDocument()
+  })
+
+  it('are not shown without books start, nor when there are none', async () => {
+    Object.assign(mockData, { booksStart: null, archive: [] })
+    await open()
+    expect(screen.queryByText(/Fakture sa SEF-a pre/)).not.toBeInTheDocument()
+    cleanup()
+    Object.assign(mockData, { booksStart: '2026-11-01', archive: [] })
+    await open()
+    expect(screen.queryByText(/Fakture sa SEF-a pre/)).not.toBeInTheDocument()
+  })
+
+  it('say why when they could not be read, and the card stands', async () => {
+    Object.assign(mockData, { booksStart: '2026-11-01', archive: [], archiveError: 'Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied' })
+    await open()
+    expect(screen.getByText('Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied')).toBeInTheDocument()
+    expect(screen.getByText(/^Dugujemo partneru/)).toBeInTheDocument()
+  })
+
+  it('open a kept PDF in place with one call, asking nothing', async () => {
+    withArchive()
+    const confirm = jest.spyOn(window, 'confirm')
+    mockInvoke.answers.push({ data: { path: 'co/701.pdf', already_had_it: true }, error: null })
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-7/26'))
+    expect(await screen.findByText('Pregled co/701.pdf · Beton Plus doo · UF-7/26')).toBeInTheDocument()
+    expect(mockInvoke.sent).toEqual([{ name: 'sef-archive', body: { action: 'pdf', archiveId: 'a1' } }])
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('a received invoice still New: asks first, and fetches only after yes', async () => {
+    withArchive()
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true)
+    mockInvoke.answers.push(
+      { data: { needsConfirm: true, canConfirm: true, message: 'SEF će ovu fakturu označiti kao viđenu. Nastaviti?', sef_status: 'New' }, error: null },
+      { data: { path: 'co/902.pdf', already_had_it: false }, error: null },
+    )
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-9/26'))
+    expect(await screen.findByText('Pregled co/902.pdf · Beton Plus doo · UF-9/26')).toBeInTheDocument()
+    expect(confirm).toHaveBeenCalledWith('SEF će ovu fakturu označiti kao viđenu. Nastaviti?')
+    expect(mockInvoke.sent.map(s => s.body)).toEqual([
+      { action: 'pdf', archiveId: 'a2' },
+      { action: 'pdf', archiveId: 'a2', confirmSeen: true },
+    ])
+  })
+
+  it('a received invoice still New: the sentence is asked even when the answer carries none', async () => {
+    withArchive()
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false)
+    mockInvoke.answers.push({ data: { needsConfirm: true, canConfirm: true }, error: null })
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-9/26'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(confirm).toHaveBeenCalledWith('SEF će ovu fakturu označiti kao viđenu. Nastaviti?')
+  })
+
+  it('a received invoice still New: a no fetches nothing', async () => {
+    withArchive()
+    jest.spyOn(window, 'confirm').mockReturnValue(false)
+    mockInvoke.answers.push({ data: { needsConfirm: true, canConfirm: true, message: 'SEF će ovu fakturu označiti kao viđenu. Nastaviti?' }, error: null })
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-9/26'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(mockInvoke.sent).toHaveLength(1)
+    expect(screen.queryByText(/^Pregled/)).not.toBeInTheDocument()
+  })
+
+  it('without the right to confirm: says why and offers no confirm', async () => {
+    withArchive()
+    const confirm = jest.spyOn(window, 'confirm')
+    const why = 'Fakturu koja je na SEF-u još nova može da otvori samo ko knjiži, jer je SEF tada označava kao viđenu.'
+    mockInvoke.answers.push({ data: { needsConfirm: true, canConfirm: false, message: why }, error: null })
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-9/26'))
+    expect(await screen.findByText(why)).toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(mockInvoke.sent).toHaveLength(1)
+  })
+
+  it('a refusal from SEF (401 passed through) is shown word for word, never as signing in', async () => {
+    withArchive()
+    const refusal = 'SEF je odbio ključ. Proverite ga u Podešavanjima → API Management i ažurirajte integration_credentials.'
+    mockInvoke.answers.push({ data: null, error: { context: { status: 401, json: async () => ({ error: refusal }) } } })
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a bez broja'))
+    expect(await screen.findByText(refusal)).toBeInTheDocument()
+    expect(screen.queryByText(/Prijavite se/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Pregled/)).not.toBeInTheDocument()
+  })
+})
+
+describe('SEF invoices from before books start, printed', () => {
+  it('are on the printed card, and not on the IOS', async () => {
+    withArchive()
+    document.querySelectorAll('iframe').forEach(f => f.remove())
+    await open()
+    fireEvent.click(screen.getByText('Izvezi PDF'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    const card = document.querySelector('iframe[title="Kartica za štampu"]') as HTMLIFrameElement
+    expect(card.srcdoc).toContain(TITLE)
+    expect(card.srcdoc).toContain('UF-9/26')
+    expect(card.srcdoc).toContain('2.500,50 EUR')
+
+    fireEvent.change(screen.getByLabelText('Do'), { target: { value: '2026-10-31' } })
+    fireEvent.click(screen.getByText('IOS'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    const ios = document.querySelector('iframe[title="IOS za štampu"]') as HTMLIFrameElement
+    expect(ios.srcdoc).toContain('IZVOD OTVORENIH STAVKI')
+    expect(ios.srcdoc).not.toContain('Fakture sa SEF-a')
+    expect(ios.srcdoc).not.toContain('UF-7/26')
+    expect(ios.srcdoc).not.toContain('UF-9/26')
   })
 })

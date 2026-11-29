@@ -240,6 +240,46 @@ export async function runOpeningPdfs(client: ArchiveClientLike): Promise<Opening
   }
 }
 
+// ── An archive invoice's PDF, on a click (partner card) ────────────────────
+
+/** Word for word the function's CONFIRM_SEEN: shown when its answer carries no sentence of its own. */
+export const CONFIRM_SEEN_TEXT = 'SEF će ovu fakturu označiti kao viđenu. Nastaviti?'
+
+export type ArchivePdfResult =
+  /** The PDF is in storage (bucket sef-pdf) at this path; the caller signs it. */
+  | { kind: 'path'; path: string }
+  /**
+   * A received invoice still New (or of unknown status) on SEF: a fetch would
+   * mark it Seen. `message` is the function's sentence; offer the confirm only
+   * when `canConfirm` (someone who keeps the books), otherwise it is the reason.
+   */
+  | { kind: 'confirm'; canConfirm: boolean; message: string | null }
+  /** A refusal, shown as is (SEF's 401/403/429 are passed through: never "sign in again"). */
+  | { kind: 'error'; status: number | null; error: string }
+
+/** One call of `pdf`. `confirmSeen` only after the person said yes to the confirm. */
+export async function requestArchivePdf(
+  client: ArchiveClientLike, archiveId: string, confirmSeen = false,
+): Promise<ArchivePdfResult> {
+  let data: any, error: any
+  try {
+    ({ data, error } = await client.functions.invoke('sef-archive', {
+      body: { action: 'pdf', archiveId, ...(confirmSeen ? { confirmSeen: true } : {}) },
+    }))
+  } catch (e) {
+    return { kind: 'error', status: null, error: SERVER_SILENT }
+  }
+  if (error) {
+    const { status, body } = await failureBody(error)
+    return { kind: 'error', status, error: str(body?.error) || SERVER_SILENT }
+  }
+  if (data && typeof data === 'object' && data.needsConfirm === true) {
+    return { kind: 'confirm', canConfirm: data.canConfirm !== false, message: str(data.message) }
+  }
+  if (data && typeof data === 'object' && str(data.path)) return { kind: 'path', path: data.path }
+  return { kind: 'error', status: null, error: str(data?.error) || SERVER_SILENT }
+}
+
 // ── Where the pull stands (sef_archive_runs, read under RLS) ───────────────
 
 export interface ArchiveRunState {

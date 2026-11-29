@@ -53,3 +53,12 @@ describe('the document viewer', () => {
     expect(await screen.findByText('Za ovaj račun nema sačuvanog PDF-a.')).toBeInTheDocument()
   })
 })
+
+describe('documents given directly (an archive invoice from SEF)', () => {
+  it('shows the given PDF, signed from the SEF bucket, and reads no invoice', async () => {
+    Object.assign(mockDocs, { linked: { pdf_path: 'not/this.pdf' }, attachments: [], uploads: [] })
+    render(<DocumentViewerDialog documents={[{ key: 'sef', label: 'Račun', path: 'co/7.pdf' }]} title="Beton Plus · F-7" onClose={() => {}} />)
+    expect(await screen.findByTitle('PDF dokument')).toHaveAttribute('src', 'https://files/co/7.pdf')
+    expect(screen.getByText('Beton Plus · F-7')).toBeInTheDocument()
+  })
+})

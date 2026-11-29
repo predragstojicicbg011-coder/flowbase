@@ -81,3 +81,43 @@ describe('a proforma a bill used directly, printed (20261125100000)', () => {
     expect(page).toContain('Plaćeno po predračunima, a još nije zatvoreno avansnim računom ni računom: 600,00')
   })
 })
+
+describe('SEF invoices from before books start, printed', () => {
+  const archive = {
+    booksStart: '2026-11-01',
+    rows: [
+      { id: 'a1', direction: 'purchase' as const, date: '2026-02-01', number: 'F-1/<26>', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, isNew: false },
+      { id: 'a3', direction: 'sales' as const, date: null, number: null, amount: 2500.5, currency: 'EUR', status: null, hasPdf: false, isNew: false },
+    ],
+  }
+  const page = partnerCardPrintHtml({
+    company: { full_legal_name: 'Firma Alfa doo' }, partner: { name: 'Beton & Plus doo', tax_id: '100000004' },
+    period: { from: '2026-10-01', to: '2026-10-31' }, card, generatedOn: '2026-10-31', archive,
+  })
+
+  it('are a section of their own after the balance, each in its own currency, escaped', () => {
+    expect(page).toContain('<h3>Fakture sa SEF-a pre 01.11.2026 (ne ulaze u saldo)</h3>')
+    expect(page.indexOf('Fakture sa SEF-a pre')).toBeGreaterThan(page.indexOf('class="total"'))
+    expect(page).toContain('<th>Datum</th><th>Broj</th><th>Smer</th><th class="n">Iznos</th><th>Status na SEF-u</th>')
+    expect(page).toContain('<td>01.02.2026</td><td>F-1/&lt;26&gt;</td><td>Ulazna</td><td class="n">1.000,00 RSD</td><td>Stornirana</td>')
+    expect(page).toContain('<td>—</td><td>bez broja</td><td>Izlazna</td><td class="n">2.500,50 EUR</td><td>—</td>')
+  })
+
+  it('leave the balance as it was', () => {
+    const without = partnerCardPrintHtml({
+      company: { full_legal_name: 'Firma Alfa doo' }, partner: { name: 'Beton & Plus doo', tax_id: '100000004' },
+      period: { from: '2026-10-01', to: '2026-10-31' }, card, generatedOn: '2026-10-31',
+    })
+    const total = (h: string) => h.slice(h.indexOf('<div class="total">'), h.indexOf('</div>', h.indexOf('<div class="total">')))
+    expect(total(page)).toBe(total(without))
+    expect(without).not.toContain('Fakture sa SEF-a pre')
+  })
+
+  it('print nothing when there are none', () => {
+    const empty = partnerCardPrintHtml({
+      company: { full_legal_name: 'Firma Alfa doo' }, partner: { name: 'P' },
+      period: { from: null, to: null }, card, generatedOn: '2026-10-31', archive: { booksStart: '2026-11-01', rows: [] },
+    })
+    expect(empty).not.toContain('Fakture sa SEF-a pre')
+  })
+})

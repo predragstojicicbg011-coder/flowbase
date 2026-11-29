@@ -10,6 +10,8 @@ import { sefObjectUrl, attachmentLabel, SEF_PDF_URL_SECONDS } from '../services/
 // supplier's attachments shown inside the app, over the list one came from,
 // so a bill is looked at before it is paid without leaving the list. Pairing
 // and uploading stay in InvoiceDocumentsDialog; this only shows.
+// Given `documents` instead of an invoice, it shows those (the partner card's
+// SEF invoices from before books start, which are no invoice in the books).
 
 export interface ViewerDocument { key: string; label: string; path: string; bucket?: string }
 
@@ -22,13 +24,21 @@ export function viewerDocuments(d: Awaited<ReturnType<typeof loadInvoiceDocument
   return out
 }
 
-export default function DocumentViewerDialog({ invoiceId, title, onClose }: { invoiceId: string; title?: string; onClose: () => void }) {
+export default function DocumentViewerDialog({ invoiceId, documents, title, onClose }: {
+  invoiceId?: string
+  /** Shown as given, instead of the invoice's documents. */
+  documents?: ViewerDocument[]
+  title?: string
+  onClose: () => void
+}) {
   const [docs, setDocs] = useState<ViewerDocument[] | null>(null)
   const [current, setCurrent] = useState<string | null>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (documents) { setDocs(documents); setCurrent(documents[0]?.key ?? null); return }
+    if (!invoiceId) { setDocs([]); return }
     let cancelled = false
     loadInvoiceDocuments(supabase, invoiceId)
       .then(d => {
@@ -39,7 +49,7 @@ export default function DocumentViewerDialog({ invoiceId, title, onClose }: { in
       })
       .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
     return () => { cancelled = true }
-  }, [invoiceId])
+  }, [invoiceId, documents])
 
   useEffect(() => {
     const doc = docs?.find(d => d.key === current)

@@ -5,6 +5,7 @@ import { loadPartnerCard } from './loadPartnerCard'
 
 function fakeClient(tables: Record<string, any[]>, calls: { table: string; inSize: number }[]) {
   return {
+    rpc: async () => ({ data: null, error: null }),
     from: (table: string) => {
       const q: any = {}
       let inSize = 0
@@ -94,5 +95,119 @@ describe('loading a partner card', () => {
     }, [])
     const d = await loadPartnerCard(client, 'p1', 'co')
     expect(d.documents.map(x => [x.id, x.voided ?? null])).toEqual([['r1', 'Stornirana na SEF-u'], ['r2', null]])
+  })
+})
+
+// ── SEF invoices from before books start (sef_archive) ──────────────────────
+// A fake that honours what the archive read filters on: the partner by id,
+// the company, and the PIB pattern; books start through the rpc.
+
+function archiveClient(opts: {
+  booksStart: string | null
+  partners: { id: string; tax_id: string | null }[]
+  archive: any[]
+  failArchive?: string
+}, seen: { table: string; filters: [string, string, any][] }[] = []) {
+  return {
+    rpc: async (fn: string) => (fn === 'books_start' ? { data: opts.booksStart, error: null } : { data: null, error: null }),
+    from: (table: string) => {
+      const filters: [string, string, any][] = []
+      const q: any = {}
+      for (const m of ['select', 'order', 'range', 'is']) q[m] = () => q
+      q.eq = (c: string, v: any) => { filters.push(['eq', c, v]); return q }
+      q.in = (c: string, v: any) => { filters.push(['in', c, v]); return q }
+      q.ilike = (c: string, v: any) => { filters.push(['ilike', c, v]); return q }
+      const rows = () => {
+        if (table === 'partners') return opts.partners
+        if (table === 'sef_archive') return opts.archive
+        return []
+      }
+      const keep = (r: any) => filters.every(([op, c, v]) =>
+        op === 'eq' ? r[c] === v
+          : op === 'ilike' ? new RegExp('^' + String(v).replace(/%/g, '.*') + '$', 'i').test(String(r[c] ?? ''))
+            : true)
+      const result = () => {
+        seen.push({ table, filters })
+        if (table === 'sef_archive' && opts.failArchive) return { data: null, error: { message: opts.failArchive } }
+        return { data: rows().filter(keep), error: null }
+      }
+      q.maybeSingle = async () => { const r = result(); return { data: r.data?.[0] ?? null, error: r.error } }
+      q.then = (ok: any, bad: any) => Promise.resolve(result()).then(ok, bad)
+      return q
+    },
+  }
+}
+
+const arch = (over: any) => ({
+  id: 'a', company_id: 'co', direction: 'purchase', sef_invoice_id: 1, document_number: null, partner_vat_number: 'RS100000004',
+  issue_date: '2026-03-10', turnover_date: '2026-03-10', amount: 1000, currency: 'RSD', sef_status: 'Approved', pdf_path: null, ...over,
+})
+
+describe('the card’s SEF invoices from before books start', () => {
+  const partners = [{ id: 'p1', tax_id: '100000004' }, { id: 'p2', tax_id: ' 100-000-004 ' }, { id: 'p3', tax_id: '100000005' }, { id: 'p4', tax_id: null }]
+  const archive = [
+    arch({ id: 'a2', document_number: 'IF-2/26', issue_date: '2026-05-02', amount: 2500.5, currency: 'EUR', sef_status: 'New', direction: 'purchase' }),
+    arch({ id: 'a1', document_number: 'F-1/26', issue_date: '2026-02-01', sef_status: 'Storno', pdf_path: 'co/1.pdf' }),
+    arch({ id: 'a3', document_number: '17/2026', direction: 'sales', partner_vat_number: '100000004', issue_date: null, turnover_date: '2026-04-04', sef_status: 'Sent' }),
+    // Another partner's, a longer PIB that only contains this one, another company's.
+    arch({ id: 'x1', partner_vat_number: 'RS100000005' }),
+    arch({ id: 'x2', partner_vat_number: '1100000004' }),
+    arch({ id: 'x3', company_id: 'other' }),
+  ]
+
+  it('reads the partner’s PIB in any spelling, in date order, kept apart from the balance', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }), 'p1', 'co')
+    expect(d.booksStart).toBe('2026-11-01')
+    expect(d.archiveError).toBeNull()
+    expect(d.archive).toEqual([
+      { id: 'a1', direction: 'purchase', date: '2026-02-01', number: 'F-1/26', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, isNew: false },
+      { id: 'a3', direction: 'sales', date: '2026-04-04', number: '17/2026', amount: 1000, currency: 'RSD', status: 'Sent', hasPdf: false, isNew: false },
+      { id: 'a2', direction: 'purchase', date: '2026-05-02', number: 'IF-2/26', amount: 2500.5, currency: 'EUR', status: 'New', hasPdf: false, isNew: true },
+    ])
+    // Nothing of the archive is a document, a payment or a direct payment.
+    expect(d.documents).toEqual([])
+    expect(d.payments).toEqual([])
+    expect(d.direct).toEqual([])
+  })
+
+  it('gives the same invoices to two partners with the same PIB (duplicate partners)', async () => {
+    const one = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }), 'p1', 'co')
+    const two = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }), 'p2', 'co')
+    expect(two.archive.map(a => a.id)).toEqual(one.archive.map(a => a.id))
+    expect(two.archive).toHaveLength(3)
+    const other = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }), 'p3', 'co')
+    expect(other.archive.map(a => a.id)).toEqual(['x1'])
+  })
+
+  it('is the same in euros: amounts stay in the invoice’s currency', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }), 'p1', 'co', 'EUR')
+    expect(d.archive.map(a => [a.amount, a.currency])).toEqual([[1000, 'RSD'], [1000, 'RSD'], [2500.5, 'EUR']])
+  })
+
+  it('reads nothing without books start, and nothing for a partner without a PIB', async () => {
+    const seen: any[] = []
+    const none = await loadPartnerCard(archiveClient({ booksStart: null, partners, archive }, seen), 'p1', 'co')
+    expect(none.booksStart).toBeNull()
+    expect(none.archive).toEqual([])
+    expect(seen.some(s => s.table === 'sef_archive')).toBe(false)
+    const seen2: any[] = []
+    const noPib = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive }, seen2), 'p4', 'co')
+    expect(noPib.booksStart).toBe('2026-11-01')
+    expect(noPib.archive).toEqual([])
+    expect(seen2.some(s => s.table === 'sef_archive')).toBe(false)
+  })
+
+  it('marks as New only a received invoice: an issued one is read from SEF without marking it', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive: [
+      arch({ id: 'n1', direction: 'purchase', sef_status: ' new ' }),
+      arch({ id: 'n2', direction: 'sales', sef_status: 'New' }),
+    ] }), 'p1', 'co')
+    expect(d.archive.map(a => [a.id, a.isNew])).toEqual([['n1', true], ['n2', false]])
+  })
+
+  it('a failed archive read leaves the card standing and says why', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, failArchive: 'permission denied' }), 'p1', 'co')
+    expect(d.archive).toEqual([])
+    expect(d.archiveError).toBe('Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied')
   })
 })
