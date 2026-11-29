@@ -1,6 +1,6 @@
 import {
   isHalcomLines, isHalcomCover, parseHalcomLines, parseHalcomCover, halcomRows, checkHalcomCover,
-  describeHalcomCheck, describeWithoutCover, statementNumberFromFileName, halcomTotals,
+  describeHalcomCheck, describeWithoutCover, statementNumberFromFileName, halcomTotals, halcomStatementNumber,
 } from './halcomStatement'
 import { decodeStatement } from './decodeUpload'
 import {
@@ -36,6 +36,18 @@ describe('detection', () => {
     expect(isHalcomCover(raiffeisen)).toBe(false)
     expect(isHalcomLines('')).toBe(false)
     expect(isHalcomCover('')).toBe(false)
+  })
+
+  it('takes a line with no bank id whose trailing spaces were trimmed', () => {
+    const blank = halcomLine({ direction: '1', date: '10.10.26', paras: 100, name: 'BEZ ID', id: '' }).trimEnd()
+    expect(blank.length).toBeLessThanOrEqual(240)
+    const text = [...SAMPLE_LINES, blank].join(CRLF.slice(-2))
+    expect(isHalcomLines(text)).toBe(true)
+    const rows = halcomRows(parseHalcomLines(text), '41')
+    expect(rows).toHaveLength(4)
+    expect(rows[3]).not.toHaveProperty('natural_key')
+    expect(rows[3].partner_name).toBe('BEZ ID')
+    expect(rows.slice(0, 3).every(r => r.natural_key)).toBe(true)
   })
 
   it('refuses a line file with one line that is not a record', () => {
@@ -93,7 +105,7 @@ describe('parseHalcomLines', () => {
     const lines = parseHalcomLines(decoded.text)
     expect(lines.map(l => l.counterpartyName)).toEqual(['ŠUMADIJA ĐURĐEVIĆ DOO', 'PUMPA ČAČAK', 'KUPAC ŽITO DOO'])
     expect(lines[0].purpose).toBe('PLAĆANJE PO FAKTURI 555')
-    expect(decoded.text).not.toContain('�')
+    expect(decoded.text).not.toContain(String.fromCharCode(0xfffd))
   })
 
   it('still reads a line an editor trimmed of its trailing spaces', () => {
@@ -126,6 +138,27 @@ describe('statementNumberFromFileName', () => {
     expect(statementNumberFromFileName(SAMPLE_LINE_FILE_NAME)).toBe('41')
     expect(statementNumberFromFileName(SAMPLE_COVER_FILE_NAME)).toBe('41')
     expect(statementNumberFromFileName('izvod.txt')).toBe('')
+  })
+
+  it('survives the browser renaming a second download', () => {
+    expect(statementNumberFromFileName('170000000012345611_22_0041_20261010184152 (1).txt')).toBe('41')
+    expect(statementNumberFromFileName('170000000012345611_22_0041_20261010184152 (2).txt')).toBe('41')
+    expect(statementNumberFromFileName('170000000012345611_22_0041_20261010184152_cov (1).txt')).toBe('41')
+  })
+})
+
+describe('halcomStatementNumber', () => {
+  const cover = parseHalcomCover(halcomCover({
+    date: '10102026', opening: 0, debitCount: 0, debitParas: 0, creditCount: 0, creditParas: 0, statement: 41,
+  }))!
+
+  it("takes the line file's name over the cover", () => {
+    expect(halcomStatementNumber('170000000012345611_22_1041_20261010184152.txt', cover)).toBe('1041')
+  })
+
+  it('falls back to the cover when the name does not parse', () => {
+    expect(halcomStatementNumber('izvod.txt', cover)).toBe('41')
+    expect(halcomStatementNumber('izvod.txt', null)).toBe('')
   })
 })
 
@@ -192,6 +225,21 @@ describe('checkHalcomCover', () => {
       date: '10102026', opening: 0, debitCount: 2, debitParas: 150000, creditCount: 1, creditParas: 900001, statement: 41,
     }))!
     expect(checkHalcomCover(lines, other).differences).toEqual([{ kind: 'creditParas', lines: 900000, cover: 900001 }])
+  })
+
+  it("numbers the statement by the name, and takes the cover's three digits as the same number", () => {
+    const check = checkHalcomCover(lines, cover, '170000000012345611_22_1041_20261010184152.txt')
+    expect(check.agrees).toBe(true)
+    expect(check.statementNumber).toBe('1041')
+    expect(describeHalcomCheck(check, cover).text).toMatch(/^Izvod 1041 od 10\.10\.2026: /)
+  })
+
+  it('says when the name and the cover number different statements', () => {
+    const check = checkHalcomCover(lines, cover, '170000000012345611_22_0042_20261010184152.txt')
+    expect(check.differences).toEqual([{ kind: 'statementNumber', lines: '42', cover: '41' }])
+    expect(describeHalcomCheck(check, cover).text).toBe(
+      'Izvod 42 od 10.10.2026 se ne slaže sa zbirnim fajlom: broj izvoda je 42 u nazivu fajla sa stavkama, a 41 u zbirnom fajlu. '
+      + 'Proverite da li su oba fajla sa istog izvoda pre knjiženja.')
   })
 
   it('catches a cover of another account', () => {

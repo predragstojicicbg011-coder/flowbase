@@ -26,7 +26,7 @@ import { REVENUE_STREAMS } from '../services/revenueStreams'
 import { decodeStatement, hasLostCharacters } from '../services/decodeUpload'
 import {
   isHalcomLines, isHalcomCover, parseHalcomLines, parseHalcomCover, halcomRows, checkHalcomCover,
-  describeHalcomCheck, describeWithoutCover, statementNumberFromFileName,
+  describeHalcomCheck, describeWithoutCover, halcomStatementNumber,
   HALCOM_COVER_ALONE, ONE_FILE_ONLY, type HalcomNote,
 } from '../services/halcomStatement'
 import { differenceFor, entryNote, isBookable } from '../services/currencyDifference'
@@ -912,7 +912,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             : decoded.fellBack ? 'Pročitano kao windows-1250' : '')
         const format = detectFormat(text, file.name)
         if (format === 'unknown') { setParseError('Nepoznat format fajla.'); return }
-        if (format === 'halcom_cover') { setParseError(HALCOM_COVER_ALONE); return }
+        if (format === 'halcom_cover') { setRows([]); setEncodingNote(''); setParseError(HALCOM_COVER_ALONE); return }
         setDetectedFormat(format)
         let parsed: ParsedRow[] = []
         let note: HalcomNote | null = null
@@ -924,11 +924,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         else if (format === 'halcom') {
           const lines = parseHalcomLines(text)
           const cover = coverText ? parseHalcomCover(coverText) : null
-          // The cover names the statement; without it, the file name does.
-          const statementNumber = cover?.statementNumber || statementNumberFromFileName(file.name)
+          // The line file's name numbers the statement; the cover only when the name does not.
+          const statementNumber = halcomStatementNumber(file.name, cover)
           parsed = halcomRows(lines, statementNumber)
           note = cover
-            ? describeHalcomCheck(checkHalcomCover(lines, cover), cover)
+            ? describeHalcomCheck(checkHalcomCover(lines, cover, file.name), cover)
             : describeWithoutCover(lines, statementNumber)
         }
         if (parsed.length === 0) { setParseError('U fajlu nema transakcija.'); return }
@@ -953,10 +953,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const handleFiles = async (files: File[]) => {
     if (files.length === 0) return
     if (files.length === 1) { await handleFile(files[0]); return }
+    // A refusal reads nothing, so nothing of the file before it may stay
+    // under the new name: not its rows, not its encoding note.
     const refuse = (message: string) => {
       setFileName(files.map(f => f.name).join(' + '))
       setDetectedFormat('')
       setStatementNote(null)
+      setEncodingNote('')
+      setRows([])
       setParseError(message)
     }
     if (files.length > 2) { refuse(ONE_FILE_ONLY); return }

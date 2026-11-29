@@ -37,7 +37,9 @@
 //   [54:60]   number of debits      [60:78]   total of debits, paras
 //   [78:84]   number of credits     [84:102]  total of credits, paras
 //   [102:120] closing balance, paras
-//   [144:147] statement number
+//   [144:147] statement number, last three digits — a cross-check of the
+//             four-digit number in the line file's name, which is the one
+//             booked (halcomStatementNumber)
 //
 // The cover's offsets were derived from its arithmetic: its counts and totals
 // equal the sums of the line file, and opening − debits + credits = closing.
@@ -104,13 +106,17 @@ const COVER = /^\d{147}$/
 
 /** The non-empty lines of a text, CRLF or LF, without their line ends. */
 function textLines(text: string): string[] {
-  return text.replace(/^﻿/, '').split(/\r?\n/).map(l => l.replace(/\r$/, '')).filter(l => l.trim() !== '')
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text   // a byte order mark
+  return body.split(/\r?\n/).map(l => l.replace(/\r$/, '')).filter(l => l.trim() !== '')
 }
 
 function isLineRecord(l: string): boolean {
-  // The id begins at 240, so a line an editor trimmed of its trailing
-  // spaces is still one; anything shorter has no id to deduplicate by.
-  return l.length > 240 && LINE.test(l) && /^\d{39}$/.test(l.slice(66, 105))
+  // Only the fixed digits are required: account, direction, date, the
+  // second date, our account and the amount, all before 105. Everything
+  // after may be blank, and a line an editor trimmed of its trailing spaces
+  // may end anywhere from there on — even with no bank id at 240, in which
+  // case the line simply has no natural key.
+  return LINE.test(l) && /^\d{39}$/.test(l.slice(66, 105))
 }
 
 /** Whether the text is a Halcom line file: every line a transaction record. */
@@ -193,10 +199,23 @@ export function parseHalcomCover(text: string): HalcomCover | null {
   }
 }
 
-/** The statement number in a line file's name (`…_0041_20261010184152.txt` → '41'), or ''. */
+/**
+ * The statement number in a line file's name (`…_0041_20261010184152.txt` →
+ * '41'), or ''. A browser that already holds a file of the name saves the
+ * next one as `… (1).txt`, `… (2).txt`; that suffix is not part of the name.
+ */
 export function statementNumberFromFileName(fileName: string): string {
-  const m = /_(\d{1,6})_\d{14}(?:_cov)?\.txt$/i.exec(fileName)
+  const m = /_(\d{1,6})_\d{14}(?:_cov)?(?:\s*\(\d+\))?\.txt$/i.exec(fileName.trim())
   return m ? String(parseInt(m[1], 10)) : ''
+}
+
+/**
+ * The number the statement is booked under. The line file's name wins: it
+ * names the very file being booked, in four digits, where the cover keeps
+ * only three. The cover's number is the fallback for a renamed file.
+ */
+export function halcomStatementNumber(lineFileName: string, cover: HalcomCover | null): string {
+  return statementNumberFromFileName(lineFileName) || cover?.statementNumber || ''
 }
 
 /** The lines as the import's rows. */
@@ -237,20 +256,31 @@ export function halcomTotals(lines: HalcomLine[]): HalcomTotals {
 
 /** One way the line file and the cover disagree. */
 export type HalcomDifference =
+  | { kind: 'statementNumber'; lines: string; cover: string }
   | { kind: 'account'; lines: string; cover: string }
   | { kind: 'debitCount' | 'creditCount'; lines: number; cover: number }
   | { kind: 'debitParas' | 'creditParas'; lines: number; cover: number }
 
 export interface HalcomCheck {
   agrees: boolean
+  /** The number the statement is booked under (halcomStatementNumber). */
+  statementNumber: string
   totals: HalcomTotals
   differences: HalcomDifference[]
 }
 
-/** Whether the line file adds up to what its cover says. */
-export function checkHalcomCover(lines: HalcomLine[], cover: HalcomCover): HalcomCheck {
+/**
+ * Whether the line file adds up to what its cover says, and whether the
+ * number in its name is the cover's. The cover keeps the last three digits
+ * only, so the two are compared modulo 1000.
+ */
+export function checkHalcomCover(lines: HalcomLine[], cover: HalcomCover, lineFileName = ''): HalcomCheck {
   const totals = halcomTotals(lines)
   const differences: HalcomDifference[] = []
+  const fromName = statementNumberFromFileName(lineFileName)
+  if (fromName && Number(fromName) % 1000 !== Number(cover.statementNumber) % 1000) {
+    differences.push({ kind: 'statementNumber', lines: fromName, cover: cover.statementNumber })
+  }
   const own = Array.from(new Set(lines.map(l => l.ownAccount).filter(Boolean)))
   const strange = own.find(a => a !== cover.ownAccount)
   if (strange !== undefined) differences.push({ kind: 'account', lines: strange, cover: cover.ownAccount })
@@ -258,7 +288,12 @@ export function checkHalcomCover(lines: HalcomLine[], cover: HalcomCover): Halco
   if (totals.debitParas !== cover.debitParas) differences.push({ kind: 'debitParas', lines: totals.debitParas, cover: cover.debitParas })
   if (totals.creditCount !== cover.creditCount) differences.push({ kind: 'creditCount', lines: totals.creditCount, cover: cover.creditCount })
   if (totals.creditParas !== cover.creditParas) differences.push({ kind: 'creditParas', lines: totals.creditParas, cover: cover.creditParas })
-  return { agrees: differences.length === 0, totals, differences }
+  return {
+    agrees: differences.length === 0,
+    statementNumber: fromName || cover.statementNumber,
+    totals,
+    differences,
+  }
 }
 
 const rsd = (paras: number) => fmtRSD(paras / 100)
@@ -272,6 +307,7 @@ function summary(t: HalcomTotals): string {
 
 function differenceText(d: HalcomDifference): string {
   switch (d.kind) {
+    case 'statementNumber': return `broj izvoda je ${d.lines} u nazivu fajla sa stavkama, a ${d.cover} u zbirnom fajlu`
     case 'account': return `račun je ${d.lines} u fajlu sa stavkama, a ${d.cover} u zbirnom fajlu`
     case 'debitCount': return `broj isplata je ${d.lines} u fajlu sa stavkama, a ${d.cover} u zbirnom fajlu`
     case 'creditCount': return `broj uplata je ${d.lines} u fajlu sa stavkama, a ${d.cover} u zbirnom fajlu`
@@ -288,7 +324,7 @@ export interface HalcomNote {
 
 /** The sentence for a line file checked against its cover. */
 export function describeHalcomCheck(check: HalcomCheck, cover: HalcomCover): HalcomNote {
-  const head = `Izvod ${cover.statementNumber} od ${cover.date}`
+  const head = `Izvod ${check.statementNumber} od ${cover.date}`
   if (check.agrees) {
     return { tone: 'ok', text: `${head}: ${summary(check.totals)} — slaže se sa zbirnim fajlom.` }
   }
