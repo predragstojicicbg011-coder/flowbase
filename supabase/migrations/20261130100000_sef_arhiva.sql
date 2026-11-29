@@ -29,7 +29,8 @@
 --    disagree. Candidates: live invoices of the company marked
 --    `opening_balance`, of the direction's type (purchase -> expense, sales ->
 --    revenue), whose partner's PIB is the SEF invoice's (digits only, so
---    'RS100000001' is '100000001'), in the same currency, of the same KIND (a
+--    'RS100000001' is '100000001'), in the same currency (none is dinars,
+--    ruling R4), of the same KIND (a
 --    credit note only ever with a credit note), and with no SEF invoice linked
 --    to them yet. Of those:
 --
@@ -48,7 +49,11 @@
 --    document viewer and the voided warning work with no change to the
 --    invoice. In the archive the row is then gone: it IS the opening invoice.
 --    A proposal waits for the administrator (`sef_archive_decide`); a
---    rejection is remembered and never proposed again.
+--    rejection is remembered and never proposed again. NO GUESSING ON THE SEF
+--    SIDE EITHER: when two live SEF invoices are each the sure match of the
+--    same opening invoice, neither is linked: two archive rows both carry it
+--    as a proposal; two waiting inbox rows both stay waiting. A voided SEF
+--    invoice does not compete, since it is never linked automatically.
 --
 -- 4. AUTOMATIC STEPS NEVER LINK A VOIDED INVOICE. A SEF status of Cancelled,
 --    Storno or Rejected (the list `sef_inbox_mark_imported` uses) turns a sure
@@ -109,12 +114,20 @@ create table if not exists public.sef_archive (
   -- on a click, since reading it turns a New invoice Seen).
   ubl_xml                     text,
   ubl_fetched_at              timestamptz,
+  -- The PDF, in the inbox's own shape (bucket `sef-pdf`, 20261018120000 and
+  -- 20261019100000), so a moved row keeps its label and its repair note.
   pdf_path                    text,
+  pdf_sha256                  text,
+  pdf_bytes                   integer,
+  pdf_kind                    text,
   pdf_saved_at                timestamptz,
+  pdf_note                    text,
 
   pulled_at                   timestamptz not null default now(),
 
-  constraint sef_archive_one_row_per_invoice unique (company_id, direction, sef_invoice_id)
+  constraint sef_archive_one_row_per_invoice unique (company_id, direction, sef_invoice_id),
+  constraint sef_archive_pdf_kind_known
+    check (pdf_kind is null or pdf_kind in ('supplier_attachment', 'sef_rendering'))
 );
 
 create index if not exists sef_archive_company_idx
@@ -153,6 +166,27 @@ drop policy if exists sef_archive_read on public.sef_archive;
 create policy sef_archive_read
   on public.sef_archive for select to authenticated
   using (public.has_company_access(company_id));
+
+create index if not exists sef_archive_pdf_path_idx
+  on public.sef_archive (pdf_path) where pdf_path is not null;
+
+-- The archive's PDFs live in the inbox's bucket and are signed from the
+-- browser the same way. A third permissive SELECT policy beside `sef_pdf_read`
+-- and `sef_pdf_attachment_read`, the same shape: a member, and the object must
+-- be the PDF an archive row of a company he may see names. No insert, update
+-- or delete policy: the edge function stores them as the service role.
+drop policy if exists sef_archive_pdf_read on storage.objects;
+create policy sef_archive_pdf_read
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'sef-pdf'
+    and public.is_member()
+    and exists (
+      select 1 from public.sef_archive a
+       where a.pdf_path = storage.objects.name
+         and public.has_company_access(a.company_id)
+    )
+  );
 
 -- ── 2. The pull's cursor ─────────────────────────────────────────────────
 
@@ -203,11 +237,36 @@ create policy sef_archive_runs_read
 
 -- ── 3. Writing the archive ───────────────────────────────────────────────
 --
+-- One date or timestamp from a pull, read exactly as the inbox upserts read
+-- them (`::timestamptz`, then `at time zone 'Europe/Belgrade'` for a date),
+-- but per value: anything that is not a real date or time -- '2026-02-30',
+-- free text -- is null, and the row still lands. Invoker and executable by
+-- nobody: only the upsert below (its owner) calls it.
+
+create or replace function public.sef_archive_parse_time(p_value text)
+returns timestamptz
+language plpgsql
+stable
+set search_path = public, pg_temp
+as $$
+begin
+  if p_value is null
+     or p_value !~ '^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([+-]\d{2}(:?\d{2})?|Z)?)?$' then
+    return null;
+  end if;
+  return p_value::timestamptz;
+exception when others then
+  return null;
+end $$;
+
+revoke all on function public.sef_archive_parse_time(text) from public, anon, authenticated, service_role;
+--
 -- `p_rows` is an array of objects keyed by the archive's own column names:
 -- sef_invoice_id (required), document_number, document_type, partner_name,
 -- partner_vat_number, partner_registration_number, issue_date, delivery_date,
--- due_date (each 'YYYY-MM-DD', the first ten characters are read), sent_date
--- (a timestamp), amount, currency, sef_status, overview_json, ubl_xml. A key
+-- due_date (dates: a date or a timestamp, the date in Belgrade), sent_date
+-- (a timestamp), amount, currency, sef_status, overview_json, ubl_xml. A value
+-- that is not a real date or time is null and the row still lands. A key
 -- that is absent or null leaves the stored value alone, so a status-only
 -- refresh sends just sef_invoice_id and sef_status. `turnover_date` is not
 -- read: the trigger computes it.
@@ -255,14 +314,10 @@ begin
         nullif(btrim(r ->> 'partner_name'), '')                             as partner_name,
         nullif(btrim(r ->> 'partner_vat_number'), '')                       as partner_vat_number,
         nullif(btrim(r ->> 'partner_registration_number'), '')              as partner_registration_number,
-        case when r ->> 'issue_date' ~ '^\d{4}-\d{2}-\d{2}'
-             then left(r ->> 'issue_date', 10)::date end                    as issue_date,
-        case when r ->> 'delivery_date' ~ '^\d{4}-\d{2}-\d{2}'
-             then left(r ->> 'delivery_date', 10)::date end                 as delivery_date,
-        case when r ->> 'due_date' ~ '^\d{4}-\d{2}-\d{2}'
-             then left(r ->> 'due_date', 10)::date end                      as due_date,
-        case when r ->> 'sent_date' ~ '^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?([+-]\d{2}(:?\d{2})?|Z)?)?$'
-             then (r ->> 'sent_date')::timestamptz end                      as sent_date,
+        (public.sef_archive_parse_time(r ->> 'issue_date') at time zone 'Europe/Belgrade')::date    as issue_date,
+        (public.sef_archive_parse_time(r ->> 'delivery_date') at time zone 'Europe/Belgrade')::date as delivery_date,
+        (public.sef_archive_parse_time(r ->> 'due_date') at time zone 'Europe/Belgrade')::date      as due_date,
+        public.sef_archive_parse_time(r ->> 'sent_date')                                          as sent_date,
         case when btrim(r ->> 'amount') ~ '^[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$'
              then btrim(r ->> 'amount')::numeric end                        as amount,
         nullif(btrim(r ->> 'currency'), '')                                 as currency,
@@ -364,7 +419,8 @@ as $$
            public.invoice_number_key(p_number)                                   as num_key,
            -- SEF writes the kind as a word ('CreditNote') or as the UBL code.
            (coalesce(p_doc_type, '') ~* 'credit' or btrim(coalesce(p_doc_type, '')) = '381') as is_credit,
-           nullif(upper(btrim(coalesce(p_currency, ''))), '')                    as currency,
+           -- No currency is dinars, as everywhere else in the app (ruling R4).
+           coalesce(nullif(upper(btrim(coalesce(p_currency, ''))), ''), 'RSD')    as currency,
            case p_direction when 'purchase' then 'expense'
                             when 'sales'    then 'revenue' end                   as inv_type
   ),
@@ -382,8 +438,7 @@ as $$
       join public.partners pa on pa.id = i.partner_id
      where s.vat is not null
        and regexp_replace(coalesce(pa.tax_id, ''), '\D', '', 'g') = s.vat
-       and s.currency is not null
-       and upper(btrim(i.currency)) = s.currency
+       and coalesce(nullif(upper(btrim(coalesce(i.currency, ''))), ''), 'RSD') = s.currency
        -- The same kind: a credit note only with a credit note.
        and (i.document_type = 'credit_note') = s.is_credit
        -- An invoice that already has its SEF invoice is taken.
@@ -439,7 +494,8 @@ begin
     supplier_name, supplier_vat_number, supplier_registration_number,
     customer_name, customer_vat_number, customer_registration_number,
     issue_date, delivery_date, due_date, sent_date, amount, currency, sef_status,
-    overview_json, ubl_xml, ubl_fetched_at, pdf_path, pdf_saved_at,
+    overview_json, ubl_xml, ubl_fetched_at,
+    pdf_path, pdf_sha256, pdf_bytes, pdf_kind, pdf_saved_at, pdf_note,
     state, imported_invoice_id, imported_at, pulled_at, last_seen_at)
   values (
     a.company_id, a.direction, a.sef_invoice_id, a.document_number, a.document_type,
@@ -450,7 +506,8 @@ begin
     case when a.direction = 'sales' then a.partner_vat_number end,
     case when a.direction = 'sales' then a.partner_registration_number end,
     a.issue_date, a.delivery_date, a.due_date, a.sent_date, a.amount, a.currency, a.sef_status,
-    coalesce(a.overview_json, '{}'::jsonb), a.ubl_xml, a.ubl_fetched_at, a.pdf_path, a.pdf_saved_at,
+    coalesce(a.overview_json, '{}'::jsonb), a.ubl_xml, a.ubl_fetched_at,
+    a.pdf_path, a.pdf_sha256, a.pdf_bytes, a.pdf_kind, a.pdf_saved_at, a.pdf_note,
     'imported', p_invoice_id, now(), a.pulled_at, a.status_checked_at)
   returning id into v_id;
 
@@ -470,8 +527,6 @@ set search_path = public, pg_temp
 as $$
 declare
   r          record;
-  v_sure     uuid[];
-  v_all      uuid[];
   v_linked   int := 0;
   v_proposed int := 0;
   v_none     int := 0;
@@ -482,38 +537,54 @@ begin
       message = 'Arhivu SEF faktura povezuje samo povlačenje arhive. Ništa nije promenjeno.';
   end if;
 
+  perform 1 from public.sef_archive a where a.company_id = p_company for update;
+
+  -- An invoice the inbox has meanwhile is not archive any more.
+  delete from public.sef_archive a
+   where a.company_id = p_company and a.opening_invoice_id is null
+     and exists (select 1 from public.sef_inbox s
+                  where s.company_id = a.company_id and s.direction = a.direction
+                    and s.sef_invoice_id = a.sef_invoice_id);
+  get diagnostics v_in_inbox = row_count;
+
   for r in
-    select a.* from public.sef_archive a
+    -- Every candidate of every row first. Rejected invoices are out before
+    -- "sure" is counted, so a rejection is never undone by a re-link.
+    with m as materialized (
+      select a.id as archive_id, x.invoice_id, x.sure,
+             lower(coalesce(a.sef_status, '')) in ('cancelled', 'storno', 'rejected') as voided
+        from public.sef_archive a
+        cross join lateral public.opening_match(a.company_id, a.direction, a.partner_vat_number,
+                                                a.document_number, a.document_type, a.amount, a.currency) x
+       where a.company_id = p_company and a.opening_invoice_id is null
+         and not (x.invoice_id = any (a.proposal_rejected_ids))
+    ),
+    -- No guessing on the SEF side either: an opening invoice that is the sure
+    -- match of two live SEF invoices is nobody's sure match. (A voided one
+    -- does not compete: it is never moved.)
+    tied as (
+      select m.invoice_id from m where m.sure and not m.voided
+       group by m.invoice_id having count(*) > 1
+    )
+    select a.id, a.sef_status, a.proposal_invoice_ids,
+           coalesce((select array_agg(m.invoice_id order by m.invoice_id) from m
+                      where m.archive_id = a.id and m.sure
+                        and not exists (select 1 from tied t where t.invoice_id = m.invoice_id)), '{}') as sure_ids,
+           coalesce((select array_agg(m.invoice_id order by m.sure desc, m.invoice_id) from m
+                      where m.archive_id = a.id), '{}') as all_ids
+      from public.sef_archive a
      where a.company_id = p_company and a.opening_invoice_id is null
      order by a.issue_date nulls last, a.sef_invoice_id
-       for update
   loop
-    if exists (select 1 from public.sef_inbox s
-                where s.company_id = r.company_id and s.direction = r.direction
-                  and s.sef_invoice_id = r.sef_invoice_id) then
-      delete from public.sef_archive where id = r.id;
-      v_in_inbox := v_in_inbox + 1;
-      continue;
-    end if;
-
-    -- Rejected invoices are out before "sure" is counted, so a rejection is
-    -- never undone by a re-link.
-    select coalesce(array_agg(m.invoice_id order by m.invoice_id) filter (where m.sure), '{}'),
-           coalesce(array_agg(m.invoice_id order by m.sure desc, m.invoice_id), '{}')
-      into v_sure, v_all
-      from public.opening_match(r.company_id, r.direction, r.partner_vat_number, r.document_number,
-                                r.document_type, r.amount, r.currency) m
-     where not (m.invoice_id = any (r.proposal_rejected_ids));
-
-    if cardinality(v_sure) = 1
+    if cardinality(r.sure_ids) = 1
        and lower(coalesce(r.sef_status, '')) not in ('cancelled', 'storno', 'rejected') then
-      perform public.sef_archive_move_to_inbox(r.id, v_sure[1]);
+      perform public.sef_archive_move_to_inbox(r.id, r.sure_ids[1]);
       v_linked := v_linked + 1;
     else
-      if r.proposal_invoice_ids is distinct from v_all then
-        update public.sef_archive set proposal_invoice_ids = v_all where id = r.id;
+      if r.proposal_invoice_ids is distinct from r.all_ids then
+        update public.sef_archive set proposal_invoice_ids = r.all_ids where id = r.id;
       end if;
-      if cardinality(v_all) > 0 then
+      if cardinality(r.all_ids) > 0 then
         v_proposed := v_proposed + 1;
       else
         v_none := v_none + 1;
@@ -600,7 +671,6 @@ as $$
 declare
   v_start  date;
   r        record;
-  v_sure   uuid[];
   v_linked int := 0;
 begin
   if coalesce(auth.role(), '') <> 'service_role' then
@@ -614,28 +684,30 @@ begin
   end if;
 
   for r in
-    select s.id, s.direction, s.document_number, s.document_type, s.amount, s.currency,
-           case when s.direction = 'sales' then s.customer_vat_number else s.supplier_vat_number end as vat
-      from public.sef_inbox s
-     where s.company_id = p_company
-       and s.state = 'pending'
-       and s.imported_invoice_id is null
-       and s.turnover_date < v_start
-       and lower(coalesce(s.sef_status, '')) not in ('cancelled', 'storno', 'rejected')
-     order by s.sent_date nulls last, s.sef_invoice_id
-       for update
+    with q as materialized (
+      select s.id, x.invoice_id
+        from public.sef_inbox s
+        cross join lateral public.opening_match(
+               p_company, s.direction,
+               case when s.direction = 'sales' then s.customer_vat_number else s.supplier_vat_number end,
+               s.document_number, s.document_type, s.amount, s.currency) x
+       where s.company_id = p_company
+         and s.state = 'pending'
+         and s.imported_invoice_id is null
+         and s.turnover_date < v_start
+         and lower(coalesce(s.sef_status, '')) not in ('cancelled', 'storno', 'rejected')
+         and x.sure
+    )
+    -- Two waiting rows sure of the same opening invoice: neither is linked.
+    select q.id, q.invoice_id
+      from q
+     where (select count(*) from q q2 where q2.invoice_id = q.invoice_id) = 1
   loop
-    select coalesce(array_agg(m.invoice_id) filter (where m.sure), '{}')
-      into v_sure
-      from public.opening_match(p_company, r.direction, r.vat, r.document_number,
-                                r.document_type, r.amount, r.currency) m;
-    if cardinality(v_sure) = 1 then
-      update public.sef_inbox
-         set state = 'imported', imported_invoice_id = v_sure[1], imported_at = now()
-       where id = r.id and state = 'pending' and imported_invoice_id is null;
-      if found then
-        v_linked := v_linked + 1;
-      end if;
+    update public.sef_inbox
+       set state = 'imported', imported_invoice_id = r.invoice_id, imported_at = now()
+     where id = r.id and state = 'pending' and imported_invoice_id is null;
+    if found then
+      v_linked := v_linked + 1;
     end if;
   end loop;
 
@@ -721,13 +793,32 @@ begin
       raise exception 'authenticated may execute % -- rolling back', v_sig;
     end if;
   end loop;
-  if has_function_privilege('service_role', 'public.sef_archive_move_to_inbox(uuid, uuid)', 'execute') then
-    raise exception 'service_role may execute sef_archive_move_to_inbox directly -- rolling back';
+  foreach v_sig in array array['public.sef_archive_move_to_inbox(uuid, uuid)', 'public.sef_archive_parse_time(text)'] loop
+    if has_function_privilege('service_role', v_sig, 'execute') or has_function_privilege('authenticated', v_sig, 'execute') then
+      raise exception '% is executable from outside -- rolling back', v_sig;
+    end if;
+  end loop;
+  -- The archive's PDFs: read by a member of the company, nothing else.
+  if not exists (select 1 from pg_policies
+                  where schemaname = 'storage' and tablename = 'objects' and policyname = 'sef_archive_pdf_read'
+                    and cmd = 'SELECT' and roles = '{authenticated}'
+                    and qual like '%sef-pdf%' and qual like '%sef_archive%' and qual like '%has_company_access%') then
+    raise exception 'sef_archive_pdf_read is missing, or is not a company-bound read -- rolling back';
+  end if;
+  if exists (select 1 from pg_policies
+              where schemaname = 'storage' and tablename = 'objects'
+                and (qual like '%sef-pdf%' or with_check like '%sef-pdf%')
+                and (cmd <> 'SELECT' or 'anon' = any (roles) or 'public' = any (roles))) then
+    raise exception 'something other than a signed-in read is allowed on sef-pdf -- rolling back';
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.sef_archive'::regclass and conname = 'sef_archive_pdf_kind_known') then
+    raise exception 'sef_archive_pdf_kind_known is missing -- rolling back';
   end if;
   -- The invoker ones stay invoker: they lean on the caller's row security.
   foreach v_sig in array array['public.opening_match(uuid, text, text, text, text, numeric, text)',
                                'public.sef_archive_unmatched_partners()', 'public.sef_archive_move_to_inbox(uuid, uuid)',
-                               'public.sef_archive_keep_turnover_date()'] loop
+                               'public.sef_archive_keep_turnover_date()', 'public.sef_archive_parse_time(text)'] loop
     select p.prosecdef into v_def from pg_proc p where p.oid = v_sig::regprocedure;
     if v_def then
       raise exception '% is security definer and must not be -- rolling back', v_sig;
