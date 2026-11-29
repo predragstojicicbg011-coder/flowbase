@@ -151,5 +151,27 @@
 - [ ] **Step 3:** MCFlow tsc, full suite, build; SQL tests from empty with MCFlow's migration list (it has the extra `20261125120000`).
 - [ ] **Step 4:** Commit the client SQL in MCFlow `chore(mcflow): početak knjiga 01.11.2026 i oznaka početnog stanja`.
 
+### Task 10: Closing a pre-books invoice from a statement (SQL + service)
+
+**Execution order:** Tasks 1–8, then 10, 11, then 9 (the merge stays last).
+
+**Files:** Create `supabase/migrations/20261130110000_zatvaranje_fakture_pre_pocetka_knjiga.sql`, `supabase/tests/zatvaranje_pre_pocetka_test.sql`, `src/services/sef/preBooks.ts` (+ `preBooks.test.ts`).
+
+**Interfaces:**
+- Consumes: Tasks 1–2 (`sef_archive`, `sef_inbox.state='ignored'`, `turnover_date`, `opening_balance`, `books_start()`).
+- Produces:
+  - `public.pre_books_candidates(p_partner_id uuid, p_direction text) returns table(source text, source_id uuid, document_number text, document_type text, issue_date date, amount numeric, currency text, sef_status text)` — `is_member()`; archive rows whose VAT = the partner's `pib`, plus `ignored` inbox rows of that partner (PIB) and direction; `source` in ('archive','ignored').
+  - `public.book_pre_books_invoice(p_source text, p_source_id uuid, p_partner_id uuid, p_amount_rsd numeric, p_amount_eur numeric) returns uuid` — `can_write_books()`; creates the invoice from the SEF row: type expense (purchase) / revenue (sales), number, partner, invoice_date = issue date, due date, amount + currency + the given book amounts, document type (invoice / credit note), `pl_impact = false`, `opening_balance = true`, tag `'Početno stanje — dodato iz izvoda'`; an archive row moves into `sef_inbox` as `imported` to that invoice (same move as `sef_archive_decide` accept) and leaves the archive; an ignored inbox row becomes `imported` to it. Refuses a source already booked. Returns the invoice id. The payment link is then made by the existing statement code, unchanged.
+  - `preBooks.ts`: `loadPreBooksCandidates(client, partnerId, isExpense): Promise<PreBooksCandidate[]>`, `bookPreBooks(client, candidate, partnerId, bookDate): Promise<string>` (computes RSD/EUR book amounts with the same rate helper the statement uses — `makeBooker` / NBS rate — for the invoice's date and currency), `matchPreBooks(row: RecognitionRow, candidates): PreBooksCandidate | null` (same number-key rule as `invoice_number_key` and |amount| within 0.01; exactly one, else null).
+- [ ] Steps: SQL test (books an archive row and an ignored row; refuses non-book roles; refuses twice; credit note keeps its type; the booked invoice is in `v_invoice_status` unpaid, `pl_impact` false, opening true; the archive row is gone and the inbox row imported) → fail → migration → pass, from empty + twice, mutants → jest for `preBooks.ts` (number key incl. Serbian letters, two candidates → null) → commit `feat(sef): faktura pre početka knjiga se zatvara iz izvoda kao naknadno početno stanje`.
+
+### Task 11: Statement screens offer and recognize pre-books invoices
+
+**Files:** Modify `src/components/BankStatementDialog.tsx`, `src/components/BulkImport.tsx`, `src/services/statementRecognition.ts` (only if recognition's result type needs a new kind); tests `src/components/BankStatementDialog.preBooks.render.test.tsx`, `src/components/BulkImport.preBooks.render.test.tsx`.
+
+**Interfaces:** Consumes Task 10 (`loadPreBooksCandidates`, `bookPreBooks`, `matchPreBooks`).
+- Behaviour (only when books start is set): wherever a line picks the invoice it closes, after the regular open invoices a group of pre-books candidates of the line's partner and direction, in another colour (amber/neutral token from the dialog palette, not red/green), each labelled `pre {dd.mm.yyyy}` (books start) — never mixed into the regular list or its search ranking. Choosing one: on save, `bookPreBooks` first, then the existing link code with the new invoice id. Recognition (`recognize` in BulkImport): a row with no regular open-bill match gets `matchPreBooks`; a match is proposed, never auto-accepted, with the sentence `Faktura {broj} iz perioda pre {dd.mm.yyyy} — zatvaranjem se dodaje u početno stanje.` Credit notes follow the existing credit-note rules.
+- [ ] Steps: render tests (group shown after regular ones with its label; not shown without books start; choosing one books then links; recognition proposes it with the sentence and does not accept it by itself; regular match still wins over a pre-books one) → fail → implement → full suite → commit `feat(izvodi): izvod nudi i prepoznaje fakture iz perioda pre početka knjiga`.
+
 ## Deploy order for the owner (both repos, FlowBase first)
-functions deploy `sef-archive`, `sef-pull`, `sef-pull-sales` → db push → (MCFlow only) client SQL in the SQL Editor → git push. Before db push, read-only: `select state, count(*) from public.sef_inbox group by state;`.
+functions deploy `sef-archive`, `sef-pull`, `sef-pull-sales` → db push (three migrations: 20261130090000, 20261130100000, 20261130110000) → (MCFlow only) client SQL in the SQL Editor → git push. Before db push, read-only: `select state, count(*) from public.sef_inbox group by state;`.

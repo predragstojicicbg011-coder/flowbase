@@ -98,3 +98,15 @@ inače datum slanja. Datum izdavanja = iz XML-a kad je poznat, inače datum slan
 
 ## Prepušteno izvođaču
 Imena tabele, kolona, funkcije i ekrana; raspored prolaza; tačne rečenice; oblik testova.
+
+## Dopuna 2026-11-29: plaćanje fakture iz perioda pre početka knjiga (njegovo)
+Početkom novembra može biti plaćena faktura koja nije u početnom stanju (u arhivi) ili je zanemarena u
+sandučetu. Vlasnik: „Da, ne ide u troškove za Novembar. Uradi kao što si napisao.“
+- Pri izboru fakture koju transakcija iz izvoda zatvara (otvoren izvod i Uvoz izvoda) nude se i arhivske i
+  zanemarene fakture tog partnera i smera, **drugom bojom i sa oznakom „pre 01.11.2026“, posle redovnih**, da ne
+  smetaju pri traženju.
+- „Review and recognition“ ih prepoznaje po broju i iznosu (partner po PIB-u) i nudi zatvaranje, kao redovne.
+- Važi za oba smera (plaćanje dobavljaču, uplata kupca).
+- Zatvaranje knjiži tu fakturu kao **naknadno dodato početno stanje**: bez uticaja na rezultat (`pl_impact`
+  false), sa oznakom početnog stanja, na kartici partnera faktura i plaćanje (saldo posle plaćanja nula). SEF
+  red se vezuje za nju i nestaje iz arhive, odnosno iz „Zanemarenih“.
