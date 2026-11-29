@@ -24,6 +24,11 @@ import IconPicker from './IconPicker'
 import SearchableSelect from './SearchableSelect'
 import { REVENUE_STREAMS } from '../services/revenueStreams'
 import { decodeStatement, hasLostCharacters } from '../services/decodeUpload'
+import {
+  isHalcomLines, isHalcomCover, parseHalcomLines, parseHalcomCover, halcomRows, checkHalcomCover,
+  describeHalcomCheck, describeWithoutCover, statementNumberFromFileName,
+  HALCOM_COVER_ALONE, ONE_FILE_ONLY, type HalcomNote,
+} from '../services/halcomStatement'
 import { differenceFor, entryNote, isBookable } from '../services/currencyDifference'
 import {
   ADVANCE_BADGE_STYLE, ADVANCE_LABEL, doubleCountHint, effectiveAdvance, receiptShape, whyAdvanceNotSavable,
@@ -86,7 +91,7 @@ interface ParsedRow {
   reference_number: string
   model: string
   account_number: string
-  source_format: 'raiffeisen' | 'truist' | 'boa' | 'amex' | 'wio' | 'paypal'
+  source_format: 'raiffeisen' | 'truist' | 'boa' | 'amex' | 'wio' | 'paypal' | 'halcom'
   /**
    * Stabilan prirodni kljuc iz sadrzaja reda, kad izvor ima nesto sto
    * jednoznacno identifikuje stavku i ne mijenja se izmedju exporta.
@@ -166,8 +171,12 @@ const PAYMENT_METHOD_LABEL: Record<string, string> = {
   'Credit card': 'Kreditna kartica', 'Direct debit': 'Direktno zaduženje', Other: 'Ostalo',
 }
 
-function detectFormat(content: string, fileName: string): 'raiffeisen' | 'truist' | 'boa' | 'amex' | 'wio' | 'paypal' | 'unknown' {
+function detectFormat(content: string, fileName: string): 'raiffeisen' | 'truist' | 'boa' | 'amex' | 'wio' | 'paypal' | 'halcom' | 'halcom_cover' | 'unknown' {
   if (fileName.toLowerCase().endsWith('.xlsx') || fileName.toLowerCase().endsWith('.xls')) return 'amex'
+  // Fixed-width digits first: no other format's first line is all digits
+  // where these are, and the checks below look only at the first line.
+  if (isHalcomCover(content)) return 'halcom_cover'
+  if (isHalcomLines(content)) return 'halcom'
   const firstLine = content.replace(/^\uFEFF/, '').split('\n')[0] || ''
   if (firstLine.includes('Account name') && firstLine.includes('Account IBAN') && firstLine.includes('Transaction type')) return 'wio'
   if (firstLine.includes('Br. ra') || firstLine.includes('Datum obrade') || firstLine.startsWith('265-') || firstLine.startsWith('160-') || firstLine.startsWith('170-')) return 'raiffeisen'
@@ -482,6 +491,19 @@ function makeImportRow(parsed: ParsedRow): ImportRow {
 const FORMAT_LABELS: Record<string, string> = {
   raiffeisen: '🇷🇸 Raiffeisen/Intesa/Halkbank', truist: '🇺🇸 Truist', boa: '🇺🇸 Bank of America',
   amex: '💳 American Express', wio: '🇦🇪 Wio Bank', paypal: '🅿️ PayPal',
+  halcom: '🇷🇸 Halcom (Hal E-Bank)',
+}
+
+/** The one line above the rows of a Halcom statement: checked, not checked, or not adding up. */
+function StatementNoteLine({ note }: { note: HalcomNote | null }) {
+  if (!note) return null
+  return (
+    <div role={note.tone === 'warn' ? 'alert' : 'status'} style={{
+      fontSize: '12px', marginBottom: '8px', padding: '8px 12px', borderRadius: '8px',
+      color: note.tone === 'ok' ? DIALOG.accent : note.tone === 'warn' ? DIALOG.amber : DIALOG.dim,
+      background: note.tone === 'ok' ? DIALOG.accentFill : DIALOG.raised,
+    }}>{note.tone === 'warn' ? '⚠️ ' : ''}{note.text}</div>
+  )
 }
 
 export default function BulkImport({ onClose, onImported, onEditStatement }: Props) {
@@ -490,6 +512,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const [detectedFormat, setDetectedFormat] = useState<string>('')
   /** Set when the file was not UTF-8, so the import can say what it read. */
   const [encodingNote, setEncodingNote] = useState<string>('')
+  /** A Halcom statement: whether its lines add up to the cover, or why that was not checked. */
+  const [statementNote, setStatementNote] = useState<HalcomNote | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [progress, setProgress] = useState(0)
   const [analyzeError, setAnalyzeError] = useState('')
@@ -821,10 +845,15 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       : r)
   }
 
-  const handleFile = async (file: File) => {
+  /**
+   * One file, read by its format. `coverText` is the Halcom `_cov` file
+   * that came with a Halcom line file, already decoded (handleFiles).
+   */
+  const handleFile = async (file: File, coverText?: string) => {
     setParseError('')
     setFileName(file.name)
     setDetectedFormat('')
+    setStatementNote(null)
 
     // Always fetch fresh data from DB before matching
     const fetchFreshData = async () => {
@@ -883,14 +912,27 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             : decoded.fellBack ? 'Pročitano kao windows-1250' : '')
         const format = detectFormat(text, file.name)
         if (format === 'unknown') { setParseError('Nepoznat format fajla.'); return }
+        if (format === 'halcom_cover') { setParseError(HALCOM_COVER_ALONE); return }
         setDetectedFormat(format)
         let parsed: ParsedRow[] = []
+        let note: HalcomNote | null = null
         if (format === 'raiffeisen') parsed = parseRaiffeisen(text)
         else if (format === 'truist') parsed = parseTruist(text)
         else if (format === 'boa') parsed = parseBOA(text)
         else if (format === 'wio') parsed = parseWio(text)
         else if (format === 'paypal') parsed = parsePayPal(text)
+        else if (format === 'halcom') {
+          const lines = parseHalcomLines(text)
+          const cover = coverText ? parseHalcomCover(coverText) : null
+          // The cover names the statement; without it, the file name does.
+          const statementNumber = cover?.statementNumber || statementNumberFromFileName(file.name)
+          parsed = halcomRows(lines, statementNumber)
+          note = cover
+            ? describeHalcomCheck(checkHalcomCover(lines, cover), cover)
+            : describeWithoutCover(lines, statementNumber)
+        }
         if (parsed.length === 0) { setParseError('U fajlu nema transakcija.'); return }
+        setStatementNote(note)
         const { accList, partList } = await fetchFreshData()
         const importRows = await markAlreadyImported(parsed.map(makeImportRow))
         setRows(importRows.map(r => {
@@ -903,10 +945,37 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     }
   }
 
+  /**
+   * What the file input and the drop zone hand over. One file goes to
+   * handleFile exactly as before; two are accepted only as a Halcom
+   * statement — its line file and its `_cov` cover, in either order.
+   */
+  const handleFiles = async (files: File[]) => {
+    if (files.length === 0) return
+    if (files.length === 1) { await handleFile(files[0]); return }
+    const refuse = (message: string) => {
+      setFileName(files.map(f => f.name).join(' + '))
+      setDetectedFormat('')
+      setStatementNote(null)
+      setParseError(message)
+    }
+    if (files.length > 2) { refuse(ONE_FILE_ONLY); return }
+    try {
+      const texts = await Promise.all(files.map(async f =>
+        /\.xlsx?$/i.test(f.name) ? '' : decodeStatement(await f.arrayBuffer()).text))
+      const linesAt = texts.findIndex(isHalcomLines)
+      const coverAt = texts.findIndex(isHalcomCover)
+      if (linesAt < 0) { refuse(coverAt >= 0 ? HALCOM_COVER_ALONE : ONE_FILE_ONLY); return }
+      if (coverAt < 0) { refuse(ONE_FILE_ONLY); return }
+      await handleFile(files[linesAt], texts[coverAt])
+    } catch (err: any) {
+      setParseError(`Fajl nije pročitan: ${err.message}`)
+    }
+  }
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
-    const file = e.dataTransfer.files[0]
-    if (file) handleFile(file)
+    handleFiles(Array.from(e.dataTransfer.files || []))
   }
 
   /**
@@ -1791,7 +1860,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         <div style={s.header}>
           <div>
             <div style={s.headerTitle}>{step === 'upload' ? '📥 Grupni uvoz — izvod' : `📋 Pregled i knjiženje — stavki: ${rows.length}`}</div>
-            <div style={s.headerSub}>{step === 'upload' ? 'Podržano: Raiffeisen/Intesa · Truist · Bank of America · Amex · Wio' : `prihvaćeno: ${accepted} · odbijeno: ${rejected} · na čekanju: ${pending}`}</div>
+            <div style={s.headerSub}>{step === 'upload' ? 'Podržano: Raiffeisen/Intesa · Halcom · Truist · Bank of America · Amex · Wio' : `prihvaćeno: ${accepted} · odbijeno: ${rejected} · na čekanju: ${pending}`}</div>
           </div>
           <button style={s.closeBtn} onClick={onClose}>×</button>
         </div>
@@ -1823,8 +1892,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               <div style={s.section}>
                 <div style={s.sectionTitle}>Otpremanje fajla</div>
                 <div style={s.dropZone} onDrop={handleDrop} onDragOver={e => e.preventDefault()} onClick={() => fileRef.current?.click()}>
-                  <input ref={fileRef} type="file" accept=".txt,.csv,.xlsx,.xls" style={{ display: 'none' }}
-                    onChange={e => { if (e.target.files?.[0]) handleFile(e.target.files[0]) }} />
+                  <input ref={fileRef} type="file" accept=".txt,.csv,.xlsx,.xls" multiple style={{ display: 'none' }}
+                    onChange={e => { handleFiles(Array.from(e.target.files || [])) }} />
                   {fileName ? (
                     <div>
                       <div style={{ fontSize: '24px', marginBottom: '8px' }}>📄</div>
@@ -1842,6 +1911,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                           <span key={k} style={{ fontSize: '11px', padding: '3px 10px', borderRadius: '20px', background: DIALOG.raised, color: DIALOG.dim }}>{v}</span>
                         ))}
                       </div>
+                      <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '8px' }}>Za izvod iz Halcom-a izaberite oba fajla odjednom: fajl sa stavkama i zbirni fajl (_cov.txt).</div>
                     </div>
                   )}
                 </div>
@@ -1850,6 +1920,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               {rows.length > 0 && (
                 <div style={s.section}>
                   <div style={s.sectionTitle}>Pregled učitanog</div>
+                  <StatementNoteLine note={statementNote} />
                   <div style={s.infoBox}>
                     <strong>stavki: {rows.length}</strong> · <strong>troškova: {rows.filter(r => (r.parsed.debit || 0) > 0).length}</strong> · <strong>prihoda: {rows.filter(r => (r.parsed.credit || 0) > 0).length}</strong>
                     {detectedFormat && <span style={{ marginLeft: '8px', opacity: 0.8 }}>· {FORMAT_LABELS[detectedFormat]}</span>}
@@ -1959,6 +2030,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 
           {step === 'review' && (
             <>
+              <StatementNoteLine note={statementNote} />
               <div style={s.reviewSummary}>
                 <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.accent }}>{accepted}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Prihvaćeno</span></div>
                 <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.red }}>{rejected}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Odbijeno</span></div>

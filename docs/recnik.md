@@ -92,6 +92,8 @@ fajl.
 | Accept / Reject / Pending (import row) | Prihvati / Odbij / Na čekanju |
 | Already imported | Već uvezeno |
 | Upload file | Otpremanje fajla |
+| Statement lines file (Halcom export) | Fajl sa stavkama |
+| Statement cover / summary file (Halcom `_cov.txt`) | Zbirni fajl |
 | Principal / interest leg (credit note) | Glavnica / Kamata |
 
 
