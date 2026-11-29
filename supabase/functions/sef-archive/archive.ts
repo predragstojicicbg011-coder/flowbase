@@ -11,13 +11,23 @@
 //       what is surely an opening-balance invoice. The cursor is the row of
 //       `sef_archive_runs` for (company, direction); a pass claims it with a
 //       lease and every write it makes is fenced on that lease.
-//       `direction: 'sales'` is refused here; the sales pass is the next step.
+//   { action: 'pull', direction: 'sales' }
+//       Issued invoices, the same window and cursor. SEF has no overview for
+//       them: a month is listed once per status, ALL statuses (the five of a
+//       really issued invoice and the three voided ones), and the ids still to
+//       fetch are kept in the run's `pending_ids`. Each call then asks SEF for
+//       the status and the document of at most MAX_NEW_SALES_PER_CALL of them
+//       (never the PDF: that is fetched on a click, or by `opening-pdfs` once
+//       the invoice is linked), stores them, links, and writes the cursor. An
+//       id already in the inbox is skipped; an id already in the archive with
+//       its document gets the status the list gave, with no call of its own.
 //   { action: 'pdf', archiveId, confirmSeen? }
 //       The PDF of one archive invoice, on a person's click. Stored once in
 //       `sef-pdf`; a second click is served from storage.
 //   { action: 'opening-pdfs' }
-//       PDFs for received invoices already linked to an opening-balance
-//       invoice (imported `sef_inbox` rows with no PDF), a few per call.
+//       PDFs for SEF invoices already linked to an opening-balance invoice
+//       (imported `sef_inbox` rows with no PDF), received and issued, a few
+//       per call.
 //
 // This file is the whole of the function's logic and imports nothing, so the
 // Jest suite runs it as it is (src/services/sefArchive.function.test.ts).
@@ -55,6 +65,8 @@
 //     someone who keeps the books (`can_write_books()`, asked as the caller,
 //     as sef-fetch-invoice asks it). A member who does not may open only what
 //     SEF has already seen (ruling R7).
+// Reading an ISSUED invoice marks nothing for anybody (sef-pull-sales), so
+// none of this applies to the sales side.
 //
 // The SEF key and base URL are read exactly as sef-pull and sef-fetch-invoice
 // read them: the active `integration_credentials` row with provider `sef`,
@@ -70,8 +82,6 @@ export const ONLY_ADMINISTRATOR =
 export const ONLY_MEMBERS = 'PDF fakture iz arhive otvaraju samo članovi firme. Ništa nije preuzeto.'
 export const BOOKS_START_MISSING = 'Početak knjiga nije podešen. Upišite ga u Podešavanjima → SEF.'
 export const PERIOD_EMPTY = 'Početak knjiga je 1. januar, pa u toj godini pre njega nema faktura za arhivu.'
-export const SALES_NOT_YET = 'Arhiva izlaznih faktura još nije uključena u ovu verziju funkcije. Ništa nije urađeno.'
-export const SALES_PDF_NOT_YET = 'PDF izlazne fakture iz arhive još nije uključen u ovu verziju funkcije. Ništa nije preuzeto.'
 export const ARCHIVE_BUSY =
   'Arhiva se upravo povlači (u drugom prozoru ili od prethodnog klika). Sačekajte nekoliko minuta pa pokušajte ponovo. Ništa nije urađeno.'
 export const NO_CREDENTIALS = 'Nema aktivnog SEF ključa (integration_credentials, provider sef). Ništa nije urađeno.'
@@ -81,6 +91,9 @@ export const SEF_KEY_REJECTED =
   'SEF je odbio ključ. Proverite ga u Podešavanjima → API Management i ažurirajte integration_credentials.'
 export const SEF_FORBIDDEN = 'SEF je odbio zahtev — ključ možda nema dozvolu za ulazne fakture.'
 export const SEF_RATE_LIMITED = 'SEF je ograničio broj zahteva (429). Sačekajte minut pa pokušajte ponovo.'
+/** Word for word sef-pull-sales' sentence (salesInvoice.ts SALES_FORBIDDEN). */
+export const SEF_SALES_FORBIDDEN =
+  'SEF ključ nema pravo na izlazne fakture — u SEF portalu dodelite ulogu „Korisnik za izlazne dokumente“ korisniku ovog API ključa.'
 export const CONFIRM_SEEN = 'SEF će ovu fakturu označiti kao viđenu. Nastaviti?'
 export const CONFIRM_UNKNOWN_STATUS =
   'SEF status ove fakture nije poznat. Ako je na SEF-u još nova, SEF će je označiti kao viđenu. Nastaviti?'
@@ -116,6 +129,21 @@ export const MAX_OPENING_PDFS_PER_CALL = 20
  */
 export const OPENING_PDFS_UPLOAD_MARGIN_MS = 10_000
 export const OPENING_PDFS_DEADLINE_MS = 120_000
+/** A sales pass asks SEF about at most this many invoices not yet in the archive (two calls each). */
+export const MAX_NEW_SALES_PER_CALL = 40
+/**
+ * The sales pass's clock, counted from the start of the pull. A SEF call
+ * (a list, a status, a document, or the wait before a 429 retry) is started
+ * only while (time spent + the wait + one SEF call at its timeout + this
+ * margin for the archive write, the link and the cursor write) stays under
+ * SALES_DEADLINE_MS. So no SEF call starts after 45 s, and even one that hangs
+ * to its 60 s timeout leaves the answer by about 120 s: under the gateway's
+ * 150 s and half of the 240 s lease.
+ */
+export const SALES_WRITE_MARGIN_MS = 15_000
+export const SALES_DEADLINE_MS = 120_000
+/** How many times a 429 is waited out (1 s, 2 s, 4 s) in a sales pass, as sef-pull-sales does. */
+export const MAX_RATE_RETRIES = 3
 
 const DEFAULT_BASE = 'https://efaktura.mfin.gov.rs/api/publicApi'
 
@@ -286,6 +314,191 @@ export function purchaseArchiveRow(overview: unknown): Record<string, unknown> {
   }
 }
 
+// ─── Issued invoices, as SEF gives them ────────────────────────────────────
+//
+// A COPY of what this pass needs from supabase/functions/sef-pull-sales/
+// salesInvoice.ts: the edge functions share no code (there is no `_shared`
+// directory, and no function imports another's file), and this file must
+// import nothing so the Jest suite can run it as it is. The suite checks that
+// each copy still answers as the original does; change them together.
+
+/** The five statuses of an invoice that was really issued (salesInvoice.ts PULLED_STATUSES). */
+export const SALES_PULLED_STATUSES = ['Sent', 'Approved', 'Paid', 'OverDue', 'Archived'] as const
+/** The voided ones (salesInvoice.ts VOIDED_STATUSES): the regular pull skips them, the archive keeps them. */
+export const SALES_VOIDED_STATUSES = ['Cancelled', 'Storno', 'Rejected'] as const
+/** Every status the archive lists a month by. */
+export const SALES_ARCHIVE_STATUSES: readonly string[] = [...SALES_PULLED_STATUSES, ...SALES_VOIDED_STATUSES]
+
+/** salesInvoice.ts idsUrl, without the base (the SEF caller adds it). */
+export const salesIdsPath = (status: string, from: string, to: string) =>
+  `/sales-invoice/ids?status=${status}&dateFrom=${from}&dateTo=${to}`
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** A key whatever its case: SEF's casing has differed between its services. */
+function pick(o: unknown, key: string): unknown {
+  if (!isObject(o)) return undefined
+  const k = Object.keys(o).find(x => x.toLowerCase() === key.toLowerCase())
+  return k === undefined ? undefined : o[k]
+}
+
+function asId(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? v : null
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) {
+    const n = Number(v.trim())
+    return Number.isSafeInteger(n) ? n : null
+  }
+  return null
+}
+
+function asText(v: unknown): string | null {
+  if (typeof v === 'string') { const t = v.trim(); return t || null }
+  if (typeof v === 'number') return String(v)
+  return null
+}
+
+/**
+ * salesInvoice.ts readIds, except that an answer without a list is null, not
+ * an empty month: a WAF page must not pass for "no invoices this month".
+ */
+export function readSalesIds(body: unknown): number[] | null {
+  const list = pick(body, 'SalesInvoiceIds')
+  if (!Array.isArray(list)) return null
+  const out: number[] = []
+  for (const v of list) {
+    const n = asId(v)
+    if (n !== null && !out.includes(n)) out.push(n)
+  }
+  return out
+}
+
+export interface SalesStatus {
+  invoiceId: number
+  status: string | null
+  globUniqId: string | null
+  cirInvoiceId: string | null
+  comment: string | null
+}
+
+/** salesInvoice.ts readStatus. */
+export function readSalesStatus(body: unknown): SalesStatus | null {
+  const invoiceId = asId(pick(body, 'InvoiceId'))
+  if (invoiceId === null) return null
+  return {
+    invoiceId,
+    status: asText(pick(body, 'Status')),
+    globUniqId: asText(pick(body, 'GlobUniqId')),
+    cirInvoiceId: asText(pick(body, 'CirInvoiceId')),
+    comment: asText(pick(body, 'StornoComment')) ?? asText(pick(body, 'CancelComment')),
+  }
+}
+
+export interface SalesHeader {
+  documentNumber: string | null
+  documentType: 'Invoice' | 'Prepayment' | 'CreditNote' | 'DebitNote' | null
+  customerName: string | null
+  customerVatNumber: string | null
+  customerRegistrationNumber: string | null
+  amount: number | null
+  sumWithoutVat: number | null
+  vatAmount: number | null
+  currency: string | null
+  issueDate: string | null
+  deliveryDate: string | null
+  dueDate: string | null
+}
+
+/** First `<prefix:tag ...>text</prefix:tag>` inside a fragment. */
+function textIn(fragment: string, tag: string): string | null {
+  const m = new RegExp(`<(?:cbc|cac):${tag}\\b[^>]*>([^<]*)</(?:cbc|cac):${tag}>`).exec(fragment)
+  const t = m ? unescapeXml(m[1]).trim() : ''
+  return t || null
+}
+
+function blockOf(xml: string, tag: string): string {
+  const m = new RegExp(`<cac:${tag}\\b[^>]*>([\\s\\S]*?)</cac:${tag}>`).exec(xml)
+  return m ? m[1] : ''
+}
+
+function numberIn(fragment: string, tag: string): number | null {
+  const t = textIn(fragment, tag)
+  if (t === null || !/^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(t)) return null
+  return Number(t)
+}
+
+function dateIn(fragment: string, tag: string): string | null {
+  const t = textIn(fragment, tag)
+  const m = t ? /^\d{4}-\d{2}-\d{2}/.exec(t) : null
+  return m ? m[0] : null
+}
+
+const SALES_DOCUMENT_TYPES: Record<string, SalesHeader['documentType']> = {
+  '380': 'Invoice', '386': 'Prepayment', '381': 'CreditNote', '383': 'DebitNote',
+}
+
+/** salesInvoice.ts headerFromUbl. */
+export function salesHeaderFromUbl(xml: string): SalesHeader {
+  // The embedded PDFs are most of a document and can hold anything; the header
+  // is read from what is left.
+  const doc = xml.replace(/(<cbc:EmbeddedDocumentBinaryObject[^>]*>)[^<]*(<\/cbc:EmbeddedDocumentBinaryObject>)/g, '$1$2')
+
+  const customer = blockOf(doc, 'AccountingCustomerParty')
+  const legal = blockOf(customer, 'PartyLegalEntity')
+  const taxScheme = blockOf(customer, 'PartyTaxScheme')
+  const vat = (textIn(taxScheme, 'CompanyID') ?? textIn(customer, 'EndpointID') ?? '')
+    .replace(/^RS/i, '').trim()
+
+  const totals = blockOf(doc, 'LegalMonetaryTotal')
+  // The first TaxTotal is the document's; its subtotals come after its own amount.
+  const taxTotal = blockOf(doc, 'TaxTotal')
+  const head = doc.slice(0, doc.search(/<cac:AccountingSupplierParty\b/) >= 0
+    ? doc.search(/<cac:AccountingSupplierParty\b/) : undefined)
+
+  return {
+    documentNumber: textIn(head, 'ID'),
+    documentType: SALES_DOCUMENT_TYPES[textIn(doc, 'InvoiceTypeCode') ?? textIn(doc, 'CreditNoteTypeCode') ?? ''] ?? null,
+    customerName: textIn(legal, 'RegistrationName') ?? textIn(blockOf(customer, 'PartyName'), 'Name'),
+    customerVatNumber: vat || null,
+    customerRegistrationNumber: textIn(legal, 'CompanyID'),
+    amount: numberIn(totals, 'TaxInclusiveAmount'),
+    sumWithoutVat: numberIn(totals, 'TaxExclusiveAmount'),
+    vatAmount: numberIn(taxTotal, 'TaxAmount'),
+    currency: textIn(head, 'DocumentCurrencyCode'),
+    issueDate: dateIn(head, 'IssueDate'),
+    deliveryDate: dateIn(blockOf(doc, 'Delivery'), 'ActualDeliveryDate'),
+    dueDate: dateIn(head, 'DueDate') ?? dateIn(blockOf(doc, 'PaymentMeans'), 'PaymentDueDate'),
+  }
+}
+
+/**
+ * One issued invoice in `sef_archive_upsert`'s input shape, from its status
+ * answer and its document. `sent_date` is the issue date, as sef_sales_upsert
+ * writes it for the inbox, so a row moved there looks like one the regular
+ * pull stored. The document goes slimmed (no PDFs), so the trigger reads its
+ * ActualDeliveryDate and a moved row carries it into the inbox.
+ */
+export function salesArchiveRow(id: number, status: string | null, statusAnswer: unknown, xml: string): Record<string, unknown> {
+  const h = salesHeaderFromUbl(xml)
+  return {
+    sef_invoice_id: id,
+    document_number: h.documentNumber,
+    document_type: h.documentType,
+    partner_name: h.customerName,
+    partner_vat_number: h.customerVatNumber,
+    partner_registration_number: h.customerRegistrationNumber,
+    issue_date: h.issueDate,
+    delivery_date: h.deliveryDate,
+    sent_date: h.issueDate,
+    due_date: h.dueDate,
+    amount: h.amount,
+    currency: h.currency,
+    sef_status: status,
+    overview_json: isObject(statusAnswer) ? statusAnswer : null,
+    ubl_xml: slimXml(xml),
+  }
+}
+
 // ─── The PDFs ──────────────────────────────────────────────────────────────
 //
 // A minimal copy of src/services/sef/sefPdf.ts, as sef-fetch-invoice carries
@@ -362,6 +575,40 @@ export const purchasePdfPath = (companyId: string, sefInvoiceId: number | string
 const purchaseAttachmentPath = (companyId: string, sefInvoiceId: number | string, n: number) =>
   `${companyId}/${sefInvoiceId}/prilog-${n}.pdf`
 
+/** salesInvoice.ts salesPdfPath: the issued-invoice inbox's convention, beside the purchase files. */
+export const salesPdfPath = (companyId: string, id: number | string) => `${companyId}/sales/${id}.pdf`
+
+const isPdfBytes = (b: Uint8Array) =>
+  b.length > 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d
+
+function pdfFromBase64(t0: string): Uint8Array | null {
+  const t = t0.replace(/\s+/g, '')
+  if (!t.startsWith('JVBERi0') || !/^[A-Za-z0-9+/]+=*$/.test(t)) return null
+  try {
+    const bytes = toBytes(t)
+    return isPdfBytes(bytes) ? bytes : null
+  } catch { return null }
+}
+
+/**
+ * salesInvoice.ts choosePdf: what the pdf endpoint sent if that is a PDF (raw,
+ * or base64 text), else SEF's rendering inside the document, else nothing.
+ */
+export function chooseSalesPdf(
+  endpointBody: Uint8Array | null, xml: string, endpointProblem?: string,
+): { bytes: Uint8Array; source: 'endpoint' | 'document'; note?: undefined }
+ | { bytes: null; source?: undefined; note: string } {
+  if (endpointBody && isPdfBytes(endpointBody)) return { bytes: endpointBody, source: 'endpoint' }
+  if (endpointBody) {
+    const decoded = pdfFromBase64(new TextDecoder().decode(endpointBody))
+    if (decoded) return { bytes: decoded, source: 'endpoint' }
+  }
+  const inside = /<env:DocumentPdf[^>]*>([^<]*)<\/env:DocumentPdf>/.exec(xml)
+  const fromDocument = inside ? pdfFromBase64(inside[1]) : null
+  if (fromDocument) return { bytes: fromDocument, source: 'document' }
+  return { bytes: null, note: `PDF računa nije preuzet (${endpointProblem ?? 'odgovor nije PDF'}), a dokument ga ne sadrži.` }
+}
+
 // ─── The plumbing ──────────────────────────────────────────────────────────
 
 /** What the function needs of a request; `index.ts` builds it from the real one. */
@@ -383,6 +630,8 @@ export interface SefResponse {
   ok: boolean
   text: () => Promise<string>
   json: () => Promise<unknown>
+  /** The raw bytes: the issued-invoice pdf endpoint answers with a PDF. */
+  arrayBuffer: () => Promise<ArrayBuffer>
 }
 
 /** supabase-js's `createClient`, or a fake of it. */
@@ -486,25 +735,56 @@ async function readCredentials(admin: any): Promise<Credentials | Answer> {
 
 const isAnswer = (v: unknown): v is Answer => !!v && typeof v === 'object' && 'status' in v && 'body' in v
 
-/** One SEF GET at a time with a gap between them. 401, 403 and 429 stop the request (`SefStop`). */
-function sefCaller(deps: Deps, cred: Credentials) {
+/** Thrown out of a SEF call of a sales pass that would not end before the pass's deadline: the pass keeps what it has. */
+class OutOfTime extends Error {}
+
+interface CallerOptions {
+  /**
+   * A sales pass's clock. With it, a call (or a 429 wait) is started only
+   * while it can end before the deadline (else `OutOfTime`), and a 429 is
+   * waited out MAX_RATE_RETRIES times before it stops the request. Without
+   * it (purchase, pdf, opening-pdfs) the caller is exactly Task 3's.
+   */
+  budget?: { startedAt: number; deadlineMs: number; marginMs: number }
+}
+
+type Sef = (path: string, method?: 'GET' | 'POST') => Promise<SefResponse>
+
+/** One SEF call at a time with a gap between them. 401, 403 and 429 stop the request (`SefStop`). */
+function sefCaller(deps: Deps, cred: Credentials, opts: CallerOptions = {}): Sef {
   let lastStartedAt: number | null = null
-  return async (path: string): Promise<SefResponse> => {
-    if (lastStartedAt !== null) {
-      const wait = lastStartedAt + MIN_GAP_MS - deps.now()
-      if (wait > 0) await deps.sleep(wait)
+  const budget = opts.budget
+  const roomFor = (waitMs: number) =>
+    !budget || deps.now() - budget.startedAt + waitMs + SEF_TIMEOUT_MS + budget.marginMs <= budget.deadlineMs
+  return async (path: string, method: 'GET' | 'POST' = 'GET'): Promise<SefResponse> => {
+    for (let attempt = 0; ; attempt++) {
+      if (lastStartedAt !== null) {
+        const wait = lastStartedAt + MIN_GAP_MS - deps.now()
+        if (!roomFor(Math.max(0, wait))) throw new OutOfTime()
+        if (wait > 0) await deps.sleep(wait)
+      } else if (!roomFor(0)) throw new OutOfTime()
+      lastStartedAt = deps.now()
+      let res: SefResponse
+      try {
+        res = await deps.fetch(`${cred.base}${path}`, { method, headers: { ApiKey: cred.apiKey } })
+      } catch (e) {
+        throw new Error(`SEF nije dostupan: ${errText(e)}`)
+      }
+      if (res.status === 401) throw new SefStop(SEF_KEY_REJECTED, 401)
+      // The purchase sentence names received invoices; an issued-invoice call gets sef-pull-sales' own.
+      if (res.status === 403) throw new SefStop(path.startsWith('/sales-invoice') ? SEF_SALES_FORBIDDEN : SEF_FORBIDDEN, 403)
+      if (res.status === 429) {
+        if (budget && attempt < MAX_RATE_RETRIES) {
+          const backoff = 1000 * 2 ** attempt
+          if (!roomFor(backoff)) throw new OutOfTime()
+          await res.text().catch(() => '')
+          await deps.sleep(backoff)
+          continue
+        }
+        throw new SefStop(SEF_RATE_LIMITED, 429)
+      }
+      return res
     }
-    lastStartedAt = deps.now()
-    let res: SefResponse
-    try {
-      res = await deps.fetch(`${cred.base}${path}`, { method: 'GET', headers: { ApiKey: cred.apiKey } })
-    } catch (e) {
-      throw new Error(`SEF nije dostupan: ${errText(e)}`)
-    }
-    if (res.status === 401) throw new SefStop(SEF_KEY_REJECTED, 401)
-    if (res.status === 403) throw new SefStop(SEF_FORBIDDEN, 403)
-    if (res.status === 429) throw new SefStop(SEF_RATE_LIMITED, 429)
-    return res
   }
 }
 
@@ -526,10 +806,56 @@ async function fetchPurchaseDocument(sef: (path: string) => Promise<SefResponse>
   return xml
 }
 
+/**
+ * The document of one issued invoice, checked as sef-pull-sales checks it, and
+ * to be THAT invoice when the envelope names one. Throws with a Serbian
+ * sentence; nothing is stored on a throw.
+ */
+async function fetchSalesDocument(sef: Sef, id: number | string): Promise<string> {
+  const res = await sef(`/sales-invoice/xml?invoiceId=${id}`)
+  if (!res.ok) throw new Error(`SEF je odgovorio ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`)
+  const xml = await res.text()
+  if (!xml.trimStart().startsWith('<') || !(xml.includes('<Invoice') || xml.includes('<CreditNote'))) {
+    throw new Error('SEF nije vratio dokument fakture. Ništa nije sačuvano; pokušajte ponovo.')
+  }
+  const named = /<env:SalesInvoiceId>\s*([^<\s]+)\s*<\/env:SalesInvoiceId>/.exec(xml)?.[1]
+  if (named && named !== String(id)) {
+    throw new Error(`SEF je vratio dokument fakture ${named}, a ne ${id}. Ništa nije sačuvano.`)
+  }
+  return xml
+}
+
+/**
+ * The PDF of one issued invoice: the pdf endpoint first (one call); its
+ * answer not a PDF, SEF's rendering inside the document (a second call).
+ * `xml` is the document when it had to be fetched. SefStop passes through.
+ */
+async function fetchSalesPdf(sef: Sef, id: number | string): Promise<{ bytes: Uint8Array; xml: string | null }> {
+  let body: Uint8Array | null = null
+  let problem: string | undefined
+  try {
+    const res = await sef(`/sales-invoice/pdf?invoiceId=${id}`)
+    if (res.ok) body = new Uint8Array(await res.arrayBuffer())
+    else { problem = `SEF ${res.status}`; await res.text().catch(() => '') }
+  } catch (e) {
+    if (e instanceof SefStop) throw e
+    problem = errText(e)
+  }
+  const direct = chooseSalesPdf(body, '', problem)
+  if (direct.bytes) return { bytes: direct.bytes, xml: null }
+  const xml = await fetchSalesDocument(sef, id)
+  const inside = chooseSalesPdf(body, xml, problem)
+  if (!inside.bytes) throw new Error(NO_PDF_IN_DOCUMENT)
+  return { bytes: inside.bytes, xml }
+}
+
 interface SavedPdf { pdf_path: string; pdf_sha256: string; pdf_bytes: number; pdf_kind: PdfKind; pdf_saved_at: string }
 
 async function uploadPdf(admin: any, deps: Deps, path: string, base64: string): Promise<{ sha256: string; bytes: number }> {
-  const bytes = toBytes(base64)
+  return uploadBytes(admin, deps, path, toBytes(base64))
+}
+
+async function uploadBytes(admin: any, deps: Deps, path: string, bytes: Uint8Array): Promise<{ sha256: string; bytes: number }> {
   const { error } = await admin.storage.from('sef-pdf')
     .upload(path, bytes, { contentType: 'application/pdf', upsert: true })
   if (error) throw new Error(`PDF nije sačuvan: ${error.message}`)
@@ -538,14 +864,15 @@ async function uploadPdf(admin: any, deps: Deps, path: string, base64: string): 
 
 // ─── action: pull ──────────────────────────────────────────────────────────
 
-const RUN_COLUMNS = 'period_from, period_to, month_done, finished_at, running_until, inserted, refreshed, skipped_in_inbox'
+const RUN_COLUMNS = 'period_from, period_to, month_done, finished_at, running_until, inserted, refreshed, skipped_in_inbox, pending_ids'
 
 async function pull(body: Payload, asCaller: any, deps: Deps, url: string, serviceKey: string): Promise<Answer> {
+  // The sales pass's clock starts here, before the claim and its reads.
+  const startedAt = deps.now()
   const direction = typeof body.direction === 'string' ? body.direction : ''
   if (direction !== 'purchase' && direction !== 'sales') {
     return refuse(400, 'Smer mora biti „purchase“ ili „sales“. Ništa nije urađeno.')
   }
-  if (direction === 'sales') return refuse(400, SALES_NOT_YET)
 
   // Books start, asked as the caller (an administrator is a member, and
   // `books_start()` answers members), so a refusal never builds a service client.
@@ -629,9 +956,12 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
     await endPass({ running_until: null, finished_at: new Date(deps.now()).toISOString(), last_error: null }, null)
     return answer(200, {
       done: true, month: null, inserted: 0, refreshed: 0, skipped_in_inbox: 0, linked: 0, proposals: 0,
-      message: `Ulazne fakture ${periodLabel(period)} su povučene.`, period,
+      message: `${direction === 'sales' ? 'Izlazne' : 'Ulazne'} fakture ${periodLabel(period)} su povučene.`, period,
       totals: { inserted: run.inserted ?? 0, refreshed: run.refreshed ?? 0, skipped_in_inbox: run.skipped_in_inbox ?? 0 },
     })
+  }
+  if (direction === 'sales') {
+    return salesPass({ deps, admin, cred, companyId, period, start, month, run, endPass, release, startedAt })
   }
   const monthKey = month.from.slice(0, 7)
   const notWritten = `Mesec ${srMonth(month.from)} nije upisan; sledeći klik ga čita ponovo.`
@@ -722,6 +1052,223 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
   })
 }
 
+// ─── action: pull, direction: sales ────────────────────────────────────────
+//
+// One call is one step of one month:
+//   1. When the run keeps no ids for the month (`pending_ids` empty), the month
+//      is listed once per status, ALL eight. Otherwise the kept ids are used
+//      and SEF is not asked for a list.
+//   2. An id the inbox has is skipped (no SEF call). An id the archive has with
+//      its document gets the list's status (no call of its own: a refresh). The
+//      rest are the month's ids to fetch.
+//   3. For at most MAX_NEW_SALES_PER_CALL of them, while the clock allows:
+//      status, then document. Never the PDF.
+//   4. `sef_archive_upsert`, then `sef_archive_link`.
+//   5. The fenced cursor write: the ids not reached go back to `pending_ids`;
+//      when none is left, `month_done` moves to this month.
+// A failure anywhere before 5 writes nothing and releases the lease, as on the
+// purchase side; a pass that stopped for time, or on a SEF refusal in step 3,
+// keeps what it fetched.
+
+interface SalesPassContext {
+  deps: Deps
+  admin: any
+  cred: Credentials
+  companyId: string
+  period: Period
+  start: string
+  month: Period
+  run: any
+  endPass: (patch: Record<string, unknown>, lastError: string | null) => Promise<{ data: any; error: any }>
+  release: (message: string, status: number, extra?: Record<string, unknown>) => Promise<Answer>
+  startedAt: number
+}
+
+/** Which of `ids` the table holds for this company's issued invoices, and whether each has its document. */
+async function knownSalesIds(admin: any, companyId: string, table: 'sef_inbox' | 'sef_archive', ids: number[]): Promise<Map<number, boolean> | string> {
+  const out = new Map<number, boolean>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin.from(table)
+      .select(table === 'sef_archive' ? 'sef_invoice_id, ubl_fetched_at' : 'sef_invoice_id')
+      .eq('company_id', companyId).eq('direction', 'sales').in('sef_invoice_id', ids.slice(i, i + 200))
+    if (error) return String(error.message)
+    for (const r of (data || []) as { sef_invoice_id: number | string; ubl_fetched_at?: string | null }[]) {
+      out.set(Number(r.sef_invoice_id), !!r.ubl_fetched_at)
+    }
+  }
+  return out
+}
+
+async function salesPass(c: SalesPassContext): Promise<Answer> {
+  const { deps, admin, cred, companyId, period, start, month, run, endPass, release } = c
+  const monthKey = month.from.slice(0, 7)
+  const label = srMonth(month.from)
+  const notWritten = `Mesec ${label} nije upisan; sledeći klik ga čita ponovo.`
+  const sef = sefCaller(deps, cred, {
+    budget: { startedAt: c.startedAt, deadlineMs: SALES_DEADLINE_MS, marginMs: SALES_WRITE_MARGIN_MS },
+  })
+
+  const kept: number[] = (Array.isArray(run.pending_ids) ? run.pending_ids : [])
+    .map((v: unknown) => Number(v)).filter((n: number) => Number.isSafeInteger(n))
+  const listing = kept.length === 0
+  const listedStatus = new Map<number, string>()
+
+  // ── 1. The month's ids ───────────────────────────────────────────────────
+  if (listing) {
+    try {
+      for (const status of SALES_ARCHIVE_STATUSES) {
+        const res = await sef(salesIdsPath(status, month.from, month.to), 'POST')
+        if (!res.ok) {
+          return release(`SEF je odgovorio ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}. ${notWritten}`, 502, { month: monthKey })
+        }
+        const ids = readSalesIds(await res.json().catch(() => null))
+        if (ids === null) return release(`SEF nije vratio spisak faktura. ${notWritten}`, 502, { month: monthKey })
+        for (const id of ids) if (!listedStatus.has(id)) listedStatus.set(id, status)
+      }
+    } catch (e) {
+      if (e instanceof OutOfTime) {
+        return release(`SEF odgovara presporo, pa spisak izlaznih faktura za ${label} nije pročitan do kraja. Pokušajte ponovo za nekoliko minuta. ${notWritten}`, 503, { month: monthKey })
+      }
+      return release(`${errText(e)} ${notWritten}`, e instanceof SefStop ? e.httpStatus : 502, { month: monthKey })
+    }
+  }
+  const candidates = listing ? [...listedStatus.keys()] : kept
+
+  // ── 2. What the inbox and the archive already have ──────────────────────
+  const inInbox = await knownSalesIds(admin, companyId, 'sef_inbox', candidates)
+  if (typeof inInbox === 'string') return release(`Sanduče nije moglo da se pročita: ${inInbox}. ${notWritten}`, 500, { month: monthKey })
+  const archived = await knownSalesIds(admin, companyId, 'sef_archive', candidates)
+  if (typeof archived === 'string') return release(`Arhiva nije mogla da se pročita: ${archived}. ${notWritten}`, 500, { month: monthKey })
+
+  let skippedInInbox = 0
+  const refreshRows: Record<string, unknown>[] = []
+  const pending: number[] = []
+  for (const id of candidates) {
+    if (inInbox.has(id)) { skippedInInbox++; continue }
+    if (archived.get(id) === true) {
+      // In the archive with its document: the status the list gave, with no
+      // call of its own. (A later pass of the month finds here what a pass
+      // whose link failed had stored; it is not fetched again.)
+      if (listing) refreshRows.push({ sef_invoice_id: id, sef_status: listedStatus.get(id) ?? null })
+      continue
+    }
+    pending.push(id)
+  }
+
+  // ── 3. Status and document, never the PDF ───────────────────────────────
+  const fetched: Record<string, unknown>[] = []
+  const halfKnown: Record<string, unknown>[] = []
+  const failures: { sef_invoice_id: number; error: string }[] = []
+  const finished = new Set<number>()
+  let stopped: SefStop | null = null
+  for (const id of pending.slice(0, MAX_NEW_SALES_PER_CALL)) {
+    let status: string | null = listedStatus.get(id) ?? null
+    try {
+      const sres = await sef(`/sales-invoice?invoiceId=${id}`)
+      if (!sres.ok) throw new Error(`SEF je odgovorio ${sres.status} na pitanje o statusu.`)
+      const said = await sres.json().catch(() => null)
+      status = readSalesStatus(said)?.status ?? status
+      const xml = await fetchSalesDocument(sef, id)
+      fetched.push(salesArchiveRow(id, status, said, xml))
+    } catch (e) {
+      if (e instanceof OutOfTime) break
+      if (e instanceof SefStop) { stopped = e; break }
+      // Never dropped: the row lands with what is known, and an archive row
+      // without its document is fetched again when the archive is refreshed.
+      halfKnown.push({ sef_invoice_id: id, sef_status: status })
+      failures.push({ sef_invoice_id: id, error: errText(e) })
+    }
+    finished.add(id)
+  }
+  const remaining = pending.filter(id => !finished.has(id))
+  const rows = [...refreshRows, ...fetched, ...halfKnown]
+
+  // ── 4. Into the archive, then linked to the opening balance ─────────────
+  let u: any = {}
+  let l: any = {}
+  if (rows.length > 0) {
+    const { data: up, error: upErr } = await admin
+      .rpc('sef_archive_upsert', { p_company: companyId, p_direction: 'sales', p_rows: rows })
+    if (upErr) return release(`Arhiva nije prihvatila fakture: ${upErr.message}. ${notWritten}`, 500, { month: monthKey })
+    u = (Array.isArray(up) ? up[0] : up) || {}
+    const { data: lk, error: linkErr } = await admin.rpc('sef_archive_link', { p_company: companyId })
+    if (linkErr) {
+      return release(`Fakture su upisane u arhivu, ali povezivanje sa početnim stanjem nije uspelo: ${linkErr.message}. ${notWritten}`, 500, { month: monthKey })
+    }
+    l = (Array.isArray(lk) ? lk[0] : lk) || {}
+  }
+
+  const counts = {
+    inserted: Number(u.inserted ?? 0),
+    refreshed: Number(u.refreshed ?? 0),
+    skipped_in_inbox: skippedInInbox + Number(u.skipped_in_inbox ?? 0),
+    unreadable: Number(u.unreadable ?? 0),
+    linked: Number(l.linked ?? 0),
+    proposals: Number(l.proposed ?? 0),
+  }
+  const afterStart = fetched.filter(r => {
+    const t = turnoverDate(r as DatedRow)
+    return t !== null && t >= start
+  }).length
+
+  // ── 5. The cursor, fenced ───────────────────────────────────────────────
+  const monthDone = remaining.length === 0
+  const following = monthDone ? nextMonth(firstOfMonth(month.from), period) : null
+  const done = monthDone && following === null
+  const totals = {
+    inserted: (run.inserted ?? 0) + counts.inserted,
+    refreshed: (run.refreshed ?? 0) + counts.refreshed,
+    skipped_in_inbox: (run.skipped_in_inbox ?? 0) + counts.skipped_in_inbox,
+  }
+  const stopMessage = stopped
+    ? `${stopped.message} Ono što je preuzeto pre toga je sačuvano; sledeći klik nastavlja.`
+    : null
+  const { data: wrote, error: cursorErr } = await endPass({
+    ...(monthDone ? { month_done: firstOfMonth(month.from) } : {}),
+    pending_ids: remaining, ...totals, running_until: null, last_error: stopMessage,
+    finished_at: done ? new Date(deps.now()).toISOString() : null,
+  }, stopMessage)
+  const cursorKept = !cursorErr && Array.isArray(wrote) && wrote.length > 0
+
+  let message = `Izlazne fakture za ${label}: novih ${counts.inserted}, osveženih ${counts.refreshed}, `
+    + `već u sandučetu ${counts.skipped_in_inbox}. Povezano sa početnim stanjem: ${counts.linked}; `
+    + `predloga za potvrdu: ${counts.proposals}.`
+  if (failures.length > 0) {
+    message += ` Dokument sa SEF-a nije preuzet za ${failures.length}, pa su u arhivi samo sa brojem i statusom; ponovo se traži kad se arhiva sledeći put osveži.`
+  }
+  if (counts.unreadable > 0) {
+    message += ` Bez upotrebljivog broja fakture na SEF-u, pa nisu upisane: ${counts.unreadable}.`
+  }
+  if (afterStart > 0) {
+    message += ` Sa prometom od početka knjiga (${sr(start)}): ${afterStart}; ostaju u arhivi dok ih redovno povlačenje ne preuzme.`
+  }
+  if (!cursorKept) {
+    message += ` Mesto do kog se stiglo nije zapamćeno${cursorErr ? ` (${cursorErr.message})` : ' (povlačenje je u međuvremenu preuzeo drugi prolaz)'}; sledeći klik ponovo čita ovaj mesec, bez dupliranja.`
+  } else if (!monthDone) {
+    message += ` Za ${label} ostalo je još ${remaining.length}; sledeći prolaz nastavlja.`
+  } else {
+    message += done ? ` Povučeno je sve ${periodLabel(period)}.` : ` Sledeći prolaz čita ${srMonth(following!.from)}.`
+  }
+
+  const result = {
+    done: cursorKept ? done : false,
+    month: monthKey,
+    ...counts,
+    turnover_from_books_start: afterStart,
+    message,
+    period,
+    totals,
+    cursor_kept: cursorKept,
+    listed: listing ? listedStatus.size : null,
+    fetched: fetched.length,
+    failed: failures.length,
+    failures,
+    remaining: remaining.length,
+  }
+  if (stopped) return answer(stopped.httpStatus, { error: stopMessage, ...result })
+  return answer(200, result)
+}
+
 // ─── action: pdf ───────────────────────────────────────────────────────────
 
 const ARCHIVE_PDF_COLUMNS = 'id, company_id, direction, sef_invoice_id, sef_status, pdf_path, pdf_kind, ubl_xml'
@@ -739,7 +1286,8 @@ async function archivePdf(body: Payload, asCaller: any, deps: Deps, url: string,
   // Already kept: served from storage, SEF is not asked again.
   if (row.pdf_path) return answer(200, { path: row.pdf_path, pdf_kind: row.pdf_kind ?? null, already_had_it: true })
 
-  if (row.direction !== 'purchase') return refuse(400, SALES_PDF_NOT_YET)
+  // An issued invoice: reading it marks nothing, so no confirmation is asked.
+  if (row.direction === 'sales') return salesArchivePdf(row, deps, url, serviceKey)
 
   // A fetch would mark a New invoice Seen. Only the person's explicit yes,
   // and only from someone who keeps the books (R7, as sef-fetch-invoice):
@@ -802,6 +1350,46 @@ async function archivePdf(body: Payload, asCaller: any, deps: Deps, url: string,
   return answer(200, { path, pdf_kind: main.kind, already_had_it: false })
 }
 
+/**
+ * The PDF of an issued archive invoice, on a click: the pdf endpoint, else
+ * SEF's rendering inside the document. Kept at the issued-invoice inbox's
+ * path, so a row moved into the inbox keeps a path the inbox reads.
+ */
+async function salesArchivePdf(row: any, deps: Deps, url: string, serviceKey: string): Promise<Answer> {
+  const admin = serviceClient(deps, url, serviceKey)
+  const cred = await readCredentials(admin)
+  if (isAnswer(cred)) return cred
+  if (String(row.company_id) !== String(cred.companyId)) return refuse(409, OTHER_COMPANY)
+
+  let got: { bytes: Uint8Array; xml: string | null }
+  try {
+    got = await fetchSalesPdf(sefCaller(deps, cred), row.sef_invoice_id)
+  } catch (e) {
+    return refuse(e instanceof SefStop ? e.httpStatus : 502, errText(e))
+  }
+
+  const path = salesPdfPath(row.company_id, row.sef_invoice_id)
+  let stored: { sha256: string; bytes: number }
+  try {
+    stored = await uploadBytes(admin, deps, path, got.bytes)
+  } catch (e) {
+    return refuse(500, `${errText(e)}. Ništa nije zapisano.`)
+  }
+  const nowIso = new Date(deps.now()).toISOString()
+  // SEF's own rendering, whether the endpoint sent it or the document held it (as sef-pull-sales labels it).
+  const patch: Record<string, unknown> = {
+    pdf_path: path, pdf_sha256: stored.sha256, pdf_bytes: stored.bytes, pdf_kind: 'sef_rendering', pdf_saved_at: nowIso,
+    pdf_note: NOTE_ARCHIVE_RENDERING,
+  }
+  if (!row.ubl_xml && got.xml) { patch.ubl_xml = slimXml(got.xml); patch.ubl_fetched_at = nowIso }
+
+  const { data: updated, error: saveErr } = await admin.from('sef_archive')
+    .update(patch).eq('id', row.id).select('id')
+  if (saveErr) return refuse(500, `PDF je sačuvan, ali nije zabeležen uz fakturu: ${saveErr.message}`)
+  if (!Array.isArray(updated) || updated.length === 0) return refuse(409, NOT_IN_ARCHIVE)
+  return answer(200, { path, pdf_kind: 'sef_rendering', already_had_it: false })
+}
+
 // ─── action: opening-pdfs ──────────────────────────────────────────────────
 
 async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise<Answer> {
@@ -829,10 +1417,27 @@ async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise
   }
   candidates.sort((a, b) => Number(a.sef_invoice_id) - Number(b.sef_invoice_id))
 
+  // ... and the ISSUED SEF invoices linked to them that have no PDF yet (an
+  // archive row the link moved arrives without one). Reading an issued
+  // invoice marks nothing, so none of them is held back.
+  const salesCandidates: any[] = []
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await admin.from('sef_inbox')
+      .select('id, company_id, sef_invoice_id, sef_status, ubl_xml')
+      .eq('company_id', companyId).eq('direction', 'sales').eq('state', 'imported')
+      .is('pdf_path', null).in('imported_invoice_id', ids.slice(i, i + 100))
+    if (error) return refuse(500, `SEF fakture početnog stanja nisu mogle da se pročitaju: ${error.message}. Ništa nije urađeno.`)
+    salesCandidates.push(...(data || []))
+  }
+  salesCandidates.sort((a, b) => Number(a.sef_invoice_id) - Number(b.sef_invoice_id))
+
   // An automatic step: New, ReNotified and unknown are never fetched.
   const quiet = candidates.filter(r => fetchIsQuiet(r.sef_status))
   const skippedNew = candidates.length - quiet.length
+  // Received first, then issued.
+  const work = [...quiet.map(row => ({ row, sales: false })), ...salesCandidates.map(row => ({ row, sales: true }))]
 
+  // One caller for both directions, so the gap holds between every two calls.
   const sef = sefCaller(deps, cred)
   let saved = 0
   let attempted = 0
@@ -840,11 +1445,16 @@ async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise
   const failures: { sef_invoice_id: number | string; error: string }[] = []
   let stopped: SefStop | null = null
 
-  for (const row of quiet) {
+  for (const { row, sales } of work) {
     if (attempted >= MAX_OPENING_PDFS_PER_CALL) break
     if (deps.now() - startedAt + SEF_TIMEOUT_MS + OPENING_PDFS_UPLOAD_MARGIN_MS > OPENING_PDFS_DEADLINE_MS) break
     attempted++
     try {
+      if (sales) {
+        await openingSalesPdf(admin, deps, sef, companyId, row)
+        saved++
+        continue
+      }
       const xml = await fetchPurchaseDocument(sef, row.sef_invoice_id)
       const { main, attachments } = extractEnvelopePdfs(xml)
       if (!main) throw new Error(NO_PDF_IN_DOCUMENT)
@@ -884,7 +1494,7 @@ async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise
     }
   }
 
-  const remaining = quiet.length - attempted
+  const remaining = work.length - attempted
   let message = `PDF sačuvan: ${saved}; nije uspelo: ${failures.length}; `
     + `preskočeno jer su na SEF-u još nove ili im status nije poznat: ${skippedNew}.`
   if (attachmentProblems > 0) message += ` Priloga dobavljača koji nisu sačuvani: ${attachmentProblems} (PDF računa jeste).`
@@ -897,4 +1507,23 @@ async function openingPdfs(deps: Deps, url: string, serviceKey: string): Promise
   }
   if (stopped && saved === 0 && failures.length === 0) return answer(stopped.httpStatus, { error: stopped.message, ...result })
   return answer(200, result)
+}
+
+/**
+ * One issued invoice linked to an opening-balance invoice: its PDF (the pdf
+ * endpoint, else SEF's rendering inside the document) at the issued-invoice
+ * inbox's path, recorded on its inbox row. Throws with a Serbian sentence.
+ */
+async function openingSalesPdf(admin: any, deps: Deps, sef: Sef, companyId: string, row: any): Promise<void> {
+  const got = await fetchSalesPdf(sef, row.sef_invoice_id)
+  const path = salesPdfPath(companyId, row.sef_invoice_id)
+  const stored = await uploadBytes(admin, deps, path, got.bytes)
+  const nowIso = new Date(deps.now()).toISOString()
+  const patch: Record<string, unknown> = {
+    pdf_path: path, pdf_sha256: stored.sha256, pdf_bytes: stored.bytes, pdf_kind: 'sef_rendering', pdf_saved_at: nowIso,
+    pdf_note: NOTE_OPENING_RENDERING,
+  }
+  if (!row.ubl_xml && got.xml) { patch.ubl_xml = slimXml(got.xml); patch.ubl_fetched_at = nowIso }
+  const { error } = await admin.from('sef_inbox').update(patch).eq('id', row.id).is('pdf_path', null)
+  if (error) throw new Error(`PDF je sačuvan, ali nije zabeležen uz fakturu: ${error.message}`)
 }

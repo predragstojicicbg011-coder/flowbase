@@ -1,9 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { handleSefArchive, SEF_TIMEOUT_MS } from './archive.ts'
 
-// sef-archive: the SEF archive before books start -- the month-by-month pull,
-// an archive invoice's PDF on a click, and the PDFs of opening-balance
-// invoices already linked. Everything it decides is in ./archive.ts; read its
+// sef-archive: the SEF archive before books start -- the month-by-month pull
+// of received and of issued invoices, an archive invoice's PDF on a click, and
+// the PDFs of opening-balance invoices already linked. Everything it decides is in ./archive.ts; read its
 // header first, above all the order of the caller check and the SEF "Seen"
 // rule. This file only hands that code the request, the environment,
 // supabase-js, `fetch` with a timeout, a clock and SHA-256, and turns its

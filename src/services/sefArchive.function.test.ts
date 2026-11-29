@@ -4,12 +4,17 @@ import ts from 'typescript'
 import {
   handleSefArchive, archivePeriod, nextMonth, turnoverDate, issueDate, purchaseArchiveRow, periodLabel,
   belgradeDate, fetchIsQuiet, FN_VERSION, LEASE_MS, MAX_OPENING_PDFS_PER_CALL,
-  NOT_SIGNED_IN, ONLY_ADMINISTRATOR, ONLY_MEMBERS, BOOKS_START_MISSING, PERIOD_EMPTY, SALES_NOT_YET,
-  SALES_PDF_NOT_YET, ARCHIVE_BUSY, NO_CREDENTIALS, NO_COMPANY, SEF_KEY_REJECTED, CONFIRM_SEEN,
+  NOT_SIGNED_IN, ONLY_ADMINISTRATOR, ONLY_MEMBERS, BOOKS_START_MISSING, PERIOD_EMPTY,
+  ARCHIVE_BUSY, NO_CREDENTIALS, NO_COMPANY, SEF_KEY_REJECTED, CONFIRM_SEEN,
   CONFIRM_UNKNOWN_STATUS, NOT_IN_ARCHIVE, OTHER_COMPANY, NO_PDF_IN_DOCUMENT, NOTE_ARCHIVE_RENDERING,
   NOTE_ARCHIVE_ATTACHMENT, NOTE_OPENING_RENDERING, ONLY_BOOKKEEPERS_OPEN_NEW, SEF_TIMEOUT_MS,
   OPENING_PDFS_DEADLINE_MS, OPENING_PDFS_UPLOAD_MARGIN_MS,
+  SEF_RATE_LIMITED, SEF_SALES_FORBIDDEN, MIN_GAP_MS, MAX_NEW_SALES_PER_CALL, SALES_DEADLINE_MS,
+  SALES_WRITE_MARGIN_MS, MAX_RATE_RETRIES, SALES_PULLED_STATUSES, SALES_VOIDED_STATUSES, SALES_ARCHIVE_STATUSES,
+  salesIdsPath, readSalesIds, readSalesStatus, salesHeaderFromUbl, salesArchiveRow, salesPdfPath,
+  chooseSalesPdf, slimXml,
 } from '../../supabase/functions/sef-archive/archive'
+import * as salesOriginal from '../../supabase/functions/sef-pull-sales/salesInvoice'
 
 /**
  * The `sef-archive` edge function, run against a fake Supabase and a fake SEF.
@@ -81,7 +86,7 @@ const overviewRow = (id: number, over: Record<string, unknown> = {}) => ({
   Status: 'Seen', ...over,
 })
 
-interface SefAnswer { status?: number; body?: unknown; text?: string; throws?: string }
+interface SefAnswer { status?: number; body?: unknown; text?: string; bytes?: Uint8Array; throws?: string }
 
 interface Stubs {
   token?: string | null
@@ -126,7 +131,8 @@ interface Run {
   clients: { key: string; token: string | null }[]
   serviceClients: number
   rpcCalls: { name: string; key: string; token: string | null; args: any; serviceClientsBefore: number }[]
-  sefCalls: { url: string; headers: Record<string, string>; at?: number }[]
+  /** `method` only when it is not GET, so the purchase calls read as they always have. */
+  sefCalls: { url: string; headers: Record<string, string>; method?: string; at?: number }[]
   order: string[]
   world: World
   sleeps: number[]
@@ -286,7 +292,23 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
         if (name === 'sef_archive_upsert') {
           if (!isService) return { data: null, error: { message: 'permission denied for function sef_archive_upsert' } }
           if (stubs.upsertError) return { data: null, error: { message: stubs.upsertError } }
-          return { data: stubs.upsertAnswer ?? { inserted: (args.p_rows || []).length, refreshed: 0, skipped_in_inbox: 0, unreadable: 0, removed_now_in_inbox: 0 }, error: null }
+          // As the SQL does: an id the inbox has is skipped; a known one is
+          // refreshed with every key that is not null, and a checked date; a
+          // new one is inserted; a document stamps ubl_fetched_at.
+          const counts = { inserted: 0, refreshed: 0, skipped_in_inbox: 0, unreadable: 0, removed_now_in_inbox: 0 }
+          const nowIso = new Date(clock).toISOString()
+          for (const row of (args.p_rows || []) as any[]) {
+            const id = Number(row.sef_invoice_id)
+            if (!Number.isSafeInteger(id)) { counts.unreadable++; continue }
+            const same = (r: any) => r.company_id === args.p_company && r.direction === args.p_direction && Number(r.sef_invoice_id) === id
+            if (world.inbox.some(same)) { counts.skipped_in_inbox++; continue }
+            const known = world.archive.find(same)
+            const given = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null && v !== undefined))
+            const stamp = { status_checked_at: nowIso, ...(row.ubl_xml ? { ubl_fetched_at: nowIso } : {}) }
+            if (known) { Object.assign(known, given, stamp); counts.refreshed++ }
+            else { world.archive.push({ company_id: args.p_company, direction: args.p_direction, ...row, ...stamp }); counts.inserted++ }
+          }
+          return { data: stubs.upsertAnswer ?? counts, error: null }
         }
         if (name === 'sef_archive_link') {
           if (!isService) return { data: null, error: { message: 'permission denied for function sef_archive_link' } }
@@ -303,7 +325,11 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
   for (const name of stubs.missingEnv ?? []) delete env[name]
 
   const sefFetch = async (url: string, init: { method: string; headers: Record<string, string> }) => {
-    run.sefCalls.push({ url, headers: init.headers, ...(stubs.clockStepMs ? { at: clock - T0 } : {}) })
+    run.sefCalls.push({
+      url, headers: init.headers,
+      ...(init.method !== 'GET' ? { method: init.method } : {}),
+      ...(stubs.clockStepMs ? { at: clock - T0 } : {}),
+    })
     run.order.push(`sef:${url.replace(SEF_BASE, '')}`)
     const a = stubs.sef ? stubs.sef(url) : defaultSef(url)
     if (a.throws) throw new Error(a.throws)
@@ -312,6 +338,10 @@ function callFunction(body: unknown, stubs: Stubs = {}, handler: Handler = handl
       status, ok: status >= 200 && status < 300,
       text: async () => (a.text !== undefined ? a.text : JSON.stringify(a.body ?? null)),
       json: async () => (a.text !== undefined ? JSON.parse(a.text) : a.body),
+      arrayBuffer: async () => {
+        const b = a.bytes ?? new Uint8Array(Buffer.from(a.text !== undefined ? a.text : JSON.stringify(a.body ?? null), 'latin1'))
+        return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+      },
     }
   }
 
@@ -354,6 +384,71 @@ const archiveRow = (over: Record<string, unknown> = {}) => ({
 })
 
 const seenNoDocCalls = (r: Run) => r.sefCalls.filter(c => c.url.includes('/purchase-invoice/xml')).length
+
+// ─── Issued invoices: a made-up SEF ─────────────────────────────────────────
+
+const ISSUED_PDF = new Uint8Array(Buffer.from('%PDF-1.4 issued', 'latin1'))
+
+interface SalesDocOptions { vat?: string; amount?: string; issue?: string; delivery?: string; credit?: boolean; rendering?: boolean; named?: number }
+
+/** An issued invoice's document as SEF's xml endpoint sends it: envelope, rendering, UBL. Invented. */
+function salesDocument(id: number, o: SalesDocOptions = {}) {
+  const tag = o.credit ? 'CreditNote' : 'Invoice'
+  const vat = o.vat ?? '100000002'
+  return `<?xml version="1.0" encoding="utf-8"?><env:DocumentEnvelope><env:DocumentHeader>`
+    + `<env:SalesInvoiceId>${o.named ?? id}</env:SalesInvoiceId>`
+    + `<env:DocumentPdf mimeCode="application/pdf">${o.rendering === false ? '' : PDF_MAIN}</env:DocumentPdf></env:DocumentHeader>`
+    + `<env:DocumentBody><${tag}><cbc:ID>IZ-${id}/2026</cbc:ID><cbc:IssueDate>${o.issue ?? '2026-01-20'}</cbc:IssueDate>`
+    + `<cbc:DueDate>2026-02-19</cbc:DueDate><cbc:${tag}TypeCode>${o.credit ? '381' : '380'}</cbc:${tag}TypeCode>`
+    + `<cbc:DocumentCurrencyCode>RSD</cbc:DocumentCurrencyCode>`
+    + `<cac:AccountingSupplierParty><cac:Party><cbc:EndpointID>100000009</cbc:EndpointID></cac:Party></cac:AccountingSupplierParty>`
+    + `<cac:AccountingCustomerParty><cac:Party><cbc:EndpointID>${vat}</cbc:EndpointID>`
+    + `<cac:PartyName><cbc:Name>Kupac Primer</cbc:Name></cac:PartyName>`
+    + `<cac:PartyTaxScheme><cbc:CompanyID>RS${vat}</cbc:CompanyID></cac:PartyTaxScheme>`
+    + `<cac:PartyLegalEntity><cbc:RegistrationName>Kupac Primer d.o.o.</cbc:RegistrationName><cbc:CompanyID>30000001</cbc:CompanyID></cac:PartyLegalEntity>`
+    + `</cac:Party></cac:AccountingCustomerParty>`
+    + (o.delivery ? `<cac:Delivery><cbc:ActualDeliveryDate>${o.delivery}</cbc:ActualDeliveryDate></cac:Delivery>` : '')
+    + `<cac:TaxTotal><cbc:TaxAmount>200.00</cbc:TaxAmount></cac:TaxTotal>`
+    + `<cac:LegalMonetaryTotal><cbc:TaxExclusiveAmount>1000.00</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount>${o.amount ?? '1200.00'}</cbc:TaxInclusiveAmount></cac:LegalMonetaryTotal>`
+    + `</${tag}></env:DocumentBody></env:DocumentEnvelope>`
+}
+
+interface SalesWorld {
+  /** The ids SEF lists per status for any month asked. */
+  lists: Record<string, number[]>
+  /** The status the per-invoice call answers; default: the status it is listed under. */
+  status?: Record<number, string>
+  docs?: Record<number, SalesDocOptions>
+  /** An answer that overrides the made-up SEF for a URL, or undefined. */
+  special?: (url: string) => SefAnswer | undefined
+}
+
+function salesSef(w: SalesWorld) {
+  return (url: string): SefAnswer => {
+    const special = w.special?.(url)
+    if (special) return special
+    const list = /\/sales-invoice\/ids\?status=(\w+)&/.exec(url)
+    if (list) return { body: { SalesInvoiceIds: w.lists[list[1]] ?? [] } }
+    const id = Number(/invoiceId=(\d+)/.exec(url)?.[1])
+    const listedAs = Object.entries(w.lists).find(([, ids]) => ids.includes(id))?.[0] ?? null
+    if (/\/sales-invoice\?invoiceId=/.test(url)) return { body: { InvoiceId: id, Status: w.status?.[id] ?? listedAs } }
+    if (url.includes('/sales-invoice/xml')) return { text: salesDocument(id, w.docs?.[id]) }
+    if (url.includes('/sales-invoice/pdf')) return { bytes: ISSUED_PDF }
+    return { status: 404, text: 'nema' }
+  }
+}
+
+const salesRun = (over: Record<string, unknown> = {}) => ({
+  company_id: COMPANY, direction: 'sales', period_from: '2026-01-01', period_to: '2026-10-31', month_done: null,
+  finished_at: null, running_until: null, inserted: 0, refreshed: 0, skipped_in_inbox: 0, pending_ids: [], ...over,
+})
+
+const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i)
+const listCalls = (r: Run) => r.sefCalls.filter(c => c.url.includes('/sales-invoice/ids'))
+const statusCalls = (r: Run) => r.sefCalls.filter(c => /\/sales-invoice\?invoiceId=/.test(c.url))
+const docCalls = (r: Run) => r.sefCalls.filter(c => c.url.includes('/sales-invoice/xml'))
+const idOf = (url: string) => Number(/invoiceId=(\d+)/.exec(url)![1])
+const salesArchive = (r: Run) => r.world.archive.filter(a => a.direction === 'sales')
 
 // ─── Pure helpers ───────────────────────────────────────────────────────────
 
@@ -529,14 +624,19 @@ describe('pull', () => {
     expect(r.sefCalls).toEqual([])
   })
 
-  it('refuses sales in this version and a direction that is neither, before any service client', async () => {
-    const s = await callFunction(pull('sales'))
-    expect(s.status).toBe(400)
-    expect(s.body.error).toBe(SALES_NOT_YET)
-    expect(s.serviceClients).toBe(0)
+  it('refuses a direction that is neither, before any service client', async () => {
     const x = await callFunction(pull('ulazne'))
     expect(x.status).toBe(400)
     expect(x.body.error).toBe('Smer mora biti „purchase“ ili „sales“. Ništa nije urađeno.')
+    expect(x.serviceClients).toBe(0)
+  })
+
+  it('a received-invoice 429 still stops at once (no wait, no retry): the purchase pass is as it was', async () => {
+    const r = await callFunction(pull(), { sef: () => ({ status: 429, text: 'slow down' }) })
+    expect(r.status).toBe(429)
+    expect(r.body.error).toBe(`${SEF_RATE_LIMITED} Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.`)
+    expect(r.sefCalls).toHaveLength(1)
+    expect(r.sleeps).toEqual([])
   })
 
   it('a first pass reads January with the overview, then upserts, then links, then moves the cursor', async () => {
@@ -840,14 +940,10 @@ describe('pdf on a click', () => {
     expect(ok.status).toBe(200)
   })
 
-  it('refuses a bad id, a sales row, another company and a document that is not this invoice', async () => {
+  it('refuses a bad id, another company and a document that is not this invoice', async () => {
     const bad = await callFunction({ action: 'pdf', archiveId: 'x' }, { archive: [archiveRow()] })
     expect(bad.status).toBe(400)
     expect(bad.body.error).toBe('Nije rečeno koja faktura iz arhive (archiveId). Ništa nije preuzeto.')
-    const sales = archiveRow({ direction: 'sales' })
-    const s = await callFunction({ action: 'pdf', archiveId: sales.id }, { archive: [sales] })
-    expect(s.body.error).toBe(SALES_PDF_NOT_YET)
-    expect(s.sefCalls).toEqual([])
     const other = archiveRow({ company_id: OTHER_CO })
     const o = await callFunction({ action: 'pdf', archiveId: other.id }, { archive: [other] })
     expect(o.status).toBe(409)
@@ -898,21 +994,24 @@ describe('opening-pdfs', () => {
       inboxRow(4, { sef_status: 'ReNotified' }),                // skipped_new
       inboxRow(5, { imported_invoice_id: NOT_OPENING }),        // not an opening invoice
       inboxRow(6, { pdf_path: 'x.pdf' }),                       // already has a PDF
-      inboxRow(7, { direction: 'sales' }),                      // not received
+      inboxRow(7, { direction: 'sales', sef_status: 'Sent' }),  // issued: fetched after the received ones
       inboxRow(8, { company_id: OTHER_CO }),                    // another company
       inboxRow(9, { state: 'pending' }),                        // not linked
       inboxRow(10, { sef_status: 'Seen', ubl_xml: '<Invoice>kept</Invoice>' }), // fetched, XML kept
     ]
     const r = await callFunction({ action: 'opening-pdfs' }, {
       inbox, invoices: INVOICES,
-      sef: url => ({ text: sefDocument(/invoiceId=(\d+)/.exec(url)![1], { attachment: true }) }),
+      sef: url => (url.includes('/sales-invoice/pdf') ? { bytes: ISSUED_PDF }
+        : { text: sefDocument(/invoiceId=(\d+)/.exec(url)![1], { attachment: true }) }),
     })
     expect(r.status).toBe(200)
     expect(r.sefCalls.map(c => c.url)).toEqual([
       `${SEF_BASE}/purchase-invoice/xml?invoiceId=8001`, `${SEF_BASE}/purchase-invoice/xml?invoiceId=8010`,
+      `${SEF_BASE}/sales-invoice/pdf?invoiceId=8007`,
     ])
-    expect(r.body).toMatchObject({ saved: 2, skipped_new: 3, failed: 0, remaining: 0, done: true })
-    expect(r.body.message).toBe('PDF sačuvan: 2; nije uspelo: 0; preskočeno jer su na SEF-u još nove ili im status nije poznat: 3.')
+    expect(r.body).toMatchObject({ saved: 3, skipped_new: 3, failed: 0, remaining: 0, done: true })
+    expect(r.body.message).toBe('PDF sačuvan: 3; nije uspelo: 0; preskočeno jer su na SEF-u još nove ili im status nije poznat: 3.')
+    expect(r.world.inbox.find(x => x.sef_invoice_id === 8007)).toMatchObject({ pdf_path: `${COMPANY}/sales/8007.pdf`, pdf_kind: 'sef_rendering', pdf_note: NOTE_OPENING_RENDERING })
     const one = r.world.inbox.find(x => x.sef_invoice_id === 8001)
     expect(one).toMatchObject({ pdf_path: `${COMPANY}/8001.pdf`, pdf_kind: 'sef_rendering', pdf_note: NOTE_OPENING_RENDERING })
     expect(one.ubl_xml).toContain('<Invoice>')
@@ -970,6 +1069,395 @@ describe('opening-pdfs', () => {
   it('does not need books start', async () => {
     const r = await callFunction({ action: 'opening-pdfs' }, { booksStart: null, inbox: [inboxRow(1)], invoices: INVOICES })
     expect(r.body.saved).toBe(1)
+  })
+})
+
+// ─── Issued invoices: the copies of salesInvoice.ts ─────────────────────────
+
+describe('the issued-invoice helpers copied from sef-pull-sales', () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'sef', 'fixtures', 'sales-invoice-sample.xml'), 'utf8')
+
+  it('every copy still answers as salesInvoice.ts does', () => {
+    expect([...SALES_PULLED_STATUSES]).toEqual([...salesOriginal.PULLED_STATUSES])
+    expect([...SALES_VOIDED_STATUSES]).toEqual([...salesOriginal.VOIDED_STATUSES])
+    expect(MAX_NEW_SALES_PER_CALL).toBe(salesOriginal.MAX_NEW_PER_PASS)
+    expect(MAX_RATE_RETRIES).toBe(salesOriginal.MAX_RATE_RETRIES)
+    expect(MIN_GAP_MS).toBe(salesOriginal.MIN_GAP_MS)
+    expect(SEF_SALES_FORBIDDEN).toBe(salesOriginal.SALES_FORBIDDEN)
+    expect(salesIdsPath('Storno', '2026-01-01', '2026-01-31')).toBe(salesOriginal.idsUrl('', 'Storno', '2026-01-01', '2026-01-31'))
+    expect(salesPdfPath(COMPANY, 9)).toBe(salesOriginal.salesPdfPath(COMPANY, 9))
+    const credit = fixture.replace('<Invoice ', '<CreditNote ').replace('</Invoice>', '</CreditNote>')
+      .replace('<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>', '<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>')
+    for (const xml of [fixture, credit, salesDocument(5, { credit: true, delivery: '2026-01-02' }), '<Invoice></Invoice>']) {
+      expect(salesHeaderFromUbl(xml)).toEqual(salesOriginal.headerFromUbl(xml))
+      expect(slimXml(xml)).toBe(salesOriginal.slimXml(xml))
+    }
+    for (const body of [{ InvoiceId: 9, Status: 'Storno', StornoComment: 'greška' }, { invoiceId: '10', status: 'Cancelled', CancelComment: 'x' }, { Status: 'Sent' }, null]) {
+      expect(readSalesStatus(body)).toEqual(salesOriginal.readStatus(body))
+    }
+    for (const body of [{ salesInvoiceIds: [5, '7', 5] }, { SalesInvoiceIds: [1, 'x', 2] }, { SalesInvoiceIds: [] }]) {
+      expect(readSalesIds(body)).toEqual(salesOriginal.readIds(body))
+    }
+    const enc = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
+    for (const [body, xml, problem] of [
+      [enc('%PDF-1.4 body'), fixture, undefined], [enc('JVBERi0xLjQKYm9keQ=='), fixture, undefined],
+      [enc('{"Pdf":"x"}'), fixture, undefined], [null, fixture, 'SEF 500'], [enc('<html>'), slimXml(fixture), undefined],
+    ] as [Uint8Array | null, string, string | undefined][]) {
+      expect(chooseSalesPdf(body, xml, problem)).toEqual(salesOriginal.choosePdf(body, xml, problem))
+    }
+  })
+
+  it('differs on purpose in one place: an answer with no list is null, not an empty month', () => {
+    expect(readSalesIds(null)).toBeNull()
+    expect(readSalesIds({})).toBeNull()
+    expect(salesOriginal.readIds(null)).toEqual([])
+  })
+
+  it('lists by all eight statuses, the voided ones last', () => {
+    expect([...SALES_ARCHIVE_STATUSES]).toEqual(['Sent', 'Approved', 'Paid', 'OverDue', 'Archived', 'Cancelled', 'Storno', 'Rejected'])
+  })
+
+  it('an issued invoice becomes an archive row: the customer is the partner, sent date = issue date, the document slimmed', () => {
+    const row = salesArchiveRow(601, 'Sent', { InvoiceId: 601, Status: 'Sent' }, salesDocument(601, { delivery: '2026-01-18' }))
+    expect(row).toEqual({
+      sef_invoice_id: 601, document_number: 'IZ-601/2026', document_type: 'Invoice', partner_name: 'Kupac Primer d.o.o.',
+      partner_vat_number: '100000002', partner_registration_number: '30000001',
+      issue_date: '2026-01-20', delivery_date: '2026-01-18', sent_date: '2026-01-20', due_date: '2026-02-19',
+      amount: 1200, currency: 'RSD', sef_status: 'Sent', overview_json: { InvoiceId: 601, Status: 'Sent' },
+      ubl_xml: slimXml(salesDocument(601, { delivery: '2026-01-18' })),
+    })
+    expect(row.ubl_xml).not.toContain(PDF_MAIN)
+    expect(row).not.toHaveProperty('turnover_date')
+    expect(salesArchiveRow(7, null, null, salesDocument(7, { credit: true }))).toMatchObject({ document_type: 'CreditNote', overview_json: null })
+  })
+})
+
+// ─── action: pull, direction sales ──────────────────────────────────────────
+
+describe('pull, issued invoices', () => {
+  it('lists the month once per status with POST, the voided ones included, and archives a Storno and a Cancelled invoice', async () => {
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: [601], Paid: [602], Storno: [603], Cancelled: [604] } }) })
+    expect(r.status).toBe(200)
+    expect(listCalls(r)).toEqual(SALES_ARCHIVE_STATUSES.map(s => ({
+      url: `${SEF_BASE}/sales-invoice/ids?status=${s}&dateFrom=2026-01-01&dateTo=2026-01-31`, headers: { ApiKey: 'sef-key' }, method: 'POST',
+    })))
+    // In the order of the lists: Cancelled comes before Storno.
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([601, 602, 604, 603])
+    expect(docCalls(r).map(c => idOf(c.url))).toEqual([601, 602, 604, 603])
+    // Never the PDF in a pull.
+    expect(r.sefCalls.filter(c => c.url.includes('/pdf'))).toEqual([])
+    expect(salesArchive(r).map(a => [a.sef_invoice_id, a.sef_status])).toEqual([[601, 'Sent'], [602, 'Paid'], [604, 'Cancelled'], [603, 'Storno']])
+    const steps = r.order.filter(s => s.startsWith('rpc:sef_archive') || s.startsWith('sef_archive_runs.'))
+    expect(steps).toEqual(['sef_archive_runs.upsert', 'rpc:sef_archive_upsert', 'rpc:sef_archive_link', 'sef_archive_runs.update'])
+    expect(r.rpcCalls.find(c => c.name === 'sef_archive_upsert')!.args.p_direction).toBe('sales')
+    expect(r.body).toMatchObject({
+      done: false, month: '2026-01', inserted: 4, refreshed: 0, skipped_in_inbox: 0, linked: 0, proposals: 0,
+      listed: 4, fetched: 4, failed: 0, failures: [], remaining: 0, cursor_kept: true,
+      totals: { inserted: 4, refreshed: 0, skipped_in_inbox: 0 },
+    })
+    expect(r.body.message).toBe('Izlazne fakture za 01.2026: novih 4, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Sledeći prolaz čita 02.2026.')
+    expect(r.world.runs).toEqual([expect.objectContaining({ direction: 'sales', month_done: '2026-01-01', pending_ids: [], running_until: null, last_error: null })])
+  })
+
+  it('the status of the per-invoice call wins over the list; the row carries the document', async () => {
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: [601] }, status: { 601: 'Paid' }, docs: { 601: { delivery: '2026-01-18' } } }) })
+    const up = r.rpcCalls.find(c => c.name === 'sef_archive_upsert')!
+    expect(up.key).toBe(SERVICE_KEY)
+    expect(up.args.p_rows).toEqual([salesArchiveRow(601, 'Paid', { InvoiceId: 601, Status: 'Paid' }, salesDocument(601, { delivery: '2026-01-18' }))])
+    expect(salesArchive(r)[0]).toMatchObject({ sef_status: 'Paid', partner_vat_number: '100000002', ubl_fetched_at: expect.any(String) })
+  })
+
+  it('an id the inbox already has (issued) is skipped: no SEF call about it, and counted', async () => {
+    const r = await callFunction(pull('sales'), {
+      inbox: [
+        { company_id: COMPANY, direction: 'sales', sef_invoice_id: 601 },
+        { company_id: COMPANY, direction: 'purchase', sef_invoice_id: 602 }, // a received one with the same number is not this
+        { company_id: OTHER_CO, direction: 'sales', sef_invoice_id: 603 },  // another company's
+      ],
+      sef: salesSef({ lists: { Sent: [601, 602, 603] } }),
+    })
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([602, 603])
+    expect(r.body).toMatchObject({ skipped_in_inbox: 1, inserted: 2, fetched: 2 })
+    expect(r.body.message).toContain('već u sandučetu 1.')
+    expect(salesArchive(r).map(a => a.sef_invoice_id)).toEqual([602, 603])
+  })
+
+  it(`at most ${40} new invoices per call: the rest waits in pending_ids, the month is not done, done is false`, async () => {
+    expect(MAX_NEW_SALES_PER_CALL).toBe(40)
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: range(1001, 45) } }) })
+    expect(r.status).toBe(200)
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual(range(1001, 40))
+    expect(docCalls(r)).toHaveLength(40)
+    expect(r.body).toMatchObject({ done: false, month: '2026-01', listed: 45, fetched: 40, remaining: 5, inserted: 40, cursor_kept: true })
+    expect(r.body.message).toBe('Izlazne fakture za 01.2026: novih 40, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Za 01.2026 ostalo je još 5; sledeći prolaz nastavlja.')
+    expect(r.world.runs[0]).toMatchObject({ month_done: null, pending_ids: range(1041, 5), running_until: null, inserted: 40 })
+  })
+
+  it('the next call resumes from pending_ids: no list, nothing fetched twice, then the month is done', async () => {
+    const archive = range(1001, 40).map(id => ({ company_id: COMPANY, direction: 'sales', sef_invoice_id: id, sef_status: 'Sent', ubl_fetched_at: '2026-11-29T08:00:00Z' }))
+    // 1040 is still listed as pending (say a pass whose link failed stored it): it is not asked about again.
+    const runs = [salesRun({ pending_ids: [1040, ...range(1041, 5)], inserted: 40 })]
+    const r = await callFunction(pull('sales'), { runs, archive, sef: salesSef({ lists: { Sent: range(1001, 45) } }) })
+    expect(listCalls(r)).toEqual([])
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual(range(1041, 5))
+    expect(r.body).toMatchObject({ done: false, month: '2026-01', listed: null, fetched: 5, remaining: 0, inserted: 5, totals: { inserted: 45 } })
+    expect(r.body.message).toContain('Sledeći prolaz čita 02.2026.')
+    expect(r.world.runs[0]).toMatchObject({ month_done: '2026-01-01', pending_ids: [], running_until: null })
+    expect(salesArchive(r)).toHaveLength(45)
+  })
+
+  it('a click on a finished archive starts over and refreshes statuses from the lists; only a row without its document is fetched', async () => {
+    const runs = [salesRun({ month_done: '2026-10-01', finished_at: '2026-11-28T10:00:00Z', inserted: 9 })]
+    const archive = [
+      { company_id: COMPANY, direction: 'sales', sef_invoice_id: 701, sef_status: 'Sent', document_number: 'IZ-701/2026', ubl_fetched_at: '2026-11-28T10:00:00Z', status_checked_at: '2026-11-28T10:00:00Z' },
+      { company_id: COMPANY, direction: 'sales', sef_invoice_id: 702, sef_status: 'Sent', ubl_fetched_at: null },
+    ]
+    const r = await callFunction(pull('sales'), { runs, archive, sef: salesSef({ lists: { Paid: [701], Storno: [702] } }) })
+    expect(r.body.month).toBe('2026-01')
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([702])
+    const rows = r.rpcCalls.find(c => c.name === 'sef_archive_upsert')!.args.p_rows
+    expect(rows[0]).toEqual({ sef_invoice_id: 701, sef_status: 'Paid' })
+    const [a701, a702] = salesArchive(r)
+    expect(a701).toMatchObject({ sef_status: 'Paid', document_number: 'IZ-701/2026' })
+    expect(a701.status_checked_at).not.toBe('2026-11-28T10:00:00Z')
+    expect(a702).toMatchObject({ sef_status: 'Storno', ubl_fetched_at: expect.any(String), partner_vat_number: '100000002' })
+    expect(r.body).toMatchObject({ inserted: 0, refreshed: 2, totals: { inserted: 0, refreshed: 2, skipped_in_inbox: 0 } })
+    expect(r.world.runs).toHaveLength(1)
+    expect(r.world.runs[0]).toMatchObject({ month_done: '2026-01-01', finished_at: null, pending_ids: [] })
+  })
+
+  it('a month SEF lists nothing for: the cursor moves on without an archive write', async () => {
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: {} }) })
+    expect(r.rpcCalls.map(c => c.name)).not.toContain('sef_archive_upsert')
+    expect(r.rpcCalls.map(c => c.name)).not.toContain('sef_archive_link')
+    expect(r.body).toMatchObject({ done: false, month: '2026-01', listed: 0, inserted: 0 })
+    expect(r.world.runs[0]).toMatchObject({ month_done: '2026-01-01', pending_ids: [] })
+  })
+
+  it('the last month finishes the run; a run with no month left says so', async () => {
+    const r = await callFunction(pull('sales'), { runs: [salesRun({ month_done: '2026-09-01' })], sef: salesSef({ lists: { Sent: [801] } }) })
+    expect(listCalls(r)[0].url).toContain('dateFrom=2026-10-01&dateTo=2026-10-31')
+    expect(r.body).toMatchObject({ done: true, month: '2026-10' })
+    expect(r.body.message).toContain('Povučeno je sve od 01.01. do 31.10.2026.')
+    expect(r.world.runs[0].finished_at).not.toBeNull()
+    const left = await callFunction(pull('sales'), { runs: [salesRun({ month_done: '2026-10-01' })] })
+    expect(left.body).toMatchObject({ done: true, month: null, message: 'Izlazne fakture od 01.01. do 31.10.2026 su povučene.' })
+    expect(left.sefCalls).toEqual([])
+  })
+
+  it('books start not set and a run somebody holds are refused as on the purchase side', async () => {
+    const none = await callFunction(pull('sales'), { booksStart: null })
+    expect(none.status).toBe(400)
+    expect(none.body.error).toBe(BOOKS_START_MISSING)
+    expect(none.serviceClients).toBe(0)
+    const held = new Date(T0 + 60_000).toISOString()
+    const busy = await callFunction(pull('sales'), { runs: [salesRun({ running_until: held, pending_ids: [5] })] })
+    expect(busy.status).toBe(409)
+    expect(busy.body.error).toBe(ARCHIVE_BUSY)
+    expect(busy.sefCalls).toEqual([])
+    expect(busy.world.runs[0]).toMatchObject({ running_until: held, pending_ids: [5] })
+    // The purchase run is its own: a held sales run does not stop it.
+    const purchase = await callFunction(pull(), { runs: [salesRun({ running_until: held })] })
+    expect(purchase.status).toBe(200)
+  })
+
+  it('the clock: no SEF call starts unless one more call at its timeout still answers before the deadline; what was fetched is kept', async () => {
+    expect(SALES_DEADLINE_MS).toBeLessThanOrEqual(120_000) // the gateway gives up at 150 s
+    expect(SALES_DEADLINE_MS).toBeLessThan(LEASE_MS)
+    expect(SALES_DEADLINE_MS - SEF_TIMEOUT_MS - SALES_WRITE_MARGIN_MS).toBe(45_000)
+    const r = await callFunction(pull('sales'), { clockStepMs: 500, sef: salesSef({ lists: { Sent: range(1001, 40) } }) })
+    expect(r.status).toBe(200)
+    // The check is a couple of clock reads before the fetch.
+    for (const c of r.sefCalls) expect(c.at! + SEF_TIMEOUT_MS + SALES_WRITE_MARGIN_MS).toBeLessThanOrEqual(SALES_DEADLINE_MS + 1_500)
+    expect(r.body.fetched).toBeGreaterThan(0)
+    expect(r.body.fetched).toBeLessThan(40)
+    expect(r.body).toMatchObject({ done: false, remaining: 40 - r.body.fetched, cursor_kept: true })
+    expect(r.world.runs[0].pending_ids).toHaveLength(40 - r.body.fetched)
+    expect(r.world.runs[0].running_until).toBeNull()
+    expect(salesArchive(r)).toHaveLength(r.body.fetched)
+  })
+
+  it(`keeps at least ${MIN_GAP_MS} ms between two SEF calls`, async () => {
+    const r = await callFunction(pull('sales'), { clockStepMs: 1, sef: salesSef({ lists: { Sent: [601, 602, 603] } }) })
+    expect(r.sefCalls).toHaveLength(8 + 6)
+    for (let i = 1; i < r.sefCalls.length; i++) expect(r.sefCalls[i].at! - r.sefCalls[i - 1].at!).toBeGreaterThanOrEqual(MIN_GAP_MS)
+  })
+
+  it('a 429 is waited out (1 s, then 2 s) and the pass goes on', async () => {
+    let refusals = 0
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601] }, special: url => (url.endsWith('/sales-invoice?invoiceId=601') && refusals++ < 2 ? { status: 429, text: 'slow' } : undefined) }),
+    })
+    expect(r.status).toBe(200)
+    expect(r.sleeps).toEqual(expect.arrayContaining([1000, 2000]))
+    expect(r.body).toMatchObject({ fetched: 1, remaining: 0 })
+  })
+
+  it('a 429 that does not let go stops the pass; what was fetched before it is kept', async () => {
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601, 602] }, special: url => (url.endsWith('/sales-invoice?invoiceId=602') ? { status: 429, text: 'slow' } : undefined) }),
+    })
+    expect(r.status).toBe(429)
+    expect(r.body.error).toBe(`${SEF_RATE_LIMITED} Ono što je preuzeto pre toga je sačuvano; sledeći klik nastavlja.`)
+    expect(r.sleeps).toEqual(expect.arrayContaining([1000, 2000, 4000]))
+    expect(statusCalls(r).filter(c => idOf(c.url) === 602)).toHaveLength(1 + MAX_RATE_RETRIES)
+    expect(r.body).toMatchObject({ fetched: 1, remaining: 1, done: false })
+    expect(salesArchive(r).map(a => a.sef_invoice_id)).toEqual([601])
+    expect(r.world.runs[0]).toMatchObject({ month_done: null, pending_ids: [602], running_until: null, last_error: r.body.error })
+  })
+
+  it('a key without the issued-invoice role: sef-pull-sales’ sentence, nothing written, the lease released', async () => {
+    const r = await callFunction(pull('sales'), { sef: () => ({ status: 403, text: 'no' }) })
+    expect(r.status).toBe(403)
+    expect(r.body.error).toBe(`${SEF_SALES_FORBIDDEN} Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.`)
+    expect(r.rpcCalls.map(c => c.name)).not.toContain('sef_archive_upsert')
+    expect(r.world.runs[0]).toMatchObject({ month_done: null, pending_ids: [], running_until: null, last_error: r.body.error })
+  })
+
+  it('a list SEF answers with junk or an error: nothing is fetched and the month is not advanced', async () => {
+    const junk = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: [601] }, special: url => (url.includes('status=Storno') ? { text: '<html>WAF</html>' } : undefined) }) })
+    expect(junk.status).toBe(502)
+    expect(junk.body.error).toBe('SEF nije vratio spisak faktura. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.')
+    expect(statusCalls(junk)).toEqual([])
+    expect(junk.world.runs[0]).toMatchObject({ month_done: null, pending_ids: [], running_until: null })
+    const down = await callFunction(pull('sales'), { sef: salesSef({ lists: {}, special: url => (url.includes('status=Paid') ? { status: 500, text: 'down' } : undefined) }) })
+    expect(down.status).toBe(502)
+    expect(down.body.error).toBe('SEF je odgovorio 500: down. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.')
+  })
+
+  it('an invoice SEF will not give is kept with what is known, reported, and the month goes on', async () => {
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({
+        lists: { Sent: [601, 602, 603, 604] },
+        special: url => (url.endsWith('xml?invoiceId=602') ? { status: 500, text: 'oops' }
+          : url.endsWith('/sales-invoice?invoiceId=603') ? { status: 500, text: 'oops' }
+          : url.endsWith('xml?invoiceId=604') ? { text: salesDocument(999) } : undefined),
+      }),
+    })
+    expect(r.status).toBe(200)
+    expect(r.body.failures).toEqual([
+      { sef_invoice_id: 602, error: 'SEF je odgovorio 500: oops' },
+      { sef_invoice_id: 603, error: 'SEF je odgovorio 500 na pitanje o statusu.' },
+      { sef_invoice_id: 604, error: 'SEF je vratio dokument fakture 999, a ne 604. Ništa nije sačuvano.' },
+    ])
+    expect(r.body).toMatchObject({ fetched: 1, failed: 3, remaining: 0, inserted: 4 })
+    expect(r.body.message).toBe('Izlazne fakture za 01.2026: novih 4, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Dokument sa SEF-a nije preuzet za 3, pa su u arhivi samo sa brojem i statusom; ponovo se traži kad se arhiva sledeći put osveži. Sledeći prolaz čita 02.2026.')
+    expect(salesArchive(r).find(a => a.sef_invoice_id === 602)).toEqual(expect.objectContaining({ sef_status: 'Sent' }))
+    expect(salesArchive(r).find(a => a.sef_invoice_id === 602).ubl_fetched_at).toBeUndefined()
+    expect(r.world.runs[0]).toMatchObject({ month_done: '2026-01-01', pending_ids: [] })
+  })
+
+  it('a pass that lost its lease writes neither the cursor nor pending_ids', async () => {
+    const stolen = new Date(T0 + 999_000).toISOString()
+    const runs = [salesRun({ pending_ids: [1041, 1042] })]
+    const r = await callFunction(pull('sales'), { runs, sef: salesSef({ lists: {} }), duringLink: w => { w.runs[0].running_until = stolen } })
+    expect(r.body).toMatchObject({ done: false, cursor_kept: false })
+    expect(r.body.message).toContain('Mesto do kog se stiglo nije zapamćeno (povlačenje je u međuvremenu preuzeo drugi prolaz)')
+    expect(r.world.runs[0]).toMatchObject({ pending_ids: [1041, 1042], month_done: null, running_until: stolen })
+  })
+
+  it('a failed archive write or link writes nothing of the cursor and releases the lease', async () => {
+    const runs = [salesRun({ pending_ids: [1041, 1042] })]
+    const link = await callFunction(pull('sales'), { runs, linkError: 'deadlock', sef: salesSef({ lists: {} }) })
+    expect(link.status).toBe(500)
+    expect(link.body.error).toBe('Fakture su upisane u arhivu, ali povezivanje sa početnim stanjem nije uspelo: deadlock. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.')
+    expect(link.world.runs[0]).toMatchObject({ pending_ids: [1041, 1042], running_until: null, last_error: link.body.error })
+    const up = await callFunction(pull('sales'), { runs, upsertError: 'boom', sef: salesSef({ lists: {} }) })
+    expect(up.status).toBe(500)
+    expect(up.body.error).toBe('Arhiva nije prihvatila fakture: boom. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.')
+    expect(up.world.runs[0]).toMatchObject({ pending_ids: [1041, 1042], running_until: null })
+  })
+
+  it('counts invoices whose turnover is already on or after books start', async () => {
+    const r = await callFunction(pull('sales'), {
+      runs: [salesRun({ month_done: '2026-09-01' })],
+      sef: salesSef({ lists: { Sent: [901, 902] }, docs: { 901: { issue: '2026-10-31', delivery: '2026-11-02' }, 902: { issue: '2026-10-20' } } }),
+    })
+    expect(r.body.turnover_from_books_start).toBe(1)
+    expect(r.body.message).toContain('Sa prometom od početka knjiga (01.11.2026): 1; ostaju u arhivi dok ih redovno povlačenje ne preuzme.')
+  })
+})
+
+// ─── action: pdf, an issued invoice ─────────────────────────────────────────
+
+describe('pdf on a click, issued invoice', () => {
+  const salesRow = (over: Record<string, unknown> = {}) => archiveRow({ direction: 'sales', sef_status: 'Sent', ...over })
+
+  it('asks for no confirmation whatever the status; one call to the pdf endpoint; kept at the issued-invoice path', async () => {
+    for (const status of ['Sent', 'New', null]) {
+      const row = salesRow({ sef_status: status })
+      const r = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], token: 'manager-token', sef: salesSef({ lists: {} }) })
+      expect(r.status).toBe(200)
+      expect(r.body).toEqual({ fnVersion: FN_VERSION, path: `${COMPANY}/sales/7001.pdf`, pdf_kind: 'sef_rendering', already_had_it: false })
+      expect(r.sefCalls.map(c => c.url)).toEqual([`${SEF_BASE}/sales-invoice/pdf?invoiceId=7001`])
+      expect(r.rpcCalls.map(c => c.name)).not.toContain('can_write_books')
+      expect(r.world.uploads).toEqual([{ path: `sef-pdf/${COMPANY}/sales/7001.pdf`, bytes: ISSUED_PDF.length, options: { contentType: 'application/pdf', upsert: true } }])
+      expect(r.world.archive[0]).toMatchObject({
+        pdf_path: `${COMPANY}/sales/7001.pdf`, pdf_kind: 'sef_rendering', pdf_bytes: ISSUED_PDF.length, pdf_note: NOTE_ARCHIVE_RENDERING,
+      })
+    }
+  })
+
+  it('the endpoint gives no PDF: SEF rendering from the document, which is kept when the row has none; base64 text is read', async () => {
+    const row = salesRow()
+    const r = await callFunction({ action: 'pdf', archiveId: row.id }, {
+      archive: [row], sef: salesSef({ lists: {}, special: url => (url.includes('/pdf') ? { status: 500, text: 'x' } : undefined) }),
+    })
+    expect(r.status).toBe(200)
+    expect(r.sefCalls.map(c => c.url)).toEqual([`${SEF_BASE}/sales-invoice/pdf?invoiceId=7001`, `${SEF_BASE}/sales-invoice/xml?invoiceId=7001`])
+    expect(r.world.uploads[0].bytes).toBe('%PDF-1.4 the invoice'.length)
+    expect(r.world.archive[0].ubl_xml).toContain('IZ-7001/2026')
+    expect(r.world.archive[0].ubl_xml).not.toContain(PDF_MAIN)
+    const b64 = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], sef: () => ({ text: PDF_MAIN }) })
+    expect(b64.status).toBe(200)
+    expect(b64.sefCalls).toHaveLength(1)
+  })
+
+  it('a key without the role, no PDF anywhere, another company: refused, nothing stored', async () => {
+    const row = salesRow()
+    const forbidden = await callFunction({ action: 'pdf', archiveId: row.id }, { archive: [row], sef: () => ({ status: 403 }) })
+    expect(forbidden.status).toBe(403)
+    expect(forbidden.body.error).toBe(SEF_SALES_FORBIDDEN)
+    const none = await callFunction({ action: 'pdf', archiveId: row.id }, {
+      archive: [row], sef: salesSef({ lists: {}, docs: { 7001: { rendering: false } }, special: url => (url.includes('/pdf') ? { status: 404 } : undefined) }),
+    })
+    expect(none.status).toBe(502)
+    expect(none.body.error).toBe(NO_PDF_IN_DOCUMENT)
+    expect(none.world.uploads).toEqual([])
+    expect(none.world.archive[0].pdf_path).toBeNull()
+    const other = salesRow({ company_id: OTHER_CO })
+    const o = await callFunction({ action: 'pdf', archiveId: other.id }, { archive: [other] })
+    expect(o.status).toBe(409)
+    expect(o.body.error).toBe(OTHER_COMPANY)
+    expect(o.sefCalls).toEqual([])
+  })
+})
+
+describe('opening-pdfs, issued invoices', () => {
+  it('issued invoices linked to the opening balance get their PDF whatever their status; others are left', async () => {
+    const inbox = [
+      inboxRow(21, { direction: 'sales', sef_status: 'Sent' }),
+      inboxRow(22, { direction: 'sales', sef_status: null, imported_invoice_id: OPEN_B, ubl_xml: null }),
+      inboxRow(23, { direction: 'sales', imported_invoice_id: NOT_OPENING }),
+      inboxRow(24, { direction: 'sales', state: 'pending' }),
+      inboxRow(25, { direction: 'sales', company_id: OTHER_CO }),
+      inboxRow(26, { direction: 'sales', pdf_path: 'x.pdf' }),
+    ]
+    const r = await callFunction({ action: 'opening-pdfs' }, {
+      inbox, invoices: INVOICES,
+      sef: salesSef({ lists: {}, special: url => (url.endsWith('pdf?invoiceId=8022') ? { status: 500 } : undefined) }),
+    })
+    expect(r.status).toBe(200)
+    expect(r.sefCalls.map(c => c.url)).toEqual([
+      `${SEF_BASE}/sales-invoice/pdf?invoiceId=8021`,
+      `${SEF_BASE}/sales-invoice/pdf?invoiceId=8022`, `${SEF_BASE}/sales-invoice/xml?invoiceId=8022`,
+    ])
+    expect(r.body).toMatchObject({ saved: 2, skipped_new: 0, failed: 0, remaining: 0, done: true })
+    expect(r.world.inbox.find(x => x.sef_invoice_id === 8021)).toMatchObject({ pdf_path: `${COMPANY}/sales/8021.pdf`, pdf_note: NOTE_OPENING_RENDERING })
+    const fromDoc = r.world.inbox.find(x => x.sef_invoice_id === 8022)
+    expect(fromDoc.pdf_path).toBe(`${COMPANY}/sales/8022.pdf`)
+    expect(fromDoc.ubl_xml).toContain('IZ-8022/2026')
+    expect(r.world.inbox.find(x => x.sef_invoice_id === 8026).pdf_path).toBe('x.pdf')
   })
 })
 
@@ -1077,5 +1565,55 @@ describe('each guard is what a test above depends on', () => {
     const r = await callFunction(pull(), { token: 'manager-token' }, h)
     expect(r.status).toBe(403)
     expect(r.serviceClients).toBe(1)
+  })
+
+  it('sales: without the voided statuses a Storno invoice never reaches the archive', async () => {
+    const h = mutant([['[...SALES_PULLED_STATUSES, ...SALES_VOIDED_STATUSES]', '[...SALES_PULLED_STATUSES]']])
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: [601], Storno: [603] } }) }, h)
+    expect(listCalls(r).some(c => c.url.includes('status=Storno'))).toBe(false)
+    expect(salesArchive(r).map(a => a.sef_invoice_id)).toEqual([601])
+  })
+
+  it('sales: without the cap one call fetches more than 40', async () => {
+    const h = mutant([['pending.slice(0, MAX_NEW_SALES_PER_CALL)', 'pending']])
+    const r = await callFunction(pull('sales'), { sef: salesSef({ lists: { Sent: range(1001, 45) } }) }, h)
+    expect(statusCalls(r).length).toBeGreaterThan(MAX_NEW_SALES_PER_CALL)
+  })
+
+  it('sales: without the inbox check an id the inbox has is asked about', async () => {
+    const h = mutant([['if (inInbox.has(id)) { skippedInInbox++; continue }', '']])
+    const r = await callFunction(pull('sales'), { inbox: [{ company_id: COMPANY, direction: 'sales', sef_invoice_id: 601 }], sef: salesSef({ lists: { Sent: [601] } }) }, h)
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([601])
+  })
+
+  it('sales: without the archive check a finished id is fetched again on resume', async () => {
+    const h = mutant([['if (archived.get(id) === true) {', 'if (false) {']])
+    const archive = [{ company_id: COMPANY, direction: 'sales', sef_invoice_id: 1040, ubl_fetched_at: '2026-11-29T08:00:00Z' }]
+    const r = await callFunction(pull('sales'), { runs: [salesRun({ pending_ids: [1040, 1041] })], archive, sef: salesSef({ lists: {} }) }, h)
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([1040, 1041])
+  })
+
+  it('sales: without the clock a SEF call starts so late its timeout passes the deadline', async () => {
+    const h = mutant([['const roomFor = (waitMs: number) =>\n    !budget ||', 'const roomFor = (waitMs: number) =>\n    true ||']])
+    const r = await callFunction(pull('sales'), { clockStepMs: 500, sef: salesSef({ lists: { Sent: range(1001, 40) } }) }, h)
+    expect(Math.max(...r.sefCalls.map(c => c.at!)) + SEF_TIMEOUT_MS + SALES_WRITE_MARGIN_MS).toBeGreaterThan(SALES_DEADLINE_MS + 1_500)
+  })
+
+  it('sales: without the 429 retry the first 429 stops the pass', async () => {
+    const h = mutant([['if (budget && attempt < MAX_RATE_RETRIES) {', 'if (false) {']])
+    let refusals = 0
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601] }, special: url => (url.endsWith('/sales-invoice?invoiceId=601') && refusals++ < 2 ? { status: 429 } : undefined) }),
+    }, h)
+    expect(r.status).toBe(429)
+  })
+
+  it('sales: without the fence a pass that lost its lease overwrites pending_ids', async () => {
+    const h = mutant([[".eq('company_id', companyId).eq('direction', direction).eq('running_until', lease)", ".eq('company_id', companyId).eq('direction', direction)"]])
+    const r = await callFunction(pull('sales'), {
+      runs: [salesRun({ pending_ids: [1041, 1042] })], sef: salesSef({ lists: {} }),
+      duringLink: w => { w.runs[0].running_until = new Date(T0 + 999_000).toISOString() },
+    }, h)
+    expect(r.world.runs[0].pending_ids).toEqual([])
   })
 })
