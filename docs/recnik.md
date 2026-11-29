@@ -132,6 +132,12 @@ fajl.
 | Put back (an ignored row) | Vrati |
 | Proposal from the opening balance (inbox row) | Predlog: faktura F-1 iz početnog stanja |
 | Link with the opening balance (inbox button) | Poveži sa početnim stanjem |
+| Pre-books invoice badge on a statement (books start) | pre 01.11.2026 |
+| Pre-books group on a statement (after the open invoices) | Fakture sa SEF-a iz perioda pre 01.11.2026 — zatvaranjem se dodaju u početno stanje |
+| Where a pre-books invoice is (archive / ignored inbox row) | iz arhive / zanemarena u sandučetu |
+| Closing one adds it to the opening balance (recognition, chosen) | Faktura F-1 iz perioda pre 01.11.2026 — zatvaranjem se dodaje u početno stanje. |
+| Tag of an opening invoice booked from a statement | Početno stanje — dodato iz izvoda |
+| Remove the choice (button label) | Ukloni izbor |
 
 ## Klasifikacija
 
