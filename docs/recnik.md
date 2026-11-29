@@ -97,6 +97,27 @@ fajl.
 | Principal / interest leg (credit note) | Glavnica / Kamata |
 
 
+## SEF i arhiva pre početka knjiga
+
+| EN | SR |
+|---|---|
+| Books start (the date the books begin) | Početak knjiga |
+| Opening balance / opening-balance invoice | Početno stanje / faktura iz početnog stanja |
+| Archive of SEF invoices before books start | Arhiva sa SEF-a pre početka knjiga (kratko: arhiva) |
+| Received / issued invoices (SEF) | Ulazne / izlazne fakture (kratko u tabeli: Ulazne / Izlazne) |
+| Pull (invoices from SEF), button | Povuci fakture od 01.01. do 31.10.2026 (period iz početka knjiga) |
+| Pulling (the running job) | Povlačenje |
+| Read up to (month) | Pročitane do 06.2026 |
+| Refresh statuses from SEF (restart of a finished pull) | Osveži statuse sa SEF-a |
+| Linking with the opening balance (screen) | Povezivanje sa početnim stanjem |
+| Proposal to confirm | Predlog za potvrdu |
+| Link / Not the same (a proposal) | Poveži / Nije ista |
+| Proposal removed | Predlog je uklonjen |
+| Archive invoices whose PIB no partner has | Fakture iz arhive bez partnera |
+| No PIB | bez PIB-a |
+| No number (invoice) | bez broja |
+| Opening-balance PDFs | PDF-ovi faktura iz početnog stanja |
+
 ## Klasifikacija
 
 | EN | SR |

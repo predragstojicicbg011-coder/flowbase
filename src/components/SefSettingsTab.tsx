@@ -3,6 +3,7 @@ import { supabase } from '../supabase'
 import { settingsStyles as s } from '../pages/Settings'
 import { readSefDecisionsEnabled, SEF_DECISIONS_FLAG } from '../services/sef/sefDecide'
 import SefKeyCard from './SefKeyCard'
+import SefArchivePanel from './SefArchivePanel'
 
 // ── SEF ────────────────────────────────────────────────────────────────────
 // The API key card (SefKeyCard: every member sees the status, the
@@ -12,8 +13,14 @@ import SefKeyCard from './SefKeyCard'
 // default: it writes to a register the supplier and the accounting firm read,
 // so a client turns it on deliberately. The database lets only the
 // administrator change it.
+// Then the archive of SEF invoices before books start (SefArchivePanel):
+// every member sees books start; only the administrator sets it, pulls the
+// archive, confirms the opening-balance proposals and sees the PIBs that no
+// partner has.
 
-export default function SefSettingsTab({ canEdit, canSetKey = false }: { canEdit: boolean; canSetKey?: boolean }) {
+export default function SefSettingsTab({ canEdit, canSetKey = false, isAdministrator = false }: {
+  canEdit: boolean; canSetKey?: boolean; isAdministrator?: boolean
+}) {
   const [enabled, setEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -92,6 +99,8 @@ export default function SefSettingsTab({ canEdit, canSetKey = false }: { canEdit
           {error}
         </div>
       )}
+
+      <SefArchivePanel isAdministrator={isAdministrator} />
     </>
   )
 }

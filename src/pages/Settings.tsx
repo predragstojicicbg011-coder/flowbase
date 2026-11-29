@@ -93,8 +93,10 @@ export default function Settings() {
         {activeTab === 'payroll'      && <PayrollSettingsTab canEdit={canManageSettings} />}
         {activeTab === 'periods'      && <ClosedPeriodsTab canEdit={canManageSettings} />}
         {activeTab === 'sef'          && (
-          // The key is is_admin()'s on the server: administrator or owner.
-          <SefSettingsTab canEdit={canManageSettings} canSetKey={role === 'administrator' || role === 'owner'} />
+          // The key is is_admin()'s on the server: administrator or owner. The
+          // archive is caller_is_administrator()'s: the administrator only.
+          <SefSettingsTab canEdit={canManageSettings} canSetKey={role === 'administrator' || role === 'owner'}
+            isAdministrator={role === 'administrator'} />
         )}
         {activeTab === 'users'        && <UserManagement />}
       </div>
