@@ -10,7 +10,7 @@
 
 import { fmtMoney, fmtNum } from '../utils/formatters'
 import type { PartnerCard } from './partnerCard'
-import { archiveDirectionWord, archiveSectionTitle, type ArchiveCardRow } from './loadPartnerCard'
+import { archiveDirectionWord, archiveSectionTitle, INBOX_ROW_LABEL, type ArchiveCardRow } from './loadPartnerCard'
 import { sefStatusWord } from './sef/sefStatusWords'
 
 export interface PrintParty { name?: string | null; full_legal_name?: string | null; tax_id?: string | null; pib?: string | null; address?: string | null; city?: string | null }
@@ -39,7 +39,8 @@ export function partnerCardPrintHtml(p: {
   currency?: string
   /**
    * SEF invoices from before books start: printed after the balance, as on
-   * screen, each in its own currency. Not part of the balance (nor of the IOS).
+   * screen, each in its own currency, an inbox row marked „u sandučetu“. Not
+   * part of the balance (nor of the IOS).
    */
   archive?: { booksStart: string; rows: ArchiveCardRow[] } | null
 }): string {
@@ -74,7 +75,7 @@ export function partnerCardPrintHtml(p: {
   const archive = p.archive && p.archive.rows.length
     ? `<h3>${esc(archiveSectionTitle(p.archive.booksStart))}</h3><table class="list">`
       + '<thead><tr><th>Datum</th><th>Broj</th><th>Smer</th><th class="n">Iznos</th><th>Status na SEF-u</th></tr></thead>'
-      + p.archive.rows.map(a => `<tr><td>${dateSr(a.date)}</td><td>${esc(a.number || 'bez broja')}</td><td>${archiveDirectionWord(a.direction)}</td>`
+      + p.archive.rows.map(a => `<tr><td>${dateSr(a.date)}</td><td>${esc(a.number || 'bez broja')}${a.source === 'inbox' ? ` <span class="ref">${INBOX_ROW_LABEL}</span>` : ''}</td><td>${archiveDirectionWord(a.direction)}</td>`
         + `<td class="n">${a.amount == null ? '—' : esc(fmtMoney(a.amount, a.currency || 'RSD'))}</td><td>${esc(sefStatusWord(a.status) ?? '—')}</td></tr>`).join('')
       + '</table>'
     : ''

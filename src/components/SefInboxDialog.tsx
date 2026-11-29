@@ -35,11 +35,11 @@ import {
 import SefCreditLinkChooser from './SefCreditLinkChooser'
 import { fmtDate, fmtAmount } from './sefFormat'
 import { loadBooksStart } from '../services/sef/archiveClient'
-import { linkInvoiceToSef } from '../services/sef/invoiceDocuments'
 import {
   isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag, proposalLine, linkedLine,
-  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
+  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, linkOpeningRow, BEFORE_BOOKS_TEXT, type OpeningCandidate,
 } from '../services/sef/beforeBooks'
+import { isVoidedOnSef } from '../services/sef/salesDraft'
 
 // The inbox of invoices SEF has sent us.
 //
@@ -457,12 +457,13 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     () => rows.filter(r => r.state === 'pending' && isBeforeBooks(r, booksStart)), [rows, booksStart])
   const markedKey = marked.map(r => r.id).join(',')
 
-  // Proposals only for the people who can link one (sef_inbox_mark_imported is
-  // theirs). Each row is asked once for the life of the dialog; a reload asks
+  // Proposals only for the people who can link one (sef_inbox_link_opening_row
+  // is theirs). Each row is asked once for the life of the dialog; a reload asks
   // only rows marked since, and a row that left the queue drops out of `marked`.
+  // A voided invoice is never asked: the database never links it.
   useEffect(() => {
     if (!keepsBooks || !booksStart) return
-    const todo = marked.filter(r => !proposalsAsked.current.has(r.id))
+    const todo = marked.filter(r => !isVoidedOnSef(r.sef_status) && !proposalsAsked.current.has(r.id))
     if (todo.length === 0) return
     todo.forEach(r => proposalsAsked.current.add(r.id))
     loadOpeningProposals(supabase, todo.map(r => ({
@@ -647,11 +648,11 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     if (mounted.current) setNotice(r.n > 0 ? BEFORE_BOOKS_TEXT.restored : BEFORE_BOOKS_TEXT.noneRestored)
   })
 
-  /** Links a waiting row to an opening-balance invoice through the existing manual link; nothing is booked. */
+  /** Links a waiting row to the opening-balance invoice it was proposed; the database checks the proposal again. Nothing is booked. */
   const linkOpening = (row: SefRow, c: OpeningCandidate) => exclusive(async () => {
     setError(''); setNotice(''); setRowError(null); setRowNotice(null)
     try {
-      await linkInvoiceToSef(supabase, row.id, c.invoiceId)
+      await linkOpeningRow(supabase, row.id, c.invoiceId)
     } catch (e) {
       setRowError({ id: row.id, text: linkFailedLine(e instanceof Error ? e.message : String(e)) })
       return

@@ -14,8 +14,10 @@
 // PROPOSALS (ledger M4). A waiting row that looks like an opening-balance
 // invoice is linked by the pull when the match is sure. What is left is asked
 // here, in the browser, through `opening_match` (invoker: it sees what the
-// caller's RLS shows), and is linked by the existing manual link,
-// `sef_inbox_mark_imported`. Nothing is stored.
+// caller's RLS shows), and is linked by `sef_inbox_link_opening_row` (ruling
+// R15), which asks everything again: the proposal may be stale by the click
+// (another row took the invoice, the invoice was edited, unmarked or deleted),
+// and then it refuses in Serbian. Nothing is stored.
 
 import { isIsoDate, srDate } from './archiveClient'
 import { plural } from '../../utils/plural'
@@ -118,6 +120,21 @@ export const ignoreRows = (client: BeforeBooksClient, ids: string[]) => countCal
 
 /** Puts ignored rows back among the waiting ones. */
 export const unignoreRows = (client: BeforeBooksClient, ids: string[]) => countCall(client, 'sef_inbox_unignore', ids)
+
+/**
+ * Links a waiting row with the opening-balance invoice it was proposed;
+ * nothing is booked. The database checks the proposal again and refuses a
+ * stale one with its own Serbian sentence, which is thrown as it came.
+ */
+export async function linkOpeningRow(client: BeforeBooksClient, rowId: string, invoiceId: string): Promise<void> {
+  let error: any
+  try {
+    ({ error } = await client.rpc('sef_inbox_link_opening_row', { p_id: rowId, p_invoice_id: invoiceId }))
+  } catch {
+    throw new Error(BEFORE_BOOKS_TEXT.serverSilent)
+  }
+  if (error) throw new Error(error.message || BEFORE_BOOKS_TEXT.serverSilent)
+}
 
 // ── Proposals from the opening balance ──────────────────────────────────────
 

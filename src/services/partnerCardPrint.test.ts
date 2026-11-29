@@ -86,8 +86,9 @@ describe('SEF invoices from before books start, printed', () => {
   const archive = {
     booksStart: '2026-11-01',
     rows: [
-      { id: 'a1', direction: 'purchase' as const, date: '2026-02-01', number: 'F-1/<26>', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, isNew: false },
-      { id: 'a3', direction: 'sales' as const, date: null, number: null, amount: 2500.5, currency: 'EUR', status: null, hasPdf: false, isNew: false },
+      { id: 'a1', source: 'archive' as const, direction: 'purchase' as const, date: '2026-02-01', number: 'F-1/<26>', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, pdfPath: 'co/1.pdf', pdfKind: null, isNew: false },
+      { id: 'a3', source: 'archive' as const, direction: 'sales' as const, date: null, number: null, amount: 2500.5, currency: 'EUR', status: null, hasPdf: false, pdfPath: null, pdfKind: null, isNew: false },
+      { id: 'q1', source: 'inbox' as const, direction: 'purchase' as const, date: '2026-10-05', number: 'UF-11', amount: 450, currency: 'RSD', status: 'Seen', hasPdf: false, pdfPath: null, pdfKind: null, isNew: false },
     ],
   }
   const page = partnerCardPrintHtml({
@@ -101,6 +102,12 @@ describe('SEF invoices from before books start, printed', () => {
     expect(page).toContain('<th>Datum</th><th>Broj</th><th>Smer</th><th class="n">Iznos</th><th>Status na SEF-u</th>')
     expect(page).toContain('<td>01.02.2026</td><td>F-1/&lt;26&gt;</td><td>Ulazna</td><td class="n">1.000,00 RSD</td><td>Stornirana</td>')
     expect(page).toContain('<td>—</td><td>bez broja</td><td>Izlazna</td><td class="n">2.500,50 EUR</td><td>—</td>')
+  })
+
+  it('print an invoice still in the inbox among them, marked „u sandučetu“ (R13)', () => {
+    expect(page).toContain('<td>05.10.2026</td><td>UF-11 <span class="ref">u sandučetu</span></td><td>Ulazna</td><td class="n">450,00 RSD</td>')
+    // Only the inbox row carries the mark.
+    expect(page.split('u sandučetu').length - 1).toBe(1)
   })
 
   it('leave the balance as it was', () => {

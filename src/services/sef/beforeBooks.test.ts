@@ -1,6 +1,6 @@
 import {
   turnoverOf, isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag,
-  proposalLine, linkedLine, linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT,
+  proposalLine, linkedLine, linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, linkOpeningRow, BEFORE_BOOKS_TEXT,
 } from './beforeBooks'
 
 // The rule the inboxes mark rows by, its words, and the calls behind
@@ -102,6 +102,29 @@ describe('ignoreRows / unignoreRows', () => {
   })
   it('says the server did not answer when the call throws', async () => {
     expect(await ignoreRows(client(new Error('network')).c, ['a'])).toEqual({ ok: false, message: 'Server nije odgovorio. Pokušajte ponovo.' })
+  })
+})
+
+describe('linkOpeningRow (R15)', () => {
+  const client = (answer: any) => {
+    const calls: any[] = []
+    return {
+      calls,
+      c: { rpc: async (fn: string, args: any) => { calls.push([fn, args]); if (answer instanceof Error) throw answer; return answer }, from: () => null },
+    }
+  }
+  it('links through the function that checks the proposal again, never the unchecked manual link', async () => {
+    const f = client({ data: null, error: null })
+    await expect(linkOpeningRow(f.c, 'r1', 'o1')).resolves.toBeUndefined()
+    expect(f.calls).toEqual([['sef_inbox_link_opening_row', { p_id: 'r1', p_invoice_id: 'o1' }]])
+  })
+  it('throws the database refusal as it came', async () => {
+    const f = client({ data: null, error: { message: 'Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.' } })
+    await expect(linkOpeningRow(f.c, 'r1', 'o1')).rejects.toThrow('Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.')
+  })
+  it('says the server did not answer when the call throws or the refusal has no words', async () => {
+    await expect(linkOpeningRow(client(new Error('Failed to fetch')).c, 'r1', 'o1')).rejects.toThrow('Server nije odgovorio. Pokušajte ponovo.')
+    await expect(linkOpeningRow(client({ data: null, error: {} }).c, 'r1', 'o1')).rejects.toThrow('Server nije odgovorio. Pokušajte ponovo.')
   })
 })
 

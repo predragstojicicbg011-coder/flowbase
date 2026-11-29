@@ -26,10 +26,9 @@ import { sefStatusWord } from '../services/sef/sefStatusWords'
 import { useAuth } from '../contexts/AuthContext'
 import { plural } from '../utils/plural'
 import { loadBooksStart } from '../services/sef/archiveClient'
-import { linkInvoiceToSef } from '../services/sef/invoiceDocuments'
 import {
   isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag, proposalLine, linkedLine,
-  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
+  linkFailedLine, ignoreRows, unignoreRows, loadOpeningProposals, linkOpeningRow, BEFORE_BOOKS_TEXT, type OpeningCandidate,
 } from '../services/sef/beforeBooks'
 
 // The inbox of invoices WE issued, as SEF lists them (direction 'sales').
@@ -356,11 +355,11 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
     if (mounted.current) setNotice(r.n > 0 ? BEFORE_BOOKS_TEXT.restored : BEFORE_BOOKS_TEXT.noneRestored)
   })
 
-  /** Links a waiting row to an opening-balance invoice through the existing manual link; nothing is booked. */
+  /** Links a waiting row to the opening-balance invoice it was proposed; the database checks the proposal again. Nothing is booked. */
   const linkOpening = (row: SalesRow, c: OpeningCandidate) => exclusive(async () => {
     setError(''); setNotice(''); setRowError(null)
     try {
-      await linkInvoiceToSef(supabase, row.id, c.invoiceId)
+      await linkOpeningRow(supabase, row.id, c.invoiceId)
     } catch (e) {
       setRowError({ id: row.id, text: linkFailedLine(e instanceof Error ? e.message : String(e)) })
       return

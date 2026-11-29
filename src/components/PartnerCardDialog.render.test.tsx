@@ -189,7 +189,17 @@ describe('an invoice stornoed on SEF', () => {
 
 const TITLE = 'Fakture sa SEF-a pre 01.11.2026 (ne ulaze u saldo)'
 const archiveRow = (over: any) => ({
-  id: 'a', direction: 'purchase', date: '2026-03-10', number: null, amount: 1000, currency: 'RSD', status: 'Approved', hasPdf: false, isNew: false, ...over,
+  id: 'a', source: 'archive', direction: 'purchase', date: '2026-03-10', number: null, amount: 1000, currency: 'RSD', status: 'Approved',
+  hasPdf: false, pdfPath: null, pdfKind: null, isNew: false, ...over,
+})
+// The archive rows and two inbox rows nobody booked (R13): one with a kept PDF, one without.
+const withInbox = () => Object.assign(mockData, {
+  booksStart: '2026-11-01',
+  archive: [
+    archiveRow({ id: 'a1', number: 'UF-7/26', date: '2026-02-01', amount: 12000, status: 'Approved', hasPdf: true }),
+    archiveRow({ id: 'q1', source: 'inbox', number: 'UF-11/26', date: '2026-10-05', amount: 450, status: 'Seen', hasPdf: true, pdfPath: 'co/q1.pdf' }),
+    archiveRow({ id: 'q2', source: 'inbox', number: 'IF-13/26', direction: 'sales', date: '2026-10-06', amount: 700, status: 'Sent' }),
+  ],
 })
 const withArchive = () => Object.assign(mockData, {
   booksStart: '2026-11-01',
@@ -327,6 +337,59 @@ describe('SEF invoices from before books start on the card', () => {
     expect(await screen.findByText(refusal)).toBeInTheDocument()
     expect(screen.queryByText(/Prijavite se/)).not.toBeInTheDocument()
     expect(screen.queryByText(/^Pregled/)).not.toBeInTheDocument()
+  })
+})
+
+describe('SEF invoices from before books start still in the inbox (R13)', () => {
+  it('are listed among the archive rows, marked „u sandučetu“, with a PDF only when one is kept', async () => {
+    withInbox()
+    await open()
+    const section = screen.getByText(TITLE).parentElement!
+    const rows = Array.from(section.querySelectorAll('tbody tr')).map(r => Array.from(r.querySelectorAll('td')).map(td => td.textContent))
+    expect(rows).toEqual([
+      ['01.02.2026', 'UF-7/26', 'Ulazna', '12.000,00 RSD', 'Odobrena', 'PDF'],
+      ['05.10.2026', 'UF-11/26u sandučetu', 'Ulazna', '450,00 RSD', 'Pregledana', 'PDF'],
+      ['06.10.2026', 'IF-13/26u sandučetu', 'Izlazna', '700,00 RSD', 'Poslata', ''],
+    ])
+    expect(section.querySelectorAll('[data-inbox-row]')).toHaveLength(2)
+    expect(screen.queryByLabelText('PDF sa SEF-a IF-13/26')).not.toBeInTheDocument()
+  })
+
+  it('open a kept PDF from storage, and never ask SEF', async () => {
+    withInbox()
+    await open()
+    fireEvent.click(screen.getByLabelText('PDF sa SEF-a UF-11/26'))
+    expect(await screen.findByText('Pregled co/q1.pdf · Beton Plus doo · UF-11/26')).toBeInTheDocument()
+    expect(mockInvoke.sent).toEqual([])
+  })
+
+  it('leave the balance exactly as it was without them', async () => {
+    await open()
+    const without = verdictText()
+    cleanup()
+    withInbox()
+    await open()
+    expect(verdictText()).toBe(without)
+  })
+
+  it('are on the printed card, marked, and not on the IOS', async () => {
+    withInbox()
+    document.querySelectorAll('iframe').forEach(f => f.remove())
+    await open()
+    fireEvent.click(screen.getByText('Izvezi PDF'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    const card = document.querySelector('iframe[title="Kartica za štampu"]') as HTMLIFrameElement
+    expect(card.srcdoc).toContain('UF-11/26 <span class="ref">u sandučetu</span>')
+    expect(card.srcdoc).toContain('IF-13/26 <span class="ref">u sandučetu</span>')
+
+    fireEvent.change(screen.getByLabelText('Do'), { target: { value: '2026-10-31' } })
+    fireEvent.click(screen.getByText('IOS'))
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    const ios = document.querySelector('iframe[title="IOS za štampu"]') as HTMLIFrameElement
+    expect(ios.srcdoc).toContain('IZVOD OTVORENIH STAVKI')
+    expect(ios.srcdoc).not.toContain('UF-11/26')
+    expect(ios.srcdoc).not.toContain('IF-13/26')
+    expect(ios.srcdoc).not.toContain('u sandučetu')
   })
 })
 

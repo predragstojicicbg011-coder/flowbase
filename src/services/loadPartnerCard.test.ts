@@ -106,29 +106,41 @@ function archiveClient(opts: {
   booksStart: string | null
   partners: { id: string; tax_id: string | null }[]
   archive: any[]
+  inbox?: any[]
   failArchive?: string
+  failInbox?: string
 }, seen: { table: string; filters: [string, string, any][] }[] = []) {
   return {
     rpc: async (fn: string) => (fn === 'books_start' ? { data: opts.booksStart, error: null } : { data: null, error: null }),
     from: (table: string) => {
       const filters: [string, string, any][] = []
       const q: any = {}
-      for (const m of ['select', 'order', 'range', 'is']) q[m] = () => q
+      for (const m of ['select', 'order', 'range']) q[m] = () => q
       q.eq = (c: string, v: any) => { filters.push(['eq', c, v]); return q }
       q.in = (c: string, v: any) => { filters.push(['in', c, v]); return q }
+      q.is = (c: string, v: any) => { filters.push(['is', c, v]); return q }
+      q.lt = (c: string, v: any) => { filters.push(['lt', c, v]); return q }
       q.ilike = (c: string, v: any) => { filters.push(['ilike', c, v]); return q }
       const rows = () => {
         if (table === 'partners') return opts.partners
         if (table === 'sef_archive') return opts.archive
+        // The loader's other read of sef_inbox (our voided invoices) asks by
+        // imported_invoice_id; this fake answers only the R13 read.
+        if (table === 'sef_inbox' && filters.some(([op, c]) => op === 'in' && c === 'state')) return opts.inbox ?? []
         return []
       }
+      // As PostgREST: `lt` on a null is not true, `is null` only on a null.
       const keep = (r: any) => filters.every(([op, c, v]) =>
         op === 'eq' ? r[c] === v
           : op === 'ilike' ? new RegExp('^' + String(v).replace(/%/g, '.*') + '$', 'i').test(String(r[c] ?? ''))
-            : true)
+            : op === 'in' ? (v as any[]).includes(r[c])
+              : op === 'is' ? (r[c] ?? null) === v
+                : op === 'lt' ? r[c] != null && String(r[c]) < String(v)
+                  : true)
       const result = () => {
         seen.push({ table, filters })
         if (table === 'sef_archive' && opts.failArchive) return { data: null, error: { message: opts.failArchive } }
+        if (table === 'sef_inbox' && opts.failInbox && filters.some(([op, c]) => op === 'in' && c === 'state')) return { data: null, error: { message: opts.failInbox } }
         return { data: rows().filter(keep), error: null }
       }
       q.maybeSingle = async () => { const r = result(); return { data: r.data?.[0] ?? null, error: r.error } }
@@ -160,9 +172,9 @@ describe('the card’s SEF invoices from before books start', () => {
     expect(d.booksStart).toBe('2026-11-01')
     expect(d.archiveError).toBeNull()
     expect(d.archive).toEqual([
-      { id: 'a1', direction: 'purchase', date: '2026-02-01', number: 'F-1/26', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, isNew: false },
-      { id: 'a3', direction: 'sales', date: '2026-04-04', number: '17/2026', amount: 1000, currency: 'RSD', status: 'Sent', hasPdf: false, isNew: false },
-      { id: 'a2', direction: 'purchase', date: '2026-05-02', number: 'IF-2/26', amount: 2500.5, currency: 'EUR', status: 'New', hasPdf: false, isNew: true },
+      { id: 'a1', source: 'archive', direction: 'purchase', date: '2026-02-01', number: 'F-1/26', amount: 1000, currency: 'RSD', status: 'Storno', hasPdf: true, pdfPath: 'co/1.pdf', pdfKind: null, isNew: false },
+      { id: 'a3', source: 'archive', direction: 'sales', date: '2026-04-04', number: '17/2026', amount: 1000, currency: 'RSD', status: 'Sent', hasPdf: false, pdfPath: null, pdfKind: null, isNew: false },
+      { id: 'a2', source: 'archive', direction: 'purchase', date: '2026-05-02', number: 'IF-2/26', amount: 2500.5, currency: 'EUR', status: 'New', hasPdf: false, pdfPath: null, pdfKind: null, isNew: true },
     ])
     // Nothing of the archive is a document, a payment or a direct payment.
     expect(d.documents).toEqual([])
@@ -205,8 +217,98 @@ describe('the card’s SEF invoices from before books start', () => {
     expect(d.archive.map(a => [a.id, a.isNew])).toEqual([['n1', true], ['n2', false]])
   })
 
+  it('lists only what is before books start (R14): a turnover on books start belongs to the books', async () => {
+    const seen: { table: string; filters: [string, string, any][] }[] = []
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive: [
+      arch({ id: 'b1', turnover_date: '2026-10-31' }),
+      arch({ id: 'b2', issue_date: '2026-10-31', turnover_date: '2026-11-01' }),
+      arch({ id: 'b3', turnover_date: '2026-11-15' }),
+      arch({ id: 'b4', turnover_date: null }),
+    ] }, seen), 'p1', 'co')
+    expect(d.archive.map(a => a.id)).toEqual(['b1'])
+    expect(seen.find(s => s.table === 'sef_archive')!.filters).toContainEqual(['lt', 'turnover_date', '2026-11-01'])
+  })
+
   it('a failed archive read leaves the card standing and says why', async () => {
     const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, failArchive: 'permission denied' }), 'p1', 'co')
+    expect(d.archive).toEqual([])
+    expect(d.archiveError).toBe('Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied')
+  })
+})
+
+// ── The inbox's invoices from before books start that nobody booked (R13) ──
+
+const inb = (over: any) => ({
+  id: 'q', company_id: 'co', direction: 'purchase', document_number: null, supplier_vat_number: 'RS100000004', customer_vat_number: null,
+  issue_date: '2026-10-05', turnover_date: '2026-10-05', amount: 450, currency: 'RSD', sef_status: 'Seen',
+  pdf_path: null, pdf_kind: null, state: 'pending', imported_invoice_id: null, ...over,
+})
+
+describe('the card’s SEF invoices from before books start still in the inbox (R13)', () => {
+  const partners = [{ id: 'p1', tax_id: '100000004' }, { id: 'p4', tax_id: null }]
+  const archive = [arch({ id: 'a1', document_number: 'F-1/26', issue_date: '2026-02-01' })]
+  const inbox = [
+    inb({ id: 'q1', document_number: 'UF-11', state: 'pending', pdf_path: 'co/q1.pdf', pdf_kind: 'sef_rendering' }),
+    inb({ id: 'q2', document_number: 'UF-12', state: 'ignored', issue_date: '2026-09-01', turnover_date: '2026-09-01' }),
+    inb({ id: 'q3', document_number: 'UF-13', state: 'dismissed', issue_date: null, turnover_date: '2026-08-01', pdf_path: 'co/q3.pdf', pdf_kind: 'supplier_attachment' }),
+    inb({ id: 'q4', document_number: 'IF-14', direction: 'sales', supplier_vat_number: null, customer_vat_number: '100000004', sef_status: 'Sent' }),
+    // Not listed: booked or linked, on/after books start, another PIB (or the
+    // partner's PIB on the wrong side), another company, linked to an invoice.
+    inb({ id: 'x1', state: 'imported', imported_invoice_id: 'i1' }),
+    inb({ id: 'x2', state: 'linked' }),
+    inb({ id: 'x3', turnover_date: '2026-11-01' }),
+    inb({ id: 'x4', supplier_vat_number: '100000005' }),
+    inb({ id: 'x5', direction: 'sales', supplier_vat_number: '100000004', customer_vat_number: '100000009' }),
+    inb({ id: 'x6', company_id: 'other' }),
+    inb({ id: 'x7', state: 'pending', imported_invoice_id: 'i2' }),
+    inb({ id: 'x8', supplier_vat_number: '1100000004' }),
+  ]
+
+  it('lists them beside the archive rows, in date order, each marked as from the inbox', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, inbox }), 'p1', 'co')
+    expect(d.archive.map(a => [a.id, a.source, a.date])).toEqual([
+      ['a1', 'archive', '2026-02-01'],
+      ['q3', 'inbox', '2026-08-01'],
+      ['q2', 'inbox', '2026-09-01'],
+      // The same day: by number.
+      ['q4', 'inbox', '2026-10-05'],
+      ['q1', 'inbox', '2026-10-05'],
+    ])
+    expect(d.archive.find(a => a.id === 'q1')).toEqual({
+      id: 'q1', source: 'inbox', direction: 'purchase', date: '2026-10-05', number: 'UF-11', amount: 450, currency: 'RSD',
+      status: 'Seen', hasPdf: true, pdfPath: 'co/q1.pdf', pdfKind: 'sef_rendering', isNew: false,
+    })
+    expect(d.archive.find(a => a.id === 'q3')!.pdfKind).toBe('supplier_attachment')
+    expect(d.archive.find(a => a.id === 'q4')!.direction).toBe('sales')
+    // An inbox row is never "New" to the card: the card fetches nothing from SEF for it.
+    expect(d.archive.filter(a => a.source === 'inbox').every(a => !a.isNew)).toBe(true)
+    // Not in the balance.
+    expect(d.documents).toEqual([])
+    expect(d.payments).toEqual([])
+    expect(d.direct).toEqual([])
+  })
+
+  it('asks the database for exactly that: per direction, the PIB on its side, unbooked states, before books start, the company', async () => {
+    const seen: { table: string; filters: [string, string, any][] }[] = []
+    await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, inbox }, seen), 'p1', 'co')
+    const reads = seen.filter(s => s.table === 'sef_inbox' && s.filters.some(([op, c]) => op === 'in' && c === 'state'))
+    expect(reads.map(r => r.filters)).toEqual([
+      [['eq', 'direction', 'purchase'], ['ilike', 'supplier_vat_number', '%100000004%'], ['in', 'state', ['pending', 'ignored', 'dismissed']],
+        ['is', 'imported_invoice_id', null], ['lt', 'turnover_date', '2026-11-01'], ['eq', 'company_id', 'co']],
+      [['eq', 'direction', 'sales'], ['ilike', 'customer_vat_number', '%100000004%'], ['in', 'state', ['pending', 'ignored', 'dismissed']],
+        ['is', 'imported_invoice_id', null], ['lt', 'turnover_date', '2026-11-01'], ['eq', 'company_id', 'co']],
+    ])
+  })
+
+  it('reads no inbox without books start or without a PIB', async () => {
+    const seen: { table: string; filters: [string, string, any][] }[] = []
+    await loadPartnerCard(archiveClient({ booksStart: null, partners, archive, inbox }, seen), 'p1', 'co')
+    await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, inbox }, seen), 'p4', 'co')
+    expect(seen.some(s => s.table === 'sef_inbox' && s.filters.some(([op, c]) => op === 'in' && c === 'state'))).toBe(false)
+  })
+
+  it('a failed inbox read leaves the card standing and says why', async () => {
+    const d = await loadPartnerCard(archiveClient({ booksStart: '2026-11-01', partners, archive, inbox, failInbox: 'permission denied' }), 'p1', 'co')
     expect(d.archive).toEqual([])
     expect(d.archiveError).toBe('Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied')
   })

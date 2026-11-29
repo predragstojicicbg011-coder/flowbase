@@ -5,7 +5,7 @@ import { DIALOG, chrome } from './dialogTheme'
 import { fmtMoney } from '../utils/formatters'
 import { buildPartnerCard } from '../services/partnerCard'
 import {
-  archiveDirectionWord, archiveSectionTitle, balanceInput, loadPartnerCard,
+  archiveDirectionWord, archiveSectionTitle, balanceInput, loadPartnerCard, INBOX_ROW_LABEL, INBOX_ROW_TITLE,
   type ArchiveCardRow, type CardCurrency, type PartnerCardData,
 } from '../services/loadPartnerCard'
 import DocumentViewerDialog, { type ViewerDocument } from './DocumentViewerDialog'
@@ -21,9 +21,12 @@ import { sefStatusWord } from '../services/sef/sefStatusWords'
 // Advances to suppliers and direct payments are listed below the balance and
 // do not move it. „PDF“ shows the bill and the supplier's attachments in place.
 // In dinars or in euros, as booked.
-// Below those, the SEF invoices from before books start (sef_archive): not in
-// the books, never in the balance or the IOS, whatever Od/Do, each in its own
-// currency; their PDF is fetched from SEF on a click (sef-archive `pdf`).
+// Below those, the SEF invoices from before books start: not in the books,
+// never in the balance or the IOS, whatever Od/Do, each in its own currency.
+// An archive invoice's PDF is fetched from SEF on a click (sef-archive `pdf`);
+// an invoice still in the inbox (waiting, ignored or dismissed, marked
+// „u sandučetu“) shows only a PDF already kept, signed as the inbox signs it,
+// and the card never asks SEF for one.
 
 const dateSr = (d: string | null) => (d ? d.split('-').reverse().join('.') : '—')
 
@@ -169,6 +172,16 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
     } finally {
       setArchiveBusy(null)
     }
+  }
+
+  /** An inbox row's PDF, already kept: shown from storage, SEF is not asked. */
+  const openInboxPdf = (row: ArchiveCardRow) => {
+    if (!row.pdfPath) return
+    setArchiveNotice(null)
+    setViewingArchive({
+      documents: [{ key: 'sef', label: row.pdfKind === 'supplier_attachment' ? 'PDF dobavljača' : 'Račun', path: row.pdfPath }],
+      title: `${partner.name} · ${row.number || 'bez broja'}`,
+    })
   }
 
   const money = (n: number) => fmtMoney(n, currency)
@@ -333,16 +346,34 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
                       {data.archive.map(a => (
                         <tr key={a.id}>
                           <td style={{ ...td, whiteSpace: 'nowrap' }}>{dateSr(a.date)}</td>
-                          <td style={td}>{a.number || 'bez broja'}</td>
+                          <td style={td}>
+                            {a.number || 'bez broja'}
+                            {a.source === 'inbox' && (
+                              <span data-inbox-row title={INBOX_ROW_TITLE}
+                                style={{ marginLeft: '6px', fontSize: '10.5px', color: DIALOG.dim, background: DIALOG.raised, padding: '1px 6px', borderRadius: '8px', whiteSpace: 'nowrap' }}>
+                                {INBOX_ROW_LABEL}
+                              </span>
+                            )}
+                          </td>
                           <td style={td}>{archiveDirectionWord(a.direction)}</td>
                           <td style={num}>{a.amount == null ? '—' : fmtMoney(a.amount, a.currency || 'RSD')}</td>
                           <td style={td}>{sefStatusWord(a.status) ?? '—'}</td>
                           <td style={{ ...td, textAlign: 'right' }}>
-                            <button aria-label={`PDF sa SEF-a ${a.number || 'bez broja'}`} disabled={archiveBusy !== null}
-                              title={a.hasPdf ? 'Prikaži PDF' : 'Preuzmi PDF sa SEF-a'}
-                              onClick={() => openArchivePdf(a)} style={{ ...pdfChip, cursor: archiveBusy !== null ? 'default' : 'pointer' }}>
-                              {archiveBusy === a.id ? '…' : 'PDF'}
-                            </button>
+                            {a.source === 'inbox'
+                              ? a.hasPdf && (
+                                <button aria-label={`PDF sa SEF-a ${a.number || 'bez broja'}`} disabled={archiveBusy !== null}
+                                  title="Prikaži PDF" onClick={() => openInboxPdf(a)}
+                                  style={{ ...pdfChip, cursor: archiveBusy !== null ? 'default' : 'pointer' }}>
+                                  PDF
+                                </button>
+                              )
+                              : (
+                                <button aria-label={`PDF sa SEF-a ${a.number || 'bez broja'}`} disabled={archiveBusy !== null}
+                                  title={a.hasPdf ? 'Prikaži PDF' : 'Preuzmi PDF sa SEF-a'}
+                                  onClick={() => openArchivePdf(a)} style={{ ...pdfChip, cursor: archiveBusy !== null ? 'default' : 'pointer' }}>
+                                  {archiveBusy === a.id ? '…' : 'PDF'}
+                                </button>
+                              )}
                           </td>
                         </tr>
                       ))}

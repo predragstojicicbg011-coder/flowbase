@@ -58,7 +58,7 @@ jest.mock('../supabase', () => ({
         return Promise.resolve({ data: n, error: null })
       }
       if (fn === 'opening_match') return Promise.resolve({ data: mockState.matches[args.p_number] ?? [], error: null })
-      if (fn === 'sef_inbox_mark_imported') {
+      if (fn === 'sef_inbox_link_opening_row') {
         mockState.rows = mockState.rows.map(r => (r.id === args.p_id ? { ...r, state: 'imported', imported_at: '2026-11-29T09:00:00Z' } : r))
         return Promise.resolve({ data: null, error: null })
       }
@@ -182,14 +182,15 @@ describe('the sales inbox with books start 01.11.2026', () => {
   it('shows a refused link after a Serbian lead', async () => {
     mockState.matches = { 'IF-s1': [{ invoice_id: 'o9', sure: true }] }
     mockState.opening = [{ id: 'o9', invoice_number: 'IF-9/2026', invoice_date: '2026-10-20', amount: 120000, currency: 'RSD' }]
-    mockState.rpcError.sef_inbox_mark_imported = 'nije dozvoljeno'
+    mockState.rpcError.sef_inbox_link_opening_row = 'Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.'
     const c = await show()
     const p = await within(rowEl(c, 's1')!).findByText('Predlog: faktura IF-9/2026 iz početnog stanja')
     fireEvent.click(within(p.closest('[data-proposal]') as HTMLElement).getByRole('button', { name: 'Poveži sa početnim stanjem' }))
-    expect(await within(rowEl(c, 's1')!).findByRole('alert')).toHaveTextContent('Povezivanje nije uspelo: nije dozvoljeno')
+    expect(await within(rowEl(c, 's1')!).findByRole('alert')).toHaveTextContent('Povezivanje nije uspelo: Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.')
+    expect(rowEl(c, 's1')).not.toBeNull()
   })
 
-  it('proposes an opening-balance invoice and links it with the existing manual link', async () => {
+  it('proposes an opening-balance invoice and links it through the function that checks it again', async () => {
     mockState.matches = { 'IF-s1': [{ invoice_id: 'o9', sure: false }], 'IF-s3': [{ invoice_id: 'o8', sure: true }] }
     mockState.opening = [
       { id: 'o9', invoice_number: 'IF-9/2026', invoice_date: '2026-10-20', amount: 100000, currency: 'RSD' },
@@ -207,7 +208,8 @@ describe('the sales inbox with books start 01.11.2026', () => {
     expect(rowEl(c, 's3')!.querySelector('[data-proposal]')).toBeNull()
     fireEvent.click(within(p.closest('[data-proposal]') as HTMLElement).getByRole('button', { name: 'Poveži sa početnim stanjem' }))
     await screen.findByText('Povezano: faktura sa SEF-a je sada dokument fakture IF-9/2026 iz početnog stanja.')
-    expect(mockState.rpcs.filter(([fn]) => fn === 'sef_inbox_mark_imported')).toEqual([['sef_inbox_mark_imported', { p_id: 's1', p_invoice_id: 'o9' }]])
+    expect(mockState.rpcs.filter(([fn]) => fn === 'sef_inbox_link_opening_row')).toEqual([['sef_inbox_link_opening_row', { p_id: 's1', p_invoice_id: 'o9' }]])
+    expect(mockState.rpcs.some(([fn]) => fn === 'sef_inbox_mark_imported')).toBe(false)
     await waitFor(() => expect(rowEl(c, 's1')).toBeNull())
     expect(chipCount('Proknjižene')).toBe('1')
   })
