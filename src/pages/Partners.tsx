@@ -4,6 +4,7 @@ import PartnerCardDialog from '../components/PartnerCardDialog'
 import { SkeletonRows } from '../components/motion'
 import { runWrite } from '../services/writeOrder'
 import PartnerDialog from '../components/PartnerDialog'
+import RegisterAccountsPanel from '../components/RegisterAccountsPanel'
 import { fetchAllPartners } from '../services/allPartners'
 import { countOf } from '../utils/plural'
 
@@ -123,6 +124,8 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
             <div style={{ ...s.summaryVal, color: '#9D97FF' }}>{partners.filter(p => p.is_individual === true).length}</div>
           </div>
         </div>
+
+        <RegisterAccountsPanel />
 
         <div style={s.filterBar}>
           <input type="text" placeholder="Pretraga po nazivu, PIB-u ili emailu…"

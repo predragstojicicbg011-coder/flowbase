@@ -561,6 +561,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const [historyRefresh, setHistoryRefresh] = useState(0)
   const [expandedRow, setExpandedRow] = useState<string | null>(null)
   const [reviewPartnerSearch, setReviewPartnerSearch] = useState<Record<string, string>>({})
+  /** The row whose partner field has the focus: its list (and „Dodaj novog partnera“) shows even while empty. */
+  const [partnerFieldFocus, setPartnerFieldFocus] = useState<string | null>(null)
   const [savingAccount, setSavingAccount] = useState<Record<string, boolean>>({})
   const [partnerDialogRow, setPartnerDialogRow] = useState<{ rowId: string; initialName: string; initialAccount: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -2213,12 +2215,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                     setReviewPartnerSearch(prev => ({ ...prev, [p.id]: e.target.value }))
                                     updateRow(p.id, { override_partner_name: e.target.value, override_partner_id: '' })
                                   }}
+                                  onFocus={() => setPartnerFieldFocus(p.id)}
+                                  onBlur={() => setPartnerFieldFocus(f => (f === p.id ? null : f))}
                                   placeholder="Pretražite ili unesite partnera…"
                                 />
                                 <span style={{ position: 'absolute' as const, right: '8px', top: '50%', transform: 'translateY(-50%)', fontSize: '12px', color: row.override_partner_id ? DIALOG.accent : DIALOG.faint, pointerEvents: 'none' as const }}>
                                   {row.override_partner_id ? '✓' : '✎'}
                                 </span>
-                                {((reviewPartnerSearch[p.id] ?? '').length > 0 || (!row.override_partner_id && row.override_partner_name.length > 0)) && !row.override_partner_id && (
+                                {!row.override_partner_id && (partnerFieldFocus === p.id || (reviewPartnerSearch[p.id] ?? '').length > 0 || row.override_partner_name.length > 0) && (
                                   <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 300, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: '220px', overflowY: 'auto' as const }}>
                                     {partners.filter(pt => pt.name.toLowerCase().includes((reviewPartnerSearch[p.id] ?? row.override_partner_name).toLowerCase())).slice(0, 8).map(pt => (
                                       <div key={pt.id} style={{ padding: '7px 10px', fontSize: '12px', cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft, display: 'flex', flexDirection: 'column' as const }}
@@ -2234,16 +2238,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                       </div>
                                     ))}
                                     {(() => {
-                                      const searchTerm = reviewPartnerSearch[p.id] ?? row.override_partner_name
-                                      const noMatch = partners.filter(pt => pt.name.toLowerCase().includes(searchTerm.toLowerCase())).length === 0
-                                      if (!noMatch || !searchTerm.trim()) return null
+                                      // Always the last choice, whether or not a name matched: a
+                                      // partner that resembles an existing one may still be new.
+                                      const searchTerm = (reviewPartnerSearch[p.id] ?? row.override_partner_name).trim()
+                                      const noMatch = !!searchTerm && partners.filter(pt => pt.name.toLowerCase().includes(searchTerm.toLowerCase())).length === 0
+                                      const initialName = searchTerm || (p.partner_name || '').trim()
                                       return (
                                         <div style={{ padding: '8px 10px', borderTop: '0.5px solid ' + DIALOG.border, background: DIALOG.raised }}>
-                                          <div style={{ fontSize: '11px', color: DIALOG.dim, marginBottom: '6px' }}>„{searchTerm}“ nije u bazi partnera</div>
+                                          {noMatch && <div style={{ fontSize: '11px', color: DIALOG.dim, marginBottom: '6px' }}>„{searchTerm}“ nije u bazi partnera</div>}
                                           <button
-                                            style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '5px 12px', border: 'none', borderRadius: '6px', background: DIALOG.accent, color: DIALOG.onAccent, cursor: 'pointer', width: '100%' }}
-                                            onMouseDown={e => { e.preventDefault(); setReviewPartnerSearch(prev => ({ ...prev, [p.id]: '' })); openPartnerDialog(p.id, searchTerm, p.account_number || '') }}>
-                                            ➕ Dodaj „{searchTerm}“ kao novog partnera (uz pretragu NBS)
+                                            style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '5px 12px', border: 'none', borderRadius: '6px', background: noMatch ? DIALOG.accent : 'transparent', color: noMatch ? DIALOG.onAccent : DIALOG.accent, cursor: 'pointer', width: '100%', ...(noMatch ? {} : { border: '0.5px solid ' + DIALOG.accent }) }}
+                                            onMouseDown={e => { e.preventDefault(); setReviewPartnerSearch(prev => ({ ...prev, [p.id]: '' })); openPartnerDialog(p.id, initialName, p.account_number || '') }}>
+                                            {searchTerm ? <>➕ Dodaj „{searchTerm}“ kao novog partnera (uz pretragu NBS)</> : '➕ Dodaj novog partnera (uz pretragu NBS)'}
                                           </button>
                                         </div>
                                       )
@@ -3024,6 +3030,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         <PartnerDialog
           initialName={partnerDialogRow.initialName}
           initialAccountNumber={partnerDialogRow.initialAccount}
+          lookupByAccount
           onClose={() => setPartnerDialogRow(null)}
           onSaved={(newPartner) => {
             setPartners(prev => [...prev, newPartner])
