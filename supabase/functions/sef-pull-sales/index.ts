@@ -237,7 +237,6 @@ Deno.serve(async (req) => {
 
     // ── 3. NEW INVOICES: STATUS, DOCUMENT, PDF ────────────────────────────
     let inserted = 0
-    let upserted = 0
     const problems: string[] = []
     for (const id of toFetch) {
       if (Date.now() - startedAt > PASS_BUDGET_MS) { more = true; break }
@@ -277,7 +276,6 @@ Deno.serve(async (req) => {
       })
       if (upErr) throw new Error(`the inbox refused the row: ${upErr.message}`)
       const m = Array.isArray(merged) ? merged[0] : merged
-      upserted++
 
       const { data: row, error: rowErr } = await supabase.from('sef_inbox').select('id')
         .eq('company_id', companyId).eq('direction', 'sales').eq('sef_invoice_id', id).maybeSingle()
@@ -420,9 +418,11 @@ Deno.serve(async (req) => {
       refreshed = Number(n ?? 0)
     }
 
-    // At least one row was stored: invoices that are an opening-balance invoice
-    // are linked now. Whatever this answers, the pass stays complete.
-    const linked = upserted > 0 ? await linkOpening(supabase, companyId) : {}
+    // Every completed pass: waiting invoices that are an opening-balance invoice
+    // are linked now, also when this pass stored nothing new (books start was
+    // just set, or opening invoices were just marked). Whatever this answers,
+    // the pass stays complete.
+    const linked = await linkOpening(supabase, companyId)
 
     const closed = await close({
       status: 'complete',

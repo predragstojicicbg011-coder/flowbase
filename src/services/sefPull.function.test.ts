@@ -76,15 +76,15 @@ describe('sef-pull (purchase)', () => {
 
 describe('sef-pull-sales (issued)', () => {
   const src = read('sef-pull-sales/index.ts')
-  it('links only when a row was stored, after the loop, before the run is closed', () => {
+  it('links on every completed pass, after the loop, before the run is closed', () => {
+    // Every pass, not only one that stored a row: rows already waiting link as
+    // soon as books start is set or opening invoices are marked.
     const loop = src.indexOf('for (const id of toFetch)')
-    const count = src.indexOf('upserted++')
-    const link = src.indexOf('upserted > 0 ? await linkOpening(supabase, companyId) : {}')
+    const link = src.indexOf('const linked = await linkOpening(supabase, companyId)')
     const close = src.indexOf("status: 'complete',\n      transactions: listed.size")
-    expect(count).toBeGreaterThan(src.indexOf("rpc('sef_sales_upsert'"))
-    expect(count).toBeGreaterThan(src.indexOf('the inbox refused the row'))
     expect(link).toBeGreaterThan(loop)
     expect(link).toBeLessThan(close)
+    expect(src).not.toMatch(/upserted > 0/)
   })
   it('is called once and its answer goes into the result', () => {
     expect(src.split('linkOpening(').length - 1).toBe(1)
