@@ -299,3 +299,12 @@ fajl.
 | Record change | Sačuvaj izmenu |
 | Continue | Dalje |
 | Undo (posting) | Poništi |
+| Set your password (screen) / Set password (button) | Postavite lozinku / Postavi lozinku |
+| New password / Repeat the new password | Nova lozinka / Ponovite novu lozinku |
+| Forgot your password? | Zaboravili ste lozinku? |
+| Reset your password (heading) / password reset (link) | Promenite lozinku / (link) za promenu lozinke |
+| Send the link | Pošalji link |
+| Back to sign in | Nazad na prijavu |
+| Sign out (button) | Odjavi se |
+| Try again (button) | Pokušaj ponovo |
+| Invitation / invited | Poziv / pozvani ste |

@@ -31,6 +31,7 @@ jest.mock('./supabase', () => {
   return {
     supabase: {
       auth: {
+        initialize: () => Promise.resolve({ error: null }),
         getSession: () => Promise.resolve({ data: { session: null } }),
         onAuthStateChange: () => ({
           data: { subscription: { unsubscribe: () => {} } },

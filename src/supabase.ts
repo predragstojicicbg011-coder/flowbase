@@ -1,3 +1,7 @@
+// FIRST, before the client exists: how the person arrived (a mail link's
+// fragment, which supabase-js consumes and clears once the client is created).
+// See src/arrival.ts.
+import './arrival'
 import { createClient } from '@supabase/supabase-js'
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL!

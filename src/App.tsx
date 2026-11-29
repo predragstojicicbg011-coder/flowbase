@@ -21,7 +21,12 @@ import Settings from './pages/Settings'
 import Credits from './pages/Credits'
 import HR from './pages/HR'
 import Payroll from './pages/Payroll'
+import SetPassword from './pages/SetPassword'
+import LinkProblem, { LinkUnchecked } from './pages/LinkProblem'
+import AuthFrame, { authStyles } from './components/AuthFrame'
 import Sidebar from './components/Sidebar'
+import { cleanAddress, reloadPage } from './arrival'
+import { requestSignInFocus } from './signInFocus'
 
 // Navigacija je preseljena u ./navigation (URL je izvor istine).
 // Re-export da postojeci importi `import type { Page } from '../App'` i dalje rade.
@@ -67,25 +72,110 @@ function AppContent() {
   )
 }
 
+/**
+ * A person who arrived by a mail link (src/arrival.ts), or whose earlier link
+ * still asks for a password, is shown that INSTEAD of the application:
+ *
+ *   a link supabase-js is still checking        Otvaranje linka…
+ *   a link it turned into this session          Postavite lozinku
+ *   a link it did not answer for                Link nije mogao da se proveri
+ *   a link it refused, or an `#error=` arrival  Ovaj link ne može da se koristi
+ *   a remembered flag and no session any more   Ovaj link ne može da se koristi
+ *
+ * The address only claims a link: whether it became the session is
+ * supabase-js's to say (src/linkCheck.ts), and only then is a password asked.
+ *
+ * The gate sits OUTSIDE the HashRouter, and that is the point of it. The
+ * redirect from a mail link puts the session in the fragment, where the router
+ * keeps its route: mounted, the router would hold `/access_token=…` as its
+ * route. So while the gate is closed there is no router at all, and none of
+ * the data providers under it is mounted either. Every way out of the gate
+ * makes the address an ordinary route first (`cleanAddress`) -- including out
+ * of "Link nije mogao da se proveri", the one screen that leaves the link in
+ * the address on purpose, for Pokušaj ponovo. Everyone else -- no arrival, or a
+ * link of another type -- goes straight through, as before.
+ */
+function ArrivalGate({ children }: { children: React.ReactNode }) {
+  const { user, loading, mustSetPassword, setPasswordFinished, linkProblem, leaveLinkProblem, signOutHere } = useAuth()
+
+  const opening = (
+    <AuthFrame>
+      <div role="status" style={authStyles.formSub}>Otvaranje linka…</div>
+    </AuthFrame>
+  )
+  // To the sign-in screen, which then takes focus to its heading.
+  const toSignIn = (leave: () => void) => () => { cleanAddress(); requestSignInFocus(); leave() }
+
+  if (linkProblem?.kind === 'checking') return opening
+
+  if (linkProblem?.kind === 'unchecked') return (
+    <LinkUnchecked
+      onRetry={() => reloadPage()}
+      // As on "Ovaj link ne može da se koristi": Dalje into a session kept
+      // from before, Nazad na prijavu without one. Either way the link leaves
+      // the address first.
+      leave={user ? 'continue' : 'back'}
+      onLeave={user ? () => { cleanAddress(); leaveLinkProblem() } : toSignIn(leaveLinkProblem)}
+    />
+  )
+
+  if (linkProblem?.kind === 'refused') {
+    if (loading) return opening
+    return (
+      <LinkProblem
+        description={linkProblem.code ? linkProblem.description : null}
+        leave={user ? 'continue' : 'back'}
+        onLeave={user ? () => { cleanAddress(); leaveLinkProblem() } : toSignIn(leaveLinkProblem)}
+      />
+    )
+  }
+
+  if (mustSetPassword) {
+    if (loading) return opening
+    if (!user) return (
+      <LinkProblem description={null} leave="back" onLeave={toSignIn(setPasswordFinished)} />
+    )
+    return (
+      <SetPassword
+        reason={mustSetPassword}
+        email={user.email || null}
+        onDone={() => { cleanAddress(); setPasswordFinished() }}
+        onSignOut={async () => {
+          cleanAddress()
+          requestSignInFocus()
+          const gone = await signOutHere()
+          if (!gone) requestSignInFocus(false)
+          return gone
+        }}
+      />
+    )
+  }
+
+  return <>{children}</>
+}
+
 function App() {
   // HashRouter: URL-ovi su oblika /#/transactions. Rade bez ikakve konfiguracije
   // servera — refresh i deep link nikad ne daju 404, i na statickom hostingu.
+  // The router sits inside ArrivalGate: see there why.
   return (
-    <HashRouter>
-      <AuthProvider>
-        <CompaniesProvider>
-          <ProjectsProvider>
-            <SystemCategoriesProvider>
-              <DataRefreshProvider>
-                <DisplayCurrencyProvider>
-                  <AppContent />
-                </DisplayCurrencyProvider>
-              </DataRefreshProvider>
-            </SystemCategoriesProvider>
-          </ProjectsProvider>
-        </CompaniesProvider>
-      </AuthProvider>
-    </HashRouter>
+    <AuthProvider>
+      <ArrivalGate>
+        <HashRouter>
+          <CompaniesProvider>
+            <ProjectsProvider>
+              <SystemCategoriesProvider>
+                <DataRefreshProvider>
+                  <DisplayCurrencyProvider>
+                    <AppContent />
+                  </DisplayCurrencyProvider>
+                </DataRefreshProvider>
+              </SystemCategoriesProvider>
+            </ProjectsProvider>
+          </CompaniesProvider>
+        </HashRouter>
+      </ArrivalGate>
+    </AuthProvider>
   )
 }
 
