@@ -32,9 +32,17 @@
 --    passes; a direct write from the browser does not. Repeating the value it
 --    already has (a screen saving the whole row) is not a change.
 --
---    The period lock (`enforce_period_lock`) still applies: marking an invoice
---    in a closed month is refused with the lock's own sentence, as every edit
---    of it is.
+--    THE PERIOD LOCK LETS THE MARK THROUGH (ruling R2). The mark is not a
+--    figure: it changes no amount, date, partner or account, and opening
+--    invoices may well sit in a closed month. So `enforce_period_lock` is
+--    replaced with its body word for word and ONE narrow exemption in front of
+--    the lock test: table `invoices`, operation UPDATE, and the row identical
+--    to the old one apart from `opening_balance`
+--    (`to_jsonb(new) - 'opening_balance' = to_jsonb(old) - 'opening_balance'`).
+--    A change of any other column in a locked month -- alone, or together with
+--    the mark -- is refused exactly as before. The function also pins
+--    `search_path = public, pg_temp` (it was `public`), as 20261129090000 did
+--    for the other definers.
 --
 -- 3. ONE TURNOVER DATE (controller's ruling R1): `sef_inbox.turnover_date`,
 --    kept by the database on insert and on every change of `ubl_xml`,
@@ -221,6 +229,79 @@ comment on function public.set_opening_balance(uuid[], boolean) is
 
 revoke all on function public.set_opening_balance(uuid[], boolean) from public, anon;
 grant execute on function public.set_opening_balance(uuid[], boolean) to authenticated;
+
+-- The baseline's body (20261008120000) word for word, with the R2 exemption
+-- after the global switch. `create or replace` keeps the owner, the grants and
+-- the four triggers that call it (invoices, passthrough, payroll_records,
+-- transactions); the exemption names `invoices` and touches no other table.
+create or replace function public.enforce_period_lock()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+declare
+  date_col text := tg_argv[0];
+  rec_new  jsonb;
+  rec_old  jsonb;
+  d_new    date;
+  d_old    date;
+  cid_new  uuid;
+  cid_old  uuid;
+  blocked  date;
+begin
+  -- Global switch. Checked first because it is the cheapest exit: when it is
+  -- off the trigger does no further work.
+  if not coalesce((select f.enabled from public.feature_flags f
+                    where f.name = 'period_lock'), true) then
+    return case when tg_op = 'DELETE' then old else new end;
+  end if;
+
+  -- 20261130090000 (ruling R2): an invoice whose ONLY change is the
+  -- opening-balance mark passes. The mark is not a figure.
+  if tg_op = 'UPDATE' and tg_table_schema = 'public' and tg_table_name = 'invoices'
+     and (to_jsonb(new) - 'opening_balance') = (to_jsonb(old) - 'opening_balance') then
+    return new;
+  end if;
+
+  if tg_op in ('INSERT', 'UPDATE') then
+    rec_new := to_jsonb(new);
+    d_new   := nullif(rec_new ->> date_col, '')::date;
+    cid_new := nullif(rec_new ->> 'company_id', '')::uuid;
+  end if;
+
+  if tg_op in ('UPDATE', 'DELETE') then
+    rec_old := to_jsonb(old);
+    d_old   := nullif(rec_old ->> date_col, '')::date;
+    cid_old := nullif(rec_old ->> 'company_id', '')::uuid;
+  end if;
+
+  -- Both old and new state are checked: this blocks writing INTO a locked
+  -- period as well as moving a row OUT of one.
+  if d_old is not null and cid_old is not null
+     and exists (select 1 from public.closed_periods cp
+                  where cp.company_id = cid_old
+                    and cp.period = date_trunc('month', d_old)::date)
+  then
+    blocked := d_old;
+  elsif d_new is not null and cid_new is not null
+     and exists (select 1 from public.closed_periods cp
+                  where cp.company_id = cid_new
+                    and cp.period = date_trunc('month', d_new)::date)
+  then
+    blocked := d_new;
+  end if;
+
+  if blocked is not null then
+    raise exception
+      'Period % is locked for this company — changes are not allowed. Unlock it in Settings and try again.',
+      to_char(blocked, 'YYYY-MM')
+      using errcode = 'check_violation';
+  end if;
+
+  return case when tg_op = 'DELETE' then old else new end;
+end;
+$function$;
 
 -- ── 3. One turnover date ──────────────────────────────────────────────────
 
@@ -606,6 +687,29 @@ begin
       raise exception '% is security definer and must not be -- rolling back', v_sig;
     end if;
   end loop;
+
+  -- The period lock: still definer and pinned, still locking, the exemption
+  -- exactly R2's, and still called by its four triggers.
+  select p.prosecdef, p.proconfig, p.prosrc into v_def, v_conf, v_src
+    from pg_proc p where p.oid = 'public.enforce_period_lock()'::regprocedure;
+  if not v_def or not ('search_path=public, pg_temp' = any (coalesce(v_conf, '{}'::text[]))) then
+    raise exception 'public.enforce_period_lock() is not security definer pinned to public, pg_temp -- rolling back';
+  end if;
+  if v_src not like '%if tg_op = ''UPDATE'' and tg_table_schema = ''public'' and tg_table_name = ''invoices''
+     and (to_jsonb(new) - ''opening_balance'') = (to_jsonb(old) - ''opening_balance'') then
+    return new;
+  end if;%' then
+    raise exception 'public.enforce_period_lock() does not carry the R2 exemption (invoices, UPDATE, only opening_balance changed) -- rolling back';
+  end if;
+  if v_src not like '%''Period % is locked for this company — changes are not allowed. Unlock it in Settings and try again.''%'
+     or v_src not like '%from public.feature_flags f%' then
+    raise exception 'public.enforce_period_lock() no longer locks as the baseline did -- rolling back';
+  end if;
+  select count(*) into v_n from pg_trigger
+   where tgfoid = 'public.enforce_period_lock()'::regprocedure and not tgisinternal and tgenabled <> 'D';
+  if v_n <> 4 then
+    raise exception 'public.enforce_period_lock() is called by % triggers, and must be by the four it was (invoices, passthrough, payroll_records, transactions) -- rolling back', v_n;
+  end if;
 
   -- The definer functions: definer, pinned, not public, not anon, asked first.
   foreach v_sig in array array['public.books_start()', 'public.set_books_start(date)',

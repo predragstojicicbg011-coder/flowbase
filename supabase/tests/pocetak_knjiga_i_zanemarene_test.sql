@@ -20,6 +20,8 @@
 --   T  purchase, pending, sent 31.10.2026 23:30 UTC (= 01.11.2026 in Belgrade)
 --   U  purchase, pending, sent 31.10.2026 22:30 UTC (= 31.10.2026 in Belgrade)
 --   M  purchase, imported to I3, delivery 01.10.2026
+-- Section 2b closes December 2025 (I1's month) for the period-lock exemption
+-- (ruling R2); section 3b drives the two pull upserts (-9130, -9131).
 
 \set ON_ERROR_STOP on
 
@@ -248,6 +250,52 @@ begin
   raise notice '2 ok';
 end $$;
 
+-- ══ 2b. Who else may write the mark; the period lock lets the mark through ══
+
+do $$
+declare a text; v_state text; v_msg text;
+begin
+  -- The service role (an edge function) and the owner write it directly.
+  a := pg_temp.pk_as(null,
+    format('update public.invoices set opening_balance = true where id = %L returning opening_balance::text', current_setting('pk.i2')),
+    'service_role');
+  assert a = '00000||true', 'service role: ' || a;
+  update public.invoices set opening_balance = false where id = current_setting('pk.i2')::uuid;
+  assert (select opening_balance from public.invoices where id = current_setting('pk.i2')::uuid) = false, 'owner write';
+
+  -- December 2025 is closed; I1 (10.12.2025) carries the mark from section 2.
+  insert into public.closed_periods (company_id, period) values (current_setting('pk.co')::uuid, '2025-12-01');
+
+  -- The mark alone passes the lock, both ways.
+  a := pg_temp.pk_as('5a7f0000-0000-4000-8000-0000000000e1', format('select public.set_opening_balance(%s, false)::text', pg_temp.pk_ids('i1')));
+  assert a = '00000||1', 'unmark in a closed month: ' || a;
+  a := pg_temp.pk_as('5a7f0000-0000-4000-8000-0000000000e1', format('select public.set_opening_balance(%s, true)::text', pg_temp.pk_ids('i1')));
+  assert a = '00000||1', 'mark in a closed month: ' || a;
+
+  -- A figure of the same invoice is still locked.
+  a := pg_temp.pk_as('5a7f0000-0000-4000-8000-0000000000e1',
+    format('update public.invoices set amount = 12500 where id = %L returning id::text', current_setting('pk.i1')));
+  assert a = '23514|Period 2025-12 is locked for this company — changes are not allowed. Unlock it in Settings and try again.|',
+    'figure in a closed month: ' || a;
+  -- And so is a figure changed together with the mark, by those who may write the mark.
+  begin
+    update public.invoices set opening_balance = false, amount = 12500 where id = current_setting('pk.i1')::uuid;
+    v_state := '00000';
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+  end;
+  assert v_state = '23514' and v_msg like 'Period 2025-12 is locked%', 'owner, mark + figure: ' || v_state || ' ' || coalesce(v_msg, '');
+  a := pg_temp.pk_as(null,
+    format('update public.invoices set opening_balance = false, note = ''PK druga izmena'' where id = %L returning id::text', current_setting('pk.i1')),
+    'service_role');
+  assert a like '23514|Period 2025-12 is locked%', 'service role, mark + note: ' || a;
+  assert (select amount = 12000 and opening_balance and note = 'PK izmena' from public.invoices where id = current_setting('pk.i1')::uuid),
+    'a refused change landed';
+
+  delete from public.closed_periods where company_id = current_setting('pk.co')::uuid;
+  raise notice '2b ok';
+end $$;
+
 -- ══ 3. One turnover date, kept by the database ═════════════════════════════
 
 do $$
@@ -287,6 +335,46 @@ begin
     format('select turnover_date::text from public.sef_inbox where id = %L', current_setting('pk.a')));
   assert a = '00000||2026-10-15', 'a member does not read it: ' || a;
   raise notice '3 ok';
+end $$;
+
+-- ══ 3b. The pulls keep it too: upserts, and the document arriving ══════════
+
+do $$
+declare a text; v_p uuid; v_s uuid;
+begin
+  -- The purchase pull, first sight and a re-read with another delivery date.
+  perform public.sef_inbox_upsert(current_setting('pk.co')::uuid,
+    '[{"invoiceId": -9130, "documentNumber": "PK-SEF-P", "deliveryDate": "2026-10-10", "sentDate": "2026-10-11T08:00:00Z", "status": "New"}]'::jsonb);
+  select id into v_p from public.sef_inbox where company_id = current_setting('pk.co')::uuid and direction = 'purchase' and sef_invoice_id = -9130;
+  assert (select turnover_date from public.sef_inbox where id = v_p) = '2026-10-10', 'purchase upsert insert';
+  perform public.sef_inbox_upsert(current_setting('pk.co')::uuid,
+    '[{"invoiceId": -9130, "documentNumber": "PK-SEF-P", "deliveryDate": "2026-10-12", "sentDate": "2026-10-11T08:00:00Z", "status": "New"}]'::jsonb);
+  assert (select turnover_date from public.sef_inbox where id = v_p) = '2026-10-12', 'purchase upsert on conflict: delivery_date';
+  perform public.sef_inbox_upsert(current_setting('pk.co')::uuid,
+    '[{"invoiceId": -9130, "documentNumber": "PK-SEF-P", "sentDate": "2026-10-11T08:00:00Z", "status": "New"}]'::jsonb);
+  assert (select turnover_date from public.sef_inbox where id = v_p) = '2026-10-11', 'purchase upsert on conflict: delivery gone';
+
+  -- The document arrives the way sef-fetch-invoice and sef-pull-sales store
+  -- it: a service-role update of ubl_xml. Then the UBL wins over a re-read.
+  a := pg_temp.pk_as(null,
+    format('update public.sef_inbox set ubl_xml = %L, ubl_fetched_at = now() where id = %L returning turnover_date::text',
+           '<Invoice><cac:Delivery><cbc:ActualDeliveryDate>2026-09-30</cbc:ActualDeliveryDate></cac:Delivery></Invoice>', v_p),
+    'service_role');
+  assert a = '00000||2026-09-30', 'ubl arrived: ' || a;
+  perform public.sef_inbox_upsert(current_setting('pk.co')::uuid,
+    '[{"invoiceId": -9130, "documentNumber": "PK-SEF-P", "deliveryDate": "2026-10-20", "sentDate": "2026-10-11T08:00:00Z", "status": "Seen"}]'::jsonb);
+  assert (select delivery_date from public.sef_inbox where id = v_p) = '2026-10-20', 'the re-read did not land';
+  assert (select turnover_date from public.sef_inbox where id = v_p) = '2026-09-30', 'a re-read beat the UBL';
+
+  -- The sales pull: delivery date, then without it the issue date (its sent_date).
+  perform public.sef_sales_upsert(current_setting('pk.co')::uuid,
+    '[{"sefInvoiceId": -9131, "documentNumber": "PK-IZL-P", "issueDate": "2026-10-05", "deliveryDate": "2026-10-04", "status": "Sent"}]'::jsonb);
+  select id into v_s from public.sef_inbox where company_id = current_setting('pk.co')::uuid and direction = 'sales' and sef_invoice_id = -9131;
+  assert (select turnover_date from public.sef_inbox where id = v_s) = '2026-10-04', 'sales upsert insert';
+  perform public.sef_sales_upsert(current_setting('pk.co')::uuid,
+    '[{"sefInvoiceId": -9131, "documentNumber": "PK-IZL-P", "issueDate": "2026-10-05", "status": "Sent"}]'::jsonb);
+  assert (select turnover_date from public.sef_inbox where id = v_s) = '2026-10-05', 'sales upsert on conflict: delivery gone';
+  raise notice '3b ok';
 end $$;
 
 -- ══ 4. Ignoring: who, when, which rows ══════════════════════════════════════
