@@ -738,6 +738,23 @@ const isAnswer = (v: unknown): v is Answer => !!v && typeof v === 'object' && 's
 /** Thrown out of a SEF call of a sales pass that would not end before the pass's deadline: the pass keeps what it has. */
 class OutOfTime extends Error {}
 
+/** SEF could not be reached at all (the fetch threw: a reset, a timeout). The message is the same plain sentence as before. */
+class SefUnreachable extends Error {}
+
+/** SEF answered, with a status that is not 2xx (401, 403 and 429 are `SefStop` before this). */
+class SefHttpError extends Error {
+  constructor(message: string, readonly httpStatus: number) { super(message) }
+}
+
+/**
+ * A failure that says nothing about the invoice itself (SEF down, a 5xx, a
+ * 408): the sales pass stops on it and asks again next time, rather than
+ * storing the invoice half-known. Anything else (another 4xx, an answer that
+ * is not a document, a document of another invoice) is the invoice's own.
+ */
+const isTransient = (e: unknown): e is SefUnreachable | SefHttpError =>
+  e instanceof SefUnreachable || (e instanceof SefHttpError && (e.httpStatus >= 500 || e.httpStatus === 408))
+
 interface CallerOptions {
   /**
    * A sales pass's clock. With it, a call (or a 429 wait) is started only
@@ -768,7 +785,7 @@ function sefCaller(deps: Deps, cred: Credentials, opts: CallerOptions = {}): Sef
       try {
         res = await deps.fetch(`${cred.base}${path}`, { method, headers: { ApiKey: cred.apiKey } })
       } catch (e) {
-        throw new Error(`SEF nije dostupan: ${errText(e)}`)
+        throw new SefUnreachable(`SEF nije dostupan: ${errText(e)}`)
       }
       if (res.status === 401) throw new SefStop(SEF_KEY_REJECTED, 401)
       // The purchase sentence names received invoices; an issued-invoice call gets sef-pull-sales' own.
@@ -813,7 +830,7 @@ async function fetchPurchaseDocument(sef: (path: string) => Promise<SefResponse>
  */
 async function fetchSalesDocument(sef: Sef, id: number | string): Promise<string> {
   const res = await sef(`/sales-invoice/xml?invoiceId=${id}`)
-  if (!res.ok) throw new Error(`SEF je odgovorio ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`)
+  if (!res.ok) throw new SefHttpError(`SEF je odgovorio ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`, res.status)
   const xml = await res.text()
   if (!xml.trimStart().startsWith('<') || !(xml.includes('<Invoice') || xml.includes('<CreditNote'))) {
     throw new Error('SEF nije vratio dokument fakture. Ništa nije sačuvano; pokušajte ponovo.')
@@ -1067,8 +1084,11 @@ async function pull(body: Payload, asCaller: any, deps: Deps, url: string, servi
 //   5. The fenced cursor write: the ids not reached go back to `pending_ids`;
 //      when none is left, `month_done` moves to this month.
 // A failure anywhere before 5 writes nothing and releases the lease, as on the
-// purchase side; a pass that stopped for time, or on a SEF refusal in step 3,
-// keeps what it fetched.
+// purchase side; a pass that stopped for time, on a SEF refusal in step 3, or
+// on a transient SEF failure in step 3 (unreachable, 5xx, 408: that invoice
+// goes back to the front of `pending_ids`), keeps what it fetched. An
+// invoice's own failure (another 4xx, not a document, another invoice's
+// document) stores it half-known and the pass goes on.
 
 interface SalesPassContext {
   deps: Deps
@@ -1123,7 +1143,11 @@ async function salesPass(c: SalesPassContext): Promise<Answer> {
         }
         const ids = readSalesIds(await res.json().catch(() => null))
         if (ids === null) return release(`SEF nije vratio spisak faktura. ${notWritten}`, 502, { month: monthKey })
-        for (const id of ids) if (!listedStatus.has(id)) listedStatus.set(id, status)
+        // An id listed under more than one status: a voided one (listed last)
+        // wins, since an invoice that was stornoed may still sit in an older list.
+        for (const id of ids) {
+          if (!listedStatus.has(id) || (SALES_VOIDED_STATUSES as readonly string[]).includes(status)) listedStatus.set(id, status)
+        }
       }
     } catch (e) {
       if (e instanceof OutOfTime) {
@@ -1160,12 +1184,15 @@ async function salesPass(c: SalesPassContext): Promise<Answer> {
   const halfKnown: Record<string, unknown>[] = []
   const failures: { sef_invoice_id: number; error: string }[] = []
   const finished = new Set<number>()
-  let stopped: SefStop | null = null
+  // A stop: a SEF refusal (`SefStop`), or a transient failure, which names the
+  // invoice it stopped at.
+  let stopped: { message: string; httpStatus: number } | null = null
+  let stoppedAt: number | null = null
   for (const id of pending.slice(0, MAX_NEW_SALES_PER_CALL)) {
     let status: string | null = listedStatus.get(id) ?? null
     try {
       const sres = await sef(`/sales-invoice?invoiceId=${id}`)
-      if (!sres.ok) throw new Error(`SEF je odgovorio ${sres.status} na pitanje o statusu.`)
+      if (!sres.ok) throw new SefHttpError(`SEF je odgovorio ${sres.status} na pitanje o statusu.`, sres.status)
       const said = await sres.json().catch(() => null)
       status = readSalesStatus(said)?.status ?? status
       const xml = await fetchSalesDocument(sef, id)
@@ -1173,14 +1200,27 @@ async function salesPass(c: SalesPassContext): Promise<Answer> {
     } catch (e) {
       if (e instanceof OutOfTime) break
       if (e instanceof SefStop) { stopped = e; break }
-      // Never dropped: the row lands with what is known, and an archive row
-      // without its document is fetched again when the archive is refreshed.
+      if (isTransient(e)) {
+        // SEF down or failing, not this invoice: stop here, keep what was
+        // fetched, and ask about this one first next time.
+        const cause = /[.!?]$/.test(e.message) ? e.message : `${e.message}.`
+        stopped = {
+          message: `${cause} Faktura ${id} nije preuzeta; ono što je preuzeto pre nje je sačuvano, a sledeći klik nastavlja od nje.`,
+          httpStatus: e instanceof SefHttpError && e.httpStatus === 503 ? 503 : 502,
+        }
+        stoppedAt = id
+        break
+      }
+      // The invoice's own failure. Never dropped: the row lands with what is
+      // known, and an archive row without its document is fetched again when
+      // the archive is refreshed.
       halfKnown.push({ sef_invoice_id: id, sef_status: status })
       failures.push({ sef_invoice_id: id, error: errText(e) })
     }
     finished.add(id)
   }
-  const remaining = pending.filter(id => !finished.has(id))
+  const notReached = pending.filter(id => !finished.has(id) && id !== stoppedAt)
+  const remaining = stoppedAt !== null ? [stoppedAt, ...notReached] : notReached
   const rows = [...refreshRows, ...fetched, ...halfKnown]
 
   // ── 4. Into the archive, then linked to the opening balance ─────────────
@@ -1220,9 +1260,9 @@ async function salesPass(c: SalesPassContext): Promise<Answer> {
     refreshed: (run.refreshed ?? 0) + counts.refreshed,
     skipped_in_inbox: (run.skipped_in_inbox ?? 0) + counts.skipped_in_inbox,
   }
-  const stopMessage = stopped
-    ? `${stopped.message} Ono što je preuzeto pre toga je sačuvano; sledeći klik nastavlja.`
-    : null
+  const stopMessage = stopped === null ? null
+    : stoppedAt !== null ? stopped.message
+    : `${stopped.message} Ono što je preuzeto pre toga je sačuvano; sledeći klik nastavlja.`
   const { data: wrote, error: cursorErr } = await endPass({
     ...(monthDone ? { month_done: firstOfMonth(month.from) } : {}),
     pending_ids: remaining, ...totals, running_until: null, last_error: stopMessage,

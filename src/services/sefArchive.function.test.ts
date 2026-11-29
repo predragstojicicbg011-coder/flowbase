@@ -1325,26 +1325,90 @@ describe('pull, issued invoices', () => {
     expect(down.body.error).toBe('SEF je odgovorio 500: down. Mesec 01.2026 nije upisan; sledeći klik ga čita ponovo.')
   })
 
-  it('an invoice SEF will not give is kept with what is known, reported, and the month goes on', async () => {
+  it('an invoice that is itself the problem (a 4xx, not a document, another invoice) is kept half-known, reported, and the month goes on', async () => {
     const r = await callFunction(pull('sales'), {
       sef: salesSef({
-        lists: { Sent: [601, 602, 603, 604] },
-        special: url => (url.endsWith('xml?invoiceId=602') ? { status: 500, text: 'oops' }
-          : url.endsWith('/sales-invoice?invoiceId=603') ? { status: 500, text: 'oops' }
-          : url.endsWith('xml?invoiceId=604') ? { text: salesDocument(999) } : undefined),
+        lists: { Sent: [601, 602, 603, 604, 605] },
+        special: url => (url.endsWith('xml?invoiceId=602') ? { status: 404, text: 'nema' }
+          : url.endsWith('/sales-invoice?invoiceId=603') ? { status: 400, text: 'los zahtev' }
+          : url.endsWith('xml?invoiceId=604') ? { text: salesDocument(999) }
+          : url.endsWith('xml?invoiceId=605') ? { text: '<html>WAF</html>' } : undefined),
       }),
     })
     expect(r.status).toBe(200)
     expect(r.body.failures).toEqual([
-      { sef_invoice_id: 602, error: 'SEF je odgovorio 500: oops' },
-      { sef_invoice_id: 603, error: 'SEF je odgovorio 500 na pitanje o statusu.' },
+      { sef_invoice_id: 602, error: 'SEF je odgovorio 404: nema' },
+      { sef_invoice_id: 603, error: 'SEF je odgovorio 400 na pitanje o statusu.' },
       { sef_invoice_id: 604, error: 'SEF je vratio dokument fakture 999, a ne 604. Ništa nije sačuvano.' },
+      { sef_invoice_id: 605, error: 'SEF nije vratio dokument fakture. Ništa nije sačuvano; pokušajte ponovo.' },
     ])
-    expect(r.body).toMatchObject({ fetched: 1, failed: 3, remaining: 0, inserted: 4 })
-    expect(r.body.message).toBe('Izlazne fakture za 01.2026: novih 4, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Dokument sa SEF-a nije preuzet za 3, pa su u arhivi samo sa brojem i statusom; ponovo se traži kad se arhiva sledeći put osveži. Sledeći prolaz čita 02.2026.')
+    expect(r.body).toMatchObject({ fetched: 1, failed: 4, remaining: 0, inserted: 5 })
+    expect(r.body.message).toBe('Izlazne fakture za 01.2026: novih 5, osveženih 0, već u sandučetu 0. Povezano sa početnim stanjem: 0; predloga za potvrdu: 0. Dokument sa SEF-a nije preuzet za 4, pa su u arhivi samo sa brojem i statusom; ponovo se traži kad se arhiva sledeći put osveži. Sledeći prolaz čita 02.2026.')
     expect(salesArchive(r).find(a => a.sef_invoice_id === 602)).toEqual(expect.objectContaining({ sef_status: 'Sent' }))
     expect(salesArchive(r).find(a => a.sef_invoice_id === 602).ubl_fetched_at).toBeUndefined()
     expect(r.world.runs[0]).toMatchObject({ month_done: '2026-01-01', pending_ids: [] })
+  })
+
+  it('I1: SEF failing (a 503 on the status call) stops the pass: what was fetched is kept, that invoice goes back first in pending_ids', async () => {
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601, 602, 603] }, special: url => (url.endsWith('/sales-invoice?invoiceId=602') ? { status: 503, text: 'busy' } : undefined) }),
+    })
+    expect(r.status).toBe(503)
+    expect(r.body.error).toBe('SEF je odgovorio 503 na pitanje o statusu. Faktura 602 nije preuzeta; ono što je preuzeto pre nje je sačuvano, a sledeći klik nastavlja od nje.')
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([601, 602])
+    expect(salesArchive(r).map(a => a.sef_invoice_id)).toEqual([601])
+    expect(r.body).toMatchObject({ fetched: 1, failed: 0, failures: [], remaining: 2, done: false, cursor_kept: true })
+    expect(r.world.runs[0]).toMatchObject({ month_done: null, pending_ids: [602, 603], running_until: null, last_error: r.body.error })
+  })
+
+  it('I1: a 5xx or a 408 on the document stops the pass the same way (502)', async () => {
+    for (const [status, text] of [[500, 'busy'], [408, 'timeout']] as [number, string][]) {
+      const r = await callFunction(pull('sales'), {
+        sef: salesSef({ lists: { Sent: [601, 602] }, special: url => (url.endsWith('xml?invoiceId=601') ? { status, text } : undefined) }),
+      })
+      expect(r.status).toBe(502)
+      expect(r.body.error).toBe(`SEF je odgovorio ${status}: ${text}. Faktura 601 nije preuzeta; ono što je preuzeto pre nje je sačuvano, a sledeći klik nastavlja od nje.`)
+      expect(salesArchive(r)).toEqual([])
+      expect(r.world.runs[0]).toMatchObject({ month_done: null, pending_ids: [601, 602], running_until: null })
+    }
+  })
+
+  it('I1: an invoice whose document call times out after its status was read stays pending, not half-known', async () => {
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601, 602, 603] }, special: url => (url.endsWith('xml?invoiceId=602') ? { throws: 'The operation was aborted due to timeout' } : undefined) }),
+    })
+    expect(r.status).toBe(502)
+    expect(r.body.error).toBe('SEF nije dostupan: The operation was aborted due to timeout. Faktura 602 nije preuzeta; ono što je preuzeto pre nje je sačuvano, a sledeći klik nastavlja od nje.')
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([601, 602])
+    expect(salesArchive(r).map(a => a.sef_invoice_id)).toEqual([601])
+    expect(r.world.runs[0]).toMatchObject({ pending_ids: [602, 603], month_done: null, running_until: null })
+  })
+
+  it('M2: on a resumed pass a status call SEF cannot answer stops the pass; no half-known row with no status', async () => {
+    const runs = [salesRun({ pending_ids: [1041, 1042] })]
+    const r = await callFunction(pull('sales'), { runs, sef: salesSef({ lists: {}, special: url => (url.endsWith('invoiceId=1041') ? { throws: 'connection reset' } : undefined) }) })
+    expect(r.status).toBe(502)
+    expect(listCalls(r)).toEqual([])
+    expect(r.rpcCalls.map(c => c.name)).not.toContain('sef_archive_upsert')
+    expect(salesArchive(r)).toEqual([])
+    expect(r.world.runs[0]).toMatchObject({ pending_ids: [1041, 1042], month_done: null, running_until: null, last_error: r.body.error })
+  })
+
+  it('M1: an id listed under an issued status and a voided one takes the voided one', async () => {
+    const archive = [{ company_id: COMPANY, direction: 'sales', sef_invoice_id: 701, sef_status: 'Sent', ubl_fetched_at: '2026-11-28T10:00:00Z' }]
+    const r = await callFunction(pull('sales'), {
+      archive,
+      sef: salesSef({
+        lists: { Sent: [701, 702], Paid: [703], Storno: [701], Cancelled: [702, 703] },
+        // 702's own status call is refused as a bad request: it lands half-known, with the list's status.
+        special: url => (url.endsWith('/sales-invoice?invoiceId=702') ? { status: 400, text: 'x' } : undefined),
+      }),
+    })
+    const rows = r.rpcCalls.find(c => c.name === 'sef_archive_upsert')!.args.p_rows
+    expect(rows[0]).toEqual({ sef_invoice_id: 701, sef_status: 'Storno' })
+    expect(statusCalls(r).map(c => idOf(c.url))).toEqual([702, 703]) // the order the ids were first listed in
+    expect(salesArchive(r).find(a => a.sef_invoice_id === 701).sef_status).toBe('Storno')
+    expect(salesArchive(r).find(a => a.sef_invoice_id === 702).sef_status).toBe('Cancelled')
   })
 
   it('a pass that lost its lease writes neither the cursor nor pending_ids', async () => {
@@ -1615,5 +1679,21 @@ describe('each guard is what a test above depends on', () => {
       duringLink: w => { w.runs[0].running_until = new Date(T0 + 999_000).toISOString() },
     }, h)
     expect(r.world.runs[0].pending_ids).toEqual([])
+  })
+
+  it('I1: without the transient check a 503 stores the invoice half-known and the pass goes on', async () => {
+    const h = mutant([['if (isTransient(e)) {', 'if (false) {']])
+    const r = await callFunction(pull('sales'), {
+      sef: salesSef({ lists: { Sent: [601, 602] }, special: url => (url.endsWith('/sales-invoice?invoiceId=601') ? { status: 503 } : undefined) }),
+    }, h)
+    expect(r.status).toBe(200)
+    expect(r.world.runs[0].pending_ids).toEqual([])
+  })
+
+  it('M1: without the voided preference the first list wins', async () => {
+    const h = mutant([[' || (SALES_VOIDED_STATUSES as readonly string[]).includes(status)', '']])
+    const archive = [{ company_id: COMPANY, direction: 'sales', sef_invoice_id: 701, sef_status: 'Sent', ubl_fetched_at: '2026-11-28T10:00:00Z' }]
+    const r = await callFunction(pull('sales'), { archive, sef: salesSef({ lists: { Sent: [701], Storno: [701] } }) }, h)
+    expect(r.rpcCalls.find(c => c.name === 'sef_archive_upsert')!.args.p_rows[0].sef_status).toBe('Sent')
   })
 })
