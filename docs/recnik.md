@@ -125,6 +125,13 @@ fajl.
 | SEF status (column) | Status na SEF-u |
 | Fetch the PDF from SEF (button tooltip) / Show the PDF | Preuzmi PDF sa SEF-a / Prikaži PDF |
 | Fetching would mark it Seen (confirm) | SEF će ovu fakturu označiti kao viđenu. Nastaviti? |
+| Turnover before books start (mark on an inbox row) | Promet pre 01.11.2026 |
+| Ignore (an inbox row; not the same as Odbij) | Zanemari |
+| Ignore all (inbox header) | Zanemari sve sa prometom pre 01.11.2026 |
+| Ignored (inbox tab) / ignored (one invoice) | Zanemarene / zanemarena |
+| Put back (an ignored row) | Vrati |
+| Proposal from the opening balance (inbox row) | Predlog: faktura F-1 iz početnog stanja |
+| Link with the opening balance (inbox button) | Poveži sa početnim stanjem |
 
 ## Klasifikacija
 

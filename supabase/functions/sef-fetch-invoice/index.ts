@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { stateRefusal } from './stateRefusal.ts'
 
 // ─── The one call that marks an invoice Seen ────────────────────────────────
 //
@@ -187,10 +188,10 @@ Deno.serve(async (req) => {
   // A declined invoice must stay `New` in SEF, which is the promise the whole
   // feature rests on — the owner's accounting firm reads the same inbox. There
   // is no reason to fetch a document for a bill he has already said he does
-  // not want, and doing it once spends that status for good.
-  if (row.state === 'dismissed') {
-    return json({ error: 'That invoice was declined. Put it back in the queue first if you mean to book it.' }, 409)
-  }
+  // not want, and doing it once spends that status for good. An ignored row
+  // (turnover before books start) is refused the same way (R3).
+  const refused = stateRefusal(row.state)
+  if (refused) return json({ error: refused.error }, refused.status)
 
   const doc = await fetchDocument(supabase, row.sef_invoice_id)
   if (doc instanceof Response) return doc

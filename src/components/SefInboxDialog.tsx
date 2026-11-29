@@ -34,6 +34,12 @@ import {
 } from '../services/sef/creditInterestLink'
 import SefCreditLinkChooser from './SefCreditLinkChooser'
 import { fmtDate, fmtAmount } from './sefFormat'
+import { loadBooksStart } from '../services/sef/archiveClient'
+import { linkInvoiceToSef } from '../services/sef/invoiceDocuments'
+import {
+  isBeforeBooks, markLabel, ignoreAllLabel, confirmIgnoreAll, ignoredLine, ignoredFlag, proposalLine, linkedLine,
+  ignoreRows, unignoreRows, loadOpeningProposals, BEFORE_BOOKS_TEXT, type OpeningCandidate,
+} from '../services/sef/beforeBooks'
 
 // The inbox of invoices SEF has sent us.
 //
@@ -50,7 +56,7 @@ interface Props {
   onImported: () => void
 }
 
-type State = 'pending' | 'imported' | 'dismissed' | 'linked'
+type State = 'pending' | 'imported' | 'dismissed' | 'linked' | 'ignored'
 type Filter = State | 'all'
 
 interface SefRow {
@@ -88,6 +94,11 @@ interface SefRow {
   /** Set while the row is linked to a credit instalment (state `linked`). */
   credit_installment_id?: string | null
   linked_at?: string | null
+  /** The turnover date the database keeps (R1); compared with books start, never recomputed here. */
+  turnover_date?: string | null
+  /** Set while the row is ignored (state `ignored`): its turnover predates books start. */
+  ignored_at?: string | null
+  ignored_reason?: string | null
 }
 
 /** A decision on SEF waiting for its confirmation. */
@@ -128,7 +139,7 @@ const INBOX_COLUMNS = [
   'delivery_date', 'due_date', 'sent_date', 'sef_status', 'state',
   'dismiss_reason', 'dismissed_at', 'imported_at', 'ubl_fetched_at', 'pdf_path', 'pdf_kind', 'pdf_note',
   'sef_decision', 'sef_decision_comment', 'sef_decided_at', 'sef_decided_by_name',
-  'company_id', 'credit_installment_id', 'linked_at',
+  'company_id', 'credit_installment_id', 'linked_at', 'turnover_date', 'ignored_at', 'ignored_reason',
 ].join(', ')
 
 const LEDGER_COLUMNS = [
@@ -185,6 +196,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'pending', label: 'Na čekanju' },
   { key: 'imported', label: 'Proknjižene' },
   { key: 'dismissed', label: 'Odbijene' },
+  { key: 'ignored', label: BEFORE_BOOKS_TEXT.ignoredTab },
   { key: 'linked', label: 'Vezane za kredite' },
   { key: 'all', label: 'Sve' },
 ]
@@ -193,6 +205,7 @@ const EMPTY_TEXT: Record<Filter, string> = {
   pending: 'Ništa ne čeka. Nove fakture se pojavljuju ovde posle sledećeg povlačenja.',
   imported: 'Još ništa nije proknjiženo iz SEF-a.',
   dismissed: 'Nijedna faktura nije odbijena.',
+  ignored: BEFORE_BOOKS_TEXT.ignoredEmpty,
   linked: 'Nijedna faktura još nije povezana sa ratom kredita.',
   all: 'Sanduče je prazno.',
 }
@@ -237,6 +250,13 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
   // a day that could not be read keeps its reason.
   const [dayRates, setDayRates] = useState<Map<string, DayRates | { problem: string }>>(new Map())
   const ratesAsked = useRef(new Set<string>())
+  // Books start (Podešavanja → SEF). Without it nothing is marked and nothing
+  // can be ignored. Read through the function: `job_config` is not readable here.
+  const [booksStart, setBooksStart] = useState<string | null>(null)
+  // Opening-balance invoices that may be a marked waiting row, asked again after every load.
+  const [proposals, setProposals] = useState<Map<string, OpeningCandidate[]>>(new Map())
+  const [proposalProblem, setProposalProblem] = useState('')
+  const [loadEpoch, setLoadEpoch] = useState(0)
 
   // State is asynchronous and a double click arrives faster than a render, so
   // the guard is a ref. What a second click would cost is a SEF call and a
@@ -256,7 +276,7 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     const problems: string[] = []
     const today = new Date().toLocaleDateString('en-CA')
 
-    const [inbox, ledgerRows, partnerRows, companyRows, scriptRows, complete, failed, floor, decisionsOn, attachmentRows, instalmentRows] = await Promise.all([
+    const [inbox, ledgerRows, partnerRows, companyRows, scriptRows, complete, failed, floor, decisionsOn, attachmentRows, instalmentRows, start] = await Promise.all([
       // Paged, because PostgREST caps a response at 1000 rows and says nothing.
       // `nullsFirst: false` because a descending sort otherwise puts undated
       // rows above everything that has a date.
@@ -336,6 +356,9 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
         .catch((e: any) => { problems.push(`Could not read the invoices' attachments: ${e?.message || e}`); return [] as SefAttachmentRow[] }),
       loadInstalmentCandidates(supabase)
         .catch((e: any) => { problems.push(`Krediti nisu mogli da se pročitaju, pa fakture ne mogu da se povežu sa ratom: ${e?.message || e}`); return [] as InstalmentCandidate[] }),
+      // Unread is unset: nothing is marked, which hides nothing.
+      loadBooksStart(supabase as any)
+        .catch((e: any) => { problems.push(`${e?.message || e} Fakture sa prometom pre početka knjiga zato nisu označene.`); return null }),
     ])
 
     if (!mounted.current) return
@@ -354,6 +377,8 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     setDecisionsEnabled(decisionsOn)
     setAttachments(attachmentsByInbox(attachmentRows))
     setInstalments(instalmentRows)
+    setBooksStart(start)
+    setLoadEpoch(n => n + 1)
     setError(problems.join(' '))
     setLoading(false)
   }, [])
@@ -421,10 +446,36 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
   }
 
   const counts = useMemo(() => {
-    const c: Record<Filter, number> = { pending: 0, imported: 0, dismissed: 0, linked: 0, all: rows.length }
-    rows.forEach(r => { c[r.state] += 1 })
+    const c: Record<Filter, number> = { pending: 0, imported: 0, dismissed: 0, ignored: 0, linked: 0, all: rows.length }
+    // An ignored row counts only under its own tab, never as waiting.
+    rows.forEach(r => { if (r.state in c) c[r.state] += 1 })
     return c
   }, [rows])
+
+  // Waiting rows whose turnover predates books start: marked, and ignorable.
+  const marked = useMemo(
+    () => rows.filter(r => r.state === 'pending' && isBeforeBooks(r, booksStart)), [rows, booksStart])
+  const markedKey = marked.map(r => r.id).join(',')
+
+  // Proposals only for the people who can link one (sef_inbox_mark_imported is
+  // theirs); asked again after every load, because a link takes the invoice.
+  useEffect(() => {
+    if (!keepsBooks || !booksStart || marked.length === 0) {
+      setProposals(prev => (prev.size ? new Map() : prev)); setProposalProblem('')
+      return
+    }
+    let live = true
+    loadOpeningProposals(supabase, marked.map(r => ({
+      rowId: r.id, companyId: r.company_id, direction: 'purchase' as const,
+      vatNumber: r.supplier_vat_number, number: r.document_number, documentType: r.document_type,
+      amount: r.amount, currency: r.currency,
+    }))).then(a => {
+      if (!live || !mounted.current) return
+      setProposals(a.byRow); setProposalProblem(a.problem || '')
+    })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markedKey, booksStart, keepsBooks, loadEpoch])
 
   // New invoices (still New on SEF) first, the rest in the order they came
   // (newest sent first). The sort is stable, so within each group it holds.
@@ -566,6 +617,49 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     } catch (e) {
       setRowError({ id: row.id, text: e instanceof Error ? e.message : String(e) })
     }
+  })
+
+  // ── Turnover before books start: ignore, ignore all, put back, link ──
+
+  const ignoreOne = (row: SefRow) => exclusive(async () => {
+    setError(''); setNotice(''); setRowError(null); setRowNotice(null)
+    const r = await ignoreRows(supabase, [row.id])
+    if (!r.ok) { setRowError({ id: row.id, text: r.message }); return }
+    await load()
+    if (mounted.current) setNotice(ignoredLine(r.n))
+  })
+
+  const ignoreAll = () => exclusive(async () => {
+    if (!booksStart || marked.length === 0) return
+    setError(''); setNotice(''); setRowError(null); setRowNotice(null)
+    if (!window.confirm(confirmIgnoreAll(marked.length, booksStart))) return
+    const r = await ignoreRows(supabase, marked.map(m => m.id))
+    if (!r.ok) { setError(r.message); return }
+    await load()
+    if (mounted.current) setNotice(ignoredLine(r.n))
+  })
+
+  const unignore = (row: SefRow) => exclusive(async () => {
+    setError(''); setNotice(''); setRowError(null); setRowNotice(null)
+    const r = await unignoreRows(supabase, [row.id])
+    if (!r.ok) { setRowError({ id: row.id, text: r.message }); return }
+    await load()
+    if (mounted.current) setNotice(r.n > 0 ? BEFORE_BOOKS_TEXT.restored : BEFORE_BOOKS_TEXT.noneRestored)
+  })
+
+  /** Links a waiting row to an opening-balance invoice through the existing manual link; nothing is booked. */
+  const linkOpening = (row: SefRow, c: OpeningCandidate) => exclusive(async () => {
+    setError(''); setNotice(''); setRowError(null); setRowNotice(null)
+    try {
+      await linkInvoiceToSef(supabase, row.id, c.invoiceId)
+    } catch (e) {
+      setRowError({ id: row.id, text: e instanceof Error ? e.message : String(e) })
+      return
+    }
+    await load()
+    if (!mounted.current) return
+    setNotice(linkedLine(c.number))
+    onImported()
   })
 
   const restore = (row: SefRow) => exclusive(async () => {
@@ -953,8 +1047,12 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     const opened = !!row.ubl_fetched_at
     const rowAttachments = attachments.get(row.id) || []
     // What the row allows, narrowed by what SEF's own status already settles
-    // (decided in the SEF portal, or withdrawn by the supplier).
-    const allowed = decisionActions(row)
+    // (decided in the SEF portal, or withdrawn by the supplier). An ignored row
+    // allows nothing on SEF: ignoring means it affects nothing.
+    const ignored = row.state === 'ignored'
+    const beforeBooks = row.state === 'pending' && isBeforeBooks(row, booksStart)
+    const rowProposals = beforeBooks && keepsBooks ? proposals.get(row.id) || [] : []
+    const allowed = ignored ? { accept: false, reject: false } : decisionActions(row)
     const acceptRefusal = sefDecisionGuard(row, true)
     const rejectRefusal = sefDecisionGuard(row, false)
     const sefActions = { accept: allowed.accept && !acceptRefusal, reject: allowed.reject && !rejectRefusal }
@@ -974,6 +1072,9 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
             <div style={s.supplierLine}>
               <span style={s.supplier}>{row.supplier_name || 'Nepoznat dobavljač'}</span>
               {statusWord && <span data-sef-status style={{ ...s.badge, ...statusColors }}>{statusWord}</span>}
+              {beforeBooks && booksStart && (
+                <span data-before-books style={{ ...s.badge, background: DIALOG.amberFill, color: DIALOG.amber }}>{markLabel(booksStart)}</span>
+              )}
               {isCreditNote(row) && <span style={{ ...s.badge, background: DIALOG.blueFill, color: DIALOG.blue }}>Knjižno odobrenje</span>}
               {/prepayment/i.test(row.document_type || '') && <span style={{ ...s.badge, background: DIALOG.amberFill, color: DIALOG.amber }}>Avansni račun</span>}
               {outsideBadge && (
@@ -1033,6 +1134,23 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
             Odbijena{row.dismissed_at ? ` ${fmtDate(belgradeDay(row.dismissed_at))}` : ''}: {row.dismiss_reason}
           </div>
         )}
+        {ignored && (
+          <div data-ignored-flag style={{ ...s.flag, color: DIALOG.dim, background: DIALOG.raised }}>
+            {ignoredFlag(belgradeDay(row.ignored_at), row.ignored_reason)}
+          </div>
+        )}
+        {rowProposals.map(c => (
+          <div key={c.invoiceId} data-proposal={c.invoiceId}
+            style={{ ...s.flag, color: DIALOG.blue, background: DIALOG.blueFill, display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {proposalLine(c.number)}
+              <span style={{ color: DIALOG.dim }}> · {fmtDate(c.date)} · {fmtAmount(c.amount, c.currency)}</span>
+            </span>
+            <button style={{ ...s.btnGhost, opacity: busy ? 0.5 : 1 }} disabled={busy}
+              title={BEFORE_BOOKS_TEXT.linkTitle}
+              onClick={() => linkOpening(row, c)}>{BEFORE_BOOKS_TEXT.link}</button>
+          </div>
+        ))}
         {row.state === 'linked' && (
           <div style={{ ...s.flag, color: DIALOG.blue, background: DIALOG.blueFill }}>
             {linkedTo
@@ -1187,14 +1305,22 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
                 )}
                 <button style={s.btnGhost} disabled={busy}
                   onClick={() => { setDeclining(row); setDeciding(null); setLinking(null); setReason(''); setError(''); setNotice(''); setRowError(null) }}>Odbij</button>
+                {keepsBooks && beforeBooks && (
+                  <button style={s.btnGhost} disabled={busy} title={BEFORE_BOOKS_TEXT.ignoreTitle}
+                    onClick={() => ignoreOne(row)}>{BEFORE_BOOKS_TEXT.ignore}</button>
+                )}
               </>
+            )}
+            {ignored && keepsBooks && (
+              <button style={s.btnGhost} disabled={busy} title={BEFORE_BOOKS_TEXT.restoreTitle}
+                onClick={() => unignore(row)}>{BEFORE_BOOKS_TEXT.restore}</button>
             )}
             {row.state === 'linked' && (
               <button style={s.btnGhost} disabled={busy}
                 title='Vraća fakturu u red; u knjigama se ništa ne menja'
                 onClick={() => restore(row)}>Odveži</button>
             )}
-            {row.state !== 'pending' && row.state !== 'linked' && (
+            {row.state !== 'pending' && row.state !== 'linked' && !ignored && (
               <button style={s.btnGhost} disabled={busy} onClick={() => restore(row)}>Vrati u red</button>
             )}
             {/* Only an opened row can have a PDF: it is kept at that one fetch.
@@ -1217,14 +1343,14 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
                 Prilozi ({rowAttachments.length})
               </button>
             )}
-            {keepsBooks && offersRefetchPdf(row) && (
+            {keepsBooks && !ignored && offersRefetchPdf(row) && (
               <button style={{ ...s.btnGhost, opacity: busy ? 0.5 : 1 }} disabled={busy}
                 title='Ponovo preuzima dokument sa SEF-a samo radi PDF-a računa. Faktura je na SEF-u već pregledana, pa se njen status ne menja.'
                 onClick={() => refetchInvoicePdf(row)}>Preuzmi račun sa SEF-a</button>
             )}
           </div>
         )}
-        {keepsBooks && offersRefetchPdf(row) && declining?.id !== row.id && deciding?.row.id !== row.id && linking?.id !== row.id && (
+        {keepsBooks && !ignored && offersRefetchPdf(row) && declining?.id !== row.id && deciding?.row.id !== row.id && linking?.id !== row.id && (
           <div style={s.hint}>
             Sačuvan je PDF koji je dobavljač priložio (npr. otpremnica), ne račun. „Preuzmi račun sa SEF-a“ ga zamenjuje SEF-ovim prikazom računa; status na SEF-u se ne menja.
           </div>
@@ -1294,6 +1420,19 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
             {prefetch && prefetch.done >= prefetch.total && prefetch.failed > 0 && (
               <div style={{ ...s.banner, background: DIALOG.amberFill, borderColor: DIALOG.amber, color: DIALOG.amber }}>
                 Za {prefetch.failed} {plural(prefetch.failed, 'fakturu', 'fakture', 'faktura')} PDF nije preuzet: {prefetch.reason}
+              </div>
+            )}
+
+            {proposalProblem && (
+              <div style={{ ...s.banner, background: DIALOG.amberFill, borderColor: DIALOG.amber, color: DIALOG.amber }}>{proposalProblem}</div>
+            )}
+            {!loading && !inboxFailed && keepsBooks && booksStart && marked.length > 0 && (
+              <div data-before-books-bar style={s.beforeBar}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  Na čekanju: {marked.length} {plural(marked.length, 'faktura', 'fakture', 'faktura')} sa prometom pre početka knjiga.
+                </span>
+                <button style={{ ...s.btnGhost, opacity: busy ? 0.5 : 1 }} disabled={busy}
+                  onClick={ignoreAll}>{ignoreAllLabel(booksStart)}</button>
               </div>
             )}
 
@@ -1370,7 +1509,8 @@ const s: Record<string, React.CSSProperties> = {
   body: { padding: '1.25rem 1.5rem 1.5rem', overflowY: 'auto', flex: 1, background: DIALOG.panel },
   strip: { display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '12px 14px', border: '0.5px solid', borderRadius: '10px', background: DIALOG.raised, marginBottom: '12px' },
   banner: { fontSize: '12px', lineHeight: 1.5, border: '0.5px solid', borderRadius: '8px', padding: '10px 14px', marginBottom: '12px' },
-  chips: { display: 'flex', gap: '6px', marginBottom: '14px' },
+  chips: { display: 'flex', gap: '6px', marginBottom: '14px', flexWrap: 'wrap' },
+  beforeBar: { display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px', color: DIALOG.amber, background: DIALOG.amberFill, border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '8px 12px', marginBottom: '12px' },
   chip: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', fontWeight: 500, padding: '5px 12px', borderRadius: '20px', border: '1px solid', cursor: 'pointer' },
   empty: { fontSize: '13px', color: DIALOG.dim, textAlign: 'center', padding: '36px 0' },
   row: { border: '0.5px solid ' + DIALOG.border, borderRadius: '10px', background: DIALOG.raised, padding: '12px 14px', marginBottom: '10px' },
