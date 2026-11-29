@@ -314,3 +314,13 @@ fajl.
 | Sign out (button) | Odjavi se |
 | Try again (button) | Pokušaj ponovo |
 | Invitation / invited | Poziv / pozvani ste |
+| NBS account register (public search of companies' accounts) | Jedinstveni registar računa NBS (kratko: registar NBS) |
+| Add new partner (option at the end of a partner list) | Dodaj novog partnera (uz pretragu NBS) |
+| Download accounts from the NBS register (all partners, button) | Preuzmi račune iz registra NBS |
+| Stop (a running job) / stopping | Zaustavi / Zaustavlja se… |
+| Processed n of N partners | Obrađeno n od N partnera |
+| Partners with new accounts | Partnera sa novim računima |
+| Not found in the register | Nisu pronađeni u registru NBS |
+| Foreign partners — skipped | Strani partneri — preskočeni |
+| Data does not match the NBS register | Podaci se ne slažu sa registrom NBS |
+| Primary account (★) | Glavni račun |

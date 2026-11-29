@@ -1,13 +1,19 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
 import { DIALOG } from './dialogTheme'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { DOCUMENT_CURRENCIES } from '../services/bookAmounts'
+import { formatAccount } from '../services/bankCodes'
+import { sameAccountNumber } from '../services/partnerAccountChoice'
+import { functionErrorMessage } from '../services/registerAccounts'
 
 interface Props {
   partner?: any
   initialName?: string
   initialAccountNumber?: string
+  /** Opened from a statement line: a new partner is looked up in the NBS
+   *  register by `initialAccountNumber` at once, and the form filled. */
+  lookupByAccount?: boolean
   /** From a bill that named the supplier by its PIB and registration number,
    *  so a supplier created from the SEF inbox arrives identified rather than
    *  as a name somebody has to look up. */
@@ -155,7 +161,7 @@ function NbsMergeDialog({ existingPartner, existingAccounts, nbsResult, onConfir
   )
 }
 
-export default function PartnerDialog({ partner, initialName = '', initialAccountNumber = '', initialTaxId = '', initialRegistrationNumber = '', initialAddress = '', initialCity = '', onClose, onSaved, onDelete }: Props) {
+export default function PartnerDialog({ partner, initialName = '', initialAccountNumber = '', lookupByAccount = false, initialTaxId = '', initialRegistrationNumber = '', initialAddress = '', initialCity = '', onClose, onSaved, onDelete }: Props) {
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState(false)
   const [activeTab, setActiveTab] = useState<'info' | 'accounts'>('info')
@@ -180,6 +186,10 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
   const [nbsLoading, setNbsLoading] = useState(false)
   const [nbsResult, setNbsResult] = useState<any>(null)
   const [nbsError, setNbsError] = useState('')
+  /** Račun sa reda izvoda koga registar nema: obaveštenje, ne greška. */
+  const [nbsInfo, setNbsInfo] = useState('')
+  /** Račun po kome je registar pretražen kad je dijalog otvoren sa reda izvoda. */
+  const [accountLookup, setAccountLookup] = useState('')
   const [showNbsMerge, setShowNbsMerge] = useState(false)
 
   // Duplicate detection
@@ -252,14 +262,14 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
     return null
   }
 
-  const lookupNBS = async () => {
-    const mb = nbsPib.trim().replace(/\D/g, '')
-    if (!mb || mb.length < 8) return
-    setNbsLoading(true); setNbsError(''); setNbsResult(null)
+  const runLookup = async (body: { mb: string } | { account: string }) => {
+    setNbsLoading(true); setNbsError(''); setNbsInfo(''); setNbsResult(null)
     try {
-      const { data, error } = await supabase.functions.invoke('lookup-pib', { body: { mb } })
+      const { data, error } = await supabase.functions.invoke('lookup-pib', { body })
       if (error) {
-        setNbsError(`Greška NBS: ${error.message}`)
+        setNbsError(`Greška NBS: ${await functionErrorMessage(error)}`)
+      } else if ('account' in body && data?.success === false && data?.notFound) {
+        setNbsInfo(`Račun ${body.account} nije u registru NBS (na primer, račun fizičkog lica). Podatke unesite ručno ili pretražite registar po matičnom broju.`)
       } else if (data?.success && data?.name) {
         setNbsResult(data)
         // If editing existing partner — show merge dialog instead of auto-applying
@@ -280,6 +290,29 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
     } catch (e: any) { setNbsError(`Greška: ${e.message}`) }
     setNbsLoading(false)
   }
+
+  const lookupNBS = async () => {
+    const mb = nbsPib.trim().replace(/\D/g, '')
+    if (!mb || mb.length < 8) return
+    await runLookup({ mb })
+  }
+
+  // ── Pretraga po računu sa reda izvoda ─────────────────────────────────────
+  //
+  // Otvoren sa reda izvoda (lookupByAccount), nov partner se odmah traži u
+  // registru po broju računa sa tog reda: registar po računu nađe firmu, pa
+  // po njenom matičnom broju sve njene račune (lookup-pib). Ništa se ne čuva
+  // dok korisnik ne sačuva. Račun koga nema u registru (npr. račun fizičkog
+  // lica) nije greška: forma ostaje kako je popunjena.
+  const autoLookupStarted = useRef(false)
+  useEffect(() => {
+    if (!lookupByAccount || partner?.id || autoLookupStarted.current) return
+    const account = formatAccount(initialAccountNumber)
+    if (!/^\d{3}-\d{13}-\d{2}$/.test(account)) return
+    autoLookupStarted.current = true
+    setAccountLookup(account)
+    runLookup({ account })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNbsMergeConfirm = async (fieldsToUpdate: Record<string, boolean>, accountsToAdd: string[]) => {
     setShowNbsMerge(false)
@@ -392,12 +425,17 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
       const accountsToSave: { account_number: string; bank_name: string | null; is_primary: boolean }[] = []
 
       if (initialAccountNumber.trim()) {
-        accountsToSave.push({ account_number: initialAccountNumber.trim(), bank_name: null, is_primary: true })
+        // The same account in the register is written 3-13-2 and names its
+        // bank: saved in that form, still the primary, and not twice.
+        const inRegister = (nbsResult?.accounts || []).find((acc: { account: string }) => sameAccountNumber(acc.account, initialAccountNumber))
+        accountsToSave.push(inRegister
+          ? { account_number: inRegister.account, bank_name: inRegister.bankName || null, is_primary: true }
+          : { account_number: initialAccountNumber.trim(), bank_name: null, is_primary: true })
       }
 
       if (nbsResult?.accounts?.length > 0) {
         nbsResult.accounts.forEach((acc: { account: string; bankName?: string }, idx: number) => {
-          const alreadyAdded = accountsToSave.some(a => a.account_number === acc.account)
+          const alreadyAdded = accountsToSave.some(a => sameAccountNumber(a.account_number, acc.account))
           if (!alreadyAdded) {
             accountsToSave.push({
               account_number: acc.account,
@@ -503,7 +541,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                   <input
                     style={{ ...ds.input, flex: 1, fontFamily: 'monospace', letterSpacing: '0.1em', fontSize: '15px' }}
                     value={nbsPib}
-                    onChange={e => { setNbsPib(e.target.value.replace(/\D/g, '').slice(0, 8)); setNbsResult(null); setNbsError('') }}
+                    onChange={e => { setNbsPib(e.target.value.replace(/\D/g, '').slice(0, 8)); setNbsResult(null); setNbsError(''); setNbsInfo('') }}
                     onKeyDown={e => { if (e.key === 'Enter') lookupNBS() }}
                     placeholder="Matični broj (8 cifara)…"
                     maxLength={8}
@@ -523,6 +561,18 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                 <div style={{ marginTop: '6px', fontSize: '11px', color: '#7A9BB8' }}>
                   Unesite matični broj i pritisnite Enter — podaci o firmi se popunjavaju automatski
                 </div>
+
+                {accountLookup && nbsLoading && (
+                  <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: '#7A9BB8' }}>
+                    ⏳ Registar NBS se pretražuje po računu {accountLookup}…
+                  </div>
+                )}
+
+                {nbsInfo && (
+                  <div role="status" style={{ marginTop: '10px', padding: '10px 14px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', fontSize: '12px', color: '#7A9BB8' }}>
+                    {nbsInfo}
+                  </div>
+                )}
 
                 {nbsError && (
                   <div style={{ marginTop: '10px', padding: '10px 14px', background: 'rgba(255,91,90,0.1)', border: '1px solid rgba(255,91,90,0.25)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A' }}>
@@ -739,7 +789,9 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
             )}
           </div>
           {activeTab === 'info' && (
-            <button style={ds.btnPrimary} onClick={handleSave} disabled={saving || !name.trim()}>
+            // Not while the register is being read: a save then would keep the
+            // partner without the accounts the answer is about to bring.
+            <button style={{ ...ds.btnPrimary, ...(nbsLoading ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }} onClick={handleSave} disabled={saving || nbsLoading || !name.trim()}>
               {saving ? 'Čuvanje…' : partner ? 'Sačuvaj izmene' : 'Sačuvaj partnera'}
             </button>
           )}

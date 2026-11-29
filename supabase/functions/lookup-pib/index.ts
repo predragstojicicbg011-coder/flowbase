@@ -1,9 +1,16 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { registerSearchUrl, parseRegisterPage, companyFromRows, type RegisterRow } from './nbsRegister.ts'
+import {
+  queryFromBody, lookupCompany, notFoundMessage, RegisterHttpError, REGISTER_REQUEST_GAP_MS, type RegisterCompany,
+} from './nbsRegister.ts'
 
 // ─── A company from the NBS account register ────────────────────────────────
 //
-// POST { mb }   (matični broj, 8 digits)
+// POST { mb }        (matični broj, 8 digits)
+// POST { pib }       (PIB, 9 digits)
+// POST { account }   (one dinar account, in any written form; the company's
+//                     other accounts are then read by its matični broj)
+//
+// One of the three per request; an account wins over a PIB, a PIB over an MB.
 //
 // Reads the public Jedinstveni registar računa of the National Bank of Serbia
 // (nbsRegister.ts) and answers the partner form with the company's name, PIB,
@@ -11,7 +18,8 @@ import { registerSearchUrl, parseRegisterPage, companyFromRows, type RegisterRow
 //
 //   { success: true, name, pib, mb, address, city, municipality, activity,
 //     accounts: [{ account, bankName, opened }] }
-//   { success: false, error }
+//   { success: false, notFound: true, error }   (200: the register has nobody)
+//   { success: false, error }                   (4xx/5xx: not asked or not read)
 //
 // No AI and no paid service: one plain request per page of the register.
 // Members only (is_member(), asked with the caller's own token), so the
@@ -57,31 +65,31 @@ Deno.serve(async (req) => {
   // ── WHAT IS ASKED ───────────────────────────────────────────────────────
   let body: any = {}
   try { body = await req.json() } catch { /* empty body */ }
-  const mb = String(body?.mb ?? '').replace(/\D/g, '')
-  if (mb.length !== 8) return fail(400, 'Matični broj ima 8 cifara.')
+  const asked = queryFromBody(body)
+  if ('error' in asked) return fail(400, asked.error)
 
   // ── THE REGISTER, PAGE BY PAGE ──────────────────────────────────────────
-  const rows: RegisterRow[] = []
-  const seen = new Set<string>()
-  let total = 0
+  const fetchPage = async (pageUrl: string): Promise<string> => {
+    const res = await fetch(pageUrl, {
+      headers: { 'Accept': 'text/html', 'Accept-Language': 'sr' },
+      signal: AbortSignal.timeout(NBS_TIMEOUT_MS),
+    })
+    if (!res.ok) throw new RegisterHttpError(res.status)
+    return await res.text()
+  }
+  let company: RegisterCompany | null
   try {
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const res = await fetch(registerSearchUrl(mb, page), {
-        headers: { 'Accept': 'text/html', 'Accept-Language': 'sr' },
-        signal: AbortSignal.timeout(NBS_TIMEOUT_MS),
-      })
-      if (!res.ok) return fail(502, `Registar NBS je odgovorio ${res.status}.`)
-      const parsed = parseRegisterPage(await res.text())
-      total = parsed.total
-      const fresh = parsed.rows.filter(r => !seen.has(r.account))
-      fresh.forEach(r => { seen.add(r.account); rows.push(r) })
-      if (fresh.length === 0 || rows.length >= total) break
-    }
+    // A second request within one lookup (a next page, or the matični broj
+    // after an account) waits a second, as the bulk run does between partners.
+    company = await lookupCompany(asked.query, fetchPage, MAX_PAGES,
+      () => new Promise<void>(resolve => setTimeout(resolve, REGISTER_REQUEST_GAP_MS)))
   } catch (e) {
+    if (e instanceof RegisterHttpError) return fail(502, e.message)
     return fail(502, `Registar NBS nije dostupan: ${e instanceof Error ? e.message : String(e)}`)
   }
 
-  const company = companyFromRows(rows)
-  if (!company) return json({ success: false, error: 'U registru NBS nema firme sa tim matičnim brojem.' })
+  // Nobody found is an answer, not a failure: 200 with notFound, so the
+  // caller can tell it from a register that could not be read.
+  if (!company) return json({ success: false, notFound: true, error: notFoundMessage(asked.query) })
   return json({ success: true, ...company })
 })

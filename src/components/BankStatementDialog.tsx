@@ -17,6 +17,7 @@ import CreditInstallmentSelector from './CreditInstallmentSelector'
 import { DIALOG, chrome } from './dialogTheme'
 import IconPicker from './IconPicker'
 import SearchableSelect from './SearchableSelect'
+import PartnerDialog from './PartnerDialog'
 import { REVENUE_STREAMS } from '../services/revenueStreams'
 import {
   claimNotice, freeForRow, isHiddenForRow, type ClaimRow, type OpenInvoice,
@@ -253,6 +254,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   const [pendingEdit, setPendingEdit] = useState<any>(editLog ?? null)
   const [allPartnerAccounts, setAllPartnerAccounts] = useState<any[]>([])
   const [partnerSearch, setPartnerSearch] = useState<Record<string, string>>({})
+  /** The row whose partner field has the focus: its list (and „Dodaj novog partnera“) shows then. */
+  const [partnerFieldFocus, setPartnerFieldFocus] = useState<string | null>(null)
+  /** The row a new partner is being added for, from its partner list. */
+  const [partnerDialogRow, setPartnerDialogRow] = useState<{ rowId: string; initialName: string; initialAccount: string } | null>(null)
   const [plCategories, setPlCategories] = useState<any[]>([])
   const [plSubcategories, setPlSubcategories] = useState<any[]>([])
   const [departments, setDepartments] = useState<any[]>([])
@@ -2083,10 +2088,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                             setPartnerSearch(prev => ({ ...prev, [row.id]: e.target.value }))
                             updateRow(row.id, { partner_name: e.target.value, partner_id: null })
                           }}
+                          onFocus={() => setPartnerFieldFocus(row.id)}
+                          onBlur={() => setPartnerFieldFocus(f => (f === row.id ? null : f))}
                           placeholder="Naziv partnera" />
-                        {(partnerSearch[row.id] ?? '').length > 0 && !row.partner_id && (
-                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 200, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: '200px', overflowY: 'auto' as const }}>
-                            {partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? '').toLowerCase())).slice(0, 8).map(p => (
+                        {!row.partner_id && (partnerFieldFocus === row.id || (partnerSearch[row.id] ?? '').length > 0) && (
+                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 200, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: '240px', overflowY: 'auto' as const }}>
+                            {partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? row.partner_name).toLowerCase())).slice(0, 8).map(p => (
                               <div key={p.id} style={{ padding: '7px 10px', fontSize: '12px', cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft, display: 'flex', flexDirection: 'column' as const }}
                                 onMouseDown={e => {
                                   e.preventDefault()
@@ -2101,9 +2108,22 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                 )}
                               </div>
                             ))}
-                            {partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? '').toLowerCase())).length === 0 && (
-                              <div style={{ padding: '7px 10px', fontSize: '12px', color: DIALOG.faint }}>Novi partner: „{partnerSearch[row.id]}“</div>
+                            {(partnerSearch[row.id] ?? row.partner_name).trim() !== '' && partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? row.partner_name).toLowerCase())).length === 0 && (
+                              <div style={{ padding: '7px 10px', fontSize: '12px', color: DIALOG.faint }}>Novi partner: „{partnerSearch[row.id] ?? row.partner_name}“</div>
                             )}
+                            {/* Always the last choice: the partner with its PIB, MB and accounts
+                                (NBS register), set on this row. Without it, a typed name is
+                                still saved as a partner with only a name, as before. */}
+                            <div style={{ padding: '8px 10px', borderTop: '0.5px solid ' + DIALOG.border, background: DIALOG.raised }}>
+                              <button
+                                style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '5px 12px', border: '0.5px solid ' + DIALOG.accent, borderRadius: '6px', background: 'transparent', color: DIALOG.accent, cursor: 'pointer', width: '100%' }}
+                                onMouseDown={e => {
+                                  e.preventDefault()
+                                  setPartnerDialogRow({ rowId: row.id, initialName: (partnerSearch[row.id] ?? row.partner_name).trim(), initialAccount: row.account_number || '' })
+                                }}>
+                                ➕ Dodaj novog partnera (uz pretragu NBS)
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -2981,6 +3001,25 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             </div>
           </div>
         </div>
+      )}
+
+      {partnerDialogRow && (
+        <PartnerDialog
+          initialName={partnerDialogRow.initialName}
+          initialAccountNumber={partnerDialogRow.initialAccount}
+          lookupByAccount
+          onClose={() => setPartnerDialogRow(null)}
+          onSaved={(newPartner) => {
+            const rowId = partnerDialogRow.rowId
+            setPartners(prev => [...prev, newPartner])
+            supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,currency,is_primary')
+              .eq('partner_id', newPartner.id)
+              .then(({ data }) => { if (data) setAllPartnerAccounts(prev => [...prev, ...data]) })
+            updateRow(rowId, { partner_name: newPartner.name, partner_id: newPartner.id })
+            setPartnerSearch(prev => ({ ...prev, [rowId]: newPartner.name }))
+            setPartnerDialogRow(null)
+          }}
+        />
       )}
     </div>
 
