@@ -68,7 +68,7 @@ import { matchOpenInvoice, classifyFromHistory, hasOpenBill, type PastBooking } 
 import { loadBooksStart, srDate } from '../services/sef/archiveClient'
 import { loadPreBooksCandidates, matchPreBooks, PRE_BOOKS_TEXT, type PreBooksCandidate } from '../services/sef/preBooks'
 import {
-  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, preBooksKey, preBooksListKey,
+  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, preBooksAsInvoice, preBooksKey, preBooksListKey,
   type PreBooksPick,
 } from '../services/sef/preBooksPick'
 
@@ -141,6 +141,12 @@ interface ImportRow {
    * invoice. Recognition only proposes one: it is never accepted by itself.
    */
   override_pre_books: PreBooksCandidate | null
+  /**
+   * How recognition classified the row before it proposed the pre-books
+   * invoice (the partner's history, or nothing): put back when the proposal
+   * is removed, so the row is not left a bare payment of no invoice.
+   */
+  override_before_pre_books: Partial<ImportRow> | null
   /** Book the leftover as a currency difference when this row is posted. */
   override_fx_book: boolean
   override_fx_script_id: string
@@ -481,7 +487,7 @@ function makeImportRow(parsed: ParsedRow): ImportRow {
     override_pt_period: new Date().toISOString().slice(0, 7),
     override_payment_method: 'Wire transfer',
     override_linked_invoice_id: '',
-    override_linked_invoice_ids: [], override_pre_books: null, override_fx_book: false, override_fx_script_id: '',
+    override_linked_invoice_ids: [], override_pre_books: null, override_before_pre_books: null, override_fx_book: false, override_fx_script_id: '',
     override_pl_splits: [],
     override_pl_category_id: '', override_pl_category_name: '',
     override_pl_subcategory_id: '', override_pl_subcategory_name: '',
@@ -498,6 +504,18 @@ function makeImportRow(parsed: ParsedRow): ImportRow {
     override_is_advance: false,
     import_hash: '',
     already_imported: false,
+  }
+}
+
+/** What recognition decides about a row: its type and classification, and why. */
+function classificationOf(row: ImportRow): Partial<ImportRow> {
+  return {
+    override_tx_type: row.override_tx_type, override_tx_subtype: row.override_tx_subtype,
+    override_pl_category_id: row.override_pl_category_id, override_pl_category_name: row.override_pl_category_name,
+    override_pl_subcategory_id: row.override_pl_subcategory_id, override_pl_subcategory_name: row.override_pl_subcategory_name,
+    override_department_id: row.override_department_id, override_department_name: row.override_department_name,
+    override_revenue_stream: row.override_revenue_stream, override_project_id: row.override_project_id,
+    recognition: row.recognition,
   }
 }
 
@@ -572,6 +590,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const [preBooksLists, setPreBooksLists] = useState<Record<string, { items: PreBooksCandidate[]; error: string }>>({})
   const preBooksLoading = useRef<Set<string>>(new Set())
   const preBooksBooked = useRef<Map<string, string>>(new Map())
+  /**
+   * A chosen pre-books invoice at the NBS rates of its own date, per
+   * candidate (preBooksKey): what it will be booked at, so the row can preview
+   * and offer its currency difference. null: the rate could not be read.
+   */
+  const [preBooksBooks, setPreBooksBooks] = useState<Record<string, BookAmounts | null>>({})
+  const preBooksBooksLoading = useRef<Set<string>>(new Set())
   const [fileName, setFileName] = useState('')
   const [parseError, setParseError] = useState('')
   /** Set when the database does not agree with what the import promised. */
@@ -750,11 +775,20 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
    */
   const fxForRow = useCallback((row: ImportRow) => {
     if (row.override_tx_type !== 'invoice_payment') return null
-    const ids = row.override_linked_invoice_ids?.length > 0
-      ? row.override_linked_invoice_ids
-      : row.override_linked_invoice_id ? [row.override_linked_invoice_id] : []
-    if (ids.length !== 1) return null
-    const inv = openInvoices.find(i => i.id === ids[0])
+    let inv: any
+    if (row.override_pre_books) {
+      // Previewed as what it will be once booked: its amount at its own
+      // date's rates, nothing paid (preBooksAsInvoice).
+      const book = preBooksBooks[preBooksKey(row.override_pre_books)]
+      if (!book) return null
+      inv = preBooksAsInvoice(row.override_pre_books, (row.parsed.debit || 0) > 0, book)
+    } else {
+      const ids = row.override_linked_invoice_ids?.length > 0
+        ? row.override_linked_invoice_ids
+        : row.override_linked_invoice_id ? [row.override_linked_invoice_id] : []
+      if (ids.length !== 1) return null
+      inv = openInvoices.find(i => i.id === ids[0])
+    }
     if (!inv) return null
 
     const p = row.parsed
@@ -787,7 +821,22 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           : difference.amount,
       currency: difference.linksToInvoice ? (inv.currency || p.currency) : p.currency,
     }
-  }, [openInvoices])
+  }, [openInvoices, preBooksBooks])
+
+  useEffect(() => {
+    for (const row of rows) {
+      const pick = row.override_tx_type === 'invoice_payment' ? row.override_pre_books : null
+      if (!pick || !pick.issueDate) continue
+      const key = preBooksKey(pick)
+      if (key in preBooksBooks || preBooksBooksLoading.current.has(key)) continue
+      preBooksBooksLoading.current.add(key)
+      getBookRates(pick.issueDate)
+        .then(rates => bookAmounts(pick.amount, pick.currency, rates))
+        .then(book => setPreBooksBooks(prev => ({ ...prev, [key]: book })))
+        .catch(() => setPreBooksBooks(prev => ({ ...prev, [key]: null })))
+        .finally(() => { preBooksBooksLoading.current.delete(key) })
+    }
+  }, [rows, preBooksBooks])
 
   const fxScripts = useMemo(() => orderedForDifference(quickFillScripts), [quickFillScripts])
 
@@ -1088,6 +1137,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     let pastLines: any[] = []
     let pastBills: any[] = []
     let splitIds = new Set<string>()
+    /** What recognition could not read, every sentence of it: one never replaces another. */
+    const recognitionNotes: string[] = []
     try {
       pastLines = await fetchByIds<any>(partnerIds, async chunk => ({
         data: await fetchAllPages<any>((from, to) => supabase.from('transactions')
@@ -1107,7 +1158,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         supabase.from('pl_splits').select('source_id').eq('source', 'transaction').in('source_id', chunk))
       splitIds = new Set(splitRows.map(r => r.source_id))
     } catch (err: any) {
-      setAnalyzeError(`Ranija knjiženja partnera nisu pročitana, pa raspodela po istoriji nije predložena: ${err.message || err}`)
+      recognitionNotes.push(`Ranija knjiženja partnera nisu pročitana, pa raspodela po istoriji nije predložena: ${err.message || err}`)
+      setAnalyzeError(recognitionNotes.join(' '))
     }
     setProgress(70)
 
@@ -1210,7 +1262,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         }
       }))
       setPreBooksLists(lists)
-      if (failed.length > 0) setAnalyzeError(failed[0])
+      if (failed.length > 0) {
+        recognitionNotes.push(failed[0])
+        setAnalyzeError(recognitionNotes.join(' '))
+      }
       const proposed = new Set<string>()
       for (const n of noBill) {
         const p = n.row.parsed
@@ -1222,9 +1277,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         }, items)
         if (!hit) continue
         proposed.add(preBooksKey(hit))
+        const before = result[n.index]
         result[n.index] = {
           ...n.row, override_tx_type: 'invoice_payment' as const, override_tx_subtype: n.isExpense ? 'expense' : 'revenue',
           override_pre_books: hit,
+          override_before_pre_books: classificationOf(before),
           recognition: { sure: false, label: PRE_BOOKS_PICK_TEXT.proposal(hit, booksStart) },
         }
       }
@@ -1290,6 +1347,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   /** A payment of a bill that names no bill: accepted only one by one, on purpose. */
   const unlinkedBillPayment = (r: ImportRow) => r.override_tx_type === 'invoice_payment'
     && !r.override_linked_invoice_id && !(r.override_linked_invoice_ids?.length > 0) && !r.override_pre_books
+  /**
+   * The row without its pre-books invoice: back to how recognition had
+   * classified it before proposing one (the partner's history), waiting.
+   */
+  const withoutPreBooks = (row: ImportRow): Partial<ImportRow> => ({
+    ...(row.override_before_pre_books || {}),
+    override_pre_books: null, override_before_pre_books: null, status: 'pending' as RowStatus,
+  })
   /** A SEF invoice from before books start, closed by the row: it joins the opening balance, so it is accepted only one by one. */
   const preBooksPayment = (r: ImportRow) => r.override_tx_type === 'invoice_payment' && !!r.override_pre_books
   const acceptAll = () => setRows(prev => prev.map(r =>
@@ -2554,7 +2619,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                         <span style={{ fontSize: '12px', fontWeight: '500', color: DIALOG.amber, flex: 1 }}>{row.override_pre_books.documentNumber || 'bez broja'} · {PRE_BOOKS_PICK_TEXT.label(booksStart)}</span>
                                         <span style={{ fontSize: '10px', color: '#7A9BB8' }}>{fmtMoney(row.override_pre_books.amount, row.override_pre_books.currency)}</span>
                                         <button aria-label="Ukloni izbor" style={{ background: 'none', border: 'none', color: '#FF5B5A', fontSize: '13px', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}
-                                          onClick={e => { e.stopPropagation(); updateRow(p.id, { override_pre_books: null, status: 'pending' as RowStatus }) }}>×</button>
+                                          onClick={e => { e.stopPropagation(); updateRow(p.id, withoutPreBooks(row)) }}>×</button>
                                       </div>
                                       <button style={{ fontSize: '11px', color: '#7A9BB8', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' }}
                                         onClick={e => { e.stopPropagation(); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: true })) }}>
@@ -2622,7 +2687,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   <div style={{ maxHeight: '220px', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: '3px' }}>
                                     <div
                                       style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)', cursor: 'pointer', fontSize: '12px', color: '#7A9BB8' }}
-                                      onClick={e => { e.stopPropagation(); updateRow(p.id, { override_linked_invoice_ids: [], override_linked_invoice_id: '', override_pre_books: null, status: 'pending' as RowStatus }); setInvoiceSearch(prev => ({ ...prev, [p.id]: '' })); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: false })) }}>
+                                      onClick={e => { e.stopPropagation(); updateRow(p.id, { override_linked_invoice_ids: [], override_linked_invoice_id: '', status: 'pending' as RowStatus, ...(row.override_pre_books ? withoutPreBooks(row) : {}) }); setInvoiceSearch(prev => ({ ...prev, [p.id]: '' })); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: false })) }}>
                                       — Poništi izbor —
                                     </div>
                                     {openInvoices
@@ -2669,7 +2734,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                                 override_linked_invoice_ids: newIds,
                                                 override_linked_invoice_id: newIds[0] || '',
                                                 // A regular invoice and a pre-books one are never closed together.
-                                                override_pre_books: null,
+                                                override_pre_books: null, override_before_pre_books: null,
                                                 status: newIds.length > 0 ? 'accepted' as RowStatus : 'pending' as RowStatus
                                               })
                                             }}>
@@ -2767,6 +2832,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                 <div style={{ ...s.recognitionNote, background: DIALOG.amberFill, borderColor: DIALOG.amber, color: DIALOG.amber, marginTop: '8px' }}>
                                   💳 {PRE_BOOKS_PICK_TEXT.proposal(row.override_pre_books, booksStart)} <strong>{fmtMoney(row.override_pre_books.amount, row.override_pre_books.currency)}</strong>
                                   {row.override_pre_books.hasProposal && <div style={{ marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>}
+                                  {preBooksBooks[preBooksKey(row.override_pre_books)] === null && row.override_pre_books.currency !== (p.currency || 'RSD') && (
+                                    <div style={{ marginTop: '4px' }}>{PRE_BOOKS_PICK_TEXT.fxUnavailable(row.override_pre_books)}</div>
+                                  )}
                                 </div>
                               )}
                                 {(() => {

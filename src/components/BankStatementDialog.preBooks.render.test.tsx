@@ -19,7 +19,15 @@ const mockState = {
   booksStart: null as string | null,
   candidates: [] as any[],
   bookError: null as null | { message: string },
+  /** A refusal of booking one SEF row only, by its id. */
+  bookErrorFor: {} as Record<string, { message: string }>,
   linkError: null as null | { message: string },
+  /** Quick-fill templates (a „Kursne razlike“ one books a currency difference). */
+  scripts: [] as any[],
+  /** Dates NBS has no rate for. */
+  rateFails: [] as string[],
+  /** Refuse the n-th insert into transactions (1-based), 0 for none. */
+  txFailAt: 0,
 }
 
 jest.mock('../supabase', () => {
@@ -32,12 +40,17 @@ jest.mock('../supabase', () => {
       return [...(mockState.tables.v_invoice_status || []), ...(mockState.tables.invoices || [])].map(r => {
         const paid = links.filter(l => l.invoice_id === r.id).reduce((s, l) => s + (l.allocated_amount || 0), 0)
         const calculated_status = paid <= 0 ? (r.calculated_status || 'unpaid') : paid >= r.amount - 0.01 ? 'paid' : 'partial'
-        return { ...r, calculated_status }
+        return { ...r, calculated_status, paid_amount: paid > 0 ? paid : (r.paid_amount ?? 0) }
       })
     }
     const settle = () => {
       const all = table === 'v_invoice_status' ? view() : (mockState.tables[table] || [])
       if (st.op === 'insert') {
+        if (table === 'transactions' && mockState.txFailAt > 0
+          && mockState.log.filter(l => l.table === 'transactions' && l.kind.startsWith('insert')).length + 1 === mockState.txFailAt) {
+          mockState.log.push({ kind: 'insert-refused', table, payload: st.payload })
+          return { data: null, error: { message: 'Baza je odbila red.' } }
+        }
         if (table === 'invoice_transaction_links' && mockState.linkError) {
           mockState.log.push({ kind: 'insert-refused', table, payload: st.payload })
           return { data: null, error: mockState.linkError }
@@ -77,6 +90,7 @@ jest.mock('../supabase', () => {
         if (fn === 'pre_books_candidates') return { data: args.p_partner_id === 'p1' ? mockState.candidates : [], error: null }
         if (fn === 'book_pre_books_invoice') {
           if (mockState.bookError) return { data: null, error: mockState.bookError }
+          if (mockState.bookErrorFor[args.p_source_id]) return { data: null, error: mockState.bookErrorFor[args.p_source_id] }
           const c = mockState.candidates.find(x => x.source_id === args.p_source_id)
           const id = `pre-inv-${++mockState.seq}`
           mockState.tables.invoices = [...(mockState.tables.invoices || []), {
@@ -99,10 +113,13 @@ jest.mock('../contexts/CompaniesContext', () => {
 jest.mock('../contexts/SystemCategoriesContext', () => ({ useSystemCategories: () => ({ map: {}, loading: false }) }))
 jest.mock('../services/bookAmounts', () => ({
   ...jest.requireActual('../services/bookAmounts'),
-  getBookRates: async (date: string) => ({ date, eurRate: 117.2, usdRate: 100, source: 'test' }),
+  getBookRates: async (date: string) => {
+    if (mockState.rateFails.includes(date)) throw new Error('NBS nema kurs za taj dan')
+    return { date, eurRate: 117.2, usdRate: 100, source: 'test' }
+  },
 }))
 jest.mock('../services/allPartners', () => ({ fetchAllPartners: async () => mockState.tables.partners }))
-jest.mock('../services/quickFillStore', () => ({ ...jest.requireActual('../services/quickFillStore'), fetchScripts: async () => [] }))
+jest.mock('../services/quickFillStore', () => ({ ...jest.requireActual('../services/quickFillStore'), fetchScripts: async () => mockState.scripts }))
 jest.mock('../utils/importHash', () => ({ importRowHash: async (parts: unknown[]) => JSON.stringify(parts) }))
 jest.mock('./SplitEditor', () => () => null)
 jest.mock('./ProjectSelect', () => () => null)
@@ -125,7 +142,11 @@ beforeEach(() => {
   mockState.booksStart = '2026-11-01'
   mockState.candidates = [candidate(), candidate({ source: 'ignored', source_id: 'in-2', document_number: 'UF-80/2026', amount: 300, issue_date: '2026-10-20', has_proposal: true })]
   mockState.bookError = null
+  mockState.bookErrorFor = {}
   mockState.linkError = null
+  mockState.scripts = []
+  mockState.rateFails = []
+  mockState.txFailAt = 0
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   mockState.tables = {
@@ -347,5 +368,68 @@ describe('a posted statement, reopened', () => {
     const order = mockState.log.map(l => l.kind === 'rpc' ? l.fn : `${l.kind}:${l.table}`)
     expect(order.indexOf('book_pre_books_invoice')).toBeLessThan(order.indexOf('update:transactions'))
     expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'pre-inv-1', transaction_id: 'tx-1', allocated_amount: 1200 })])
+  })
+})
+
+const FX_SCRIPT = { id: 'sc-fx', name: 'Kursne razlike', icon: '💱', pl_category: 'Finansijski rezultat', pl_subcategory: '', department: '', cf_type: '' }
+
+/** A payment of `amount` to the supplier, filed as an invoice payment, its panel open. */
+const payingRowOf = async (amount: string) => {
+  await openDialog()
+  fireEvent.change(header().querySelector('input[type="date"]')!, { target: { value: '2026-11-12' } })
+  fireEvent.change(cell('Opis'), { target: { value: 'Placanje dobavljacu' } })
+  fireEvent.change(cell('Isplata'), { target: { value: amount } })
+  fireEvent.change(cell('Naziv partnera'), { target: { value: 'Primer' } })
+  fireEvent.mouseDown(screen.getByText('Primer Dobavljač doo'))
+  fireEvent.click(header())
+  fireEvent.click(screen.getByText('Plaćanje fakture'))
+  await screen.findByText(TITLE)
+}
+
+describe('fix round 1', () => {
+  it('a foreign-currency invoice offers its currency difference, booked after the invoice (I1)', async () => {
+    mockState.candidates = [candidate({ source_id: 'ar-9', document_number: 'UF-90/2026', amount: 100, currency: 'EUR' })]
+    mockState.scripts = [FX_SCRIPT]
+    // 98 EUR at the invoice's 117.2 exactly, so no dinar of the line is left over.
+    await payingRowOf('11485.60')
+    fireEvent.click(screen.getByTestId('pre-books-option'))
+    const box = await screen.findByText(/Proknjiži pozitivnu kursnu razliku od/)
+    expect(box.textContent).toContain('2,00')
+    fireEvent.click(screen.getByRole('checkbox', { name: /Proknjiži pozitivnu kursnu razliku/ }))
+    postIt()
+    await screen.findByText('Izvod je proknjižen.')
+
+    expect(rpcs('book_pre_books_invoice')[0].args).toMatchObject({ p_source_id: 'ar-9', p_amount_rsd: 11720, p_amount_eur: 100, p_exchange_rate: 117.2, p_eur_rate: 117.2 })
+    const tx = inserts('transactions')
+    expect(tx.map(t => [t.type, t.pl_category ?? null])).toEqual([['invoice_payment', null], ['direct', 'Finansijski rezultat']])
+    expect(inserts('invoice_transaction_links').map(l => [l.invoice_id, l.transaction_id, l.allocated_amount]))
+      .toEqual([['pre-inv-1', tx[0].id, 98], ['pre-inv-1', tx[1].id, 2]])
+  })
+
+  it('without its own date’s rate, says the currency difference is not offered (I1)', async () => {
+    mockState.candidates = [candidate({ source_id: 'ar-9', document_number: 'UF-90/2026', amount: 100, currency: 'EUR' })]
+    mockState.rateFails = ['2026-10-14']
+    await payingRowOf('11500')
+    fireEvent.click(screen.getByTestId('pre-books-option'))
+    expect(await screen.findByText('Faktura je u EUR, a kurs na dan fakture nije učitan, pa kursna razlika nije predložena: faktura posle čuvanja može ostati delimično plaćena.')).toBeInTheDocument()
+    expect(screen.queryByText(/kursnu razliku od/)).toBeNull()
+  })
+
+  it('a later line failing after the booking says the invoice is booked and is reused (M3)', async () => {
+    mockState.txFailAt = 2
+    await payingRowOf('1200')
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    fireEvent.change(cell('Opis', 1), { target: { value: 'Kancelarijski materijal' } })
+    fireEvent.change(cell('Isplata', 1), { target: { value: '500' } })
+    postIt()
+    await waitFor(() => expect(warning()).not.toBe(''))
+    expect(warning()).toBe('Greška: Baza je odbila red. Već dodate u početno stanje kao otvorene fakture: UF-77/2026. '
+      + 'Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.')
+    expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
+
+    mockState.txFailAt = 0
+    postIt()
+    await screen.findByText('Izvod je proknjižen.')
+    expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
   })
 })

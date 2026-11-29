@@ -65,7 +65,8 @@ import { fmtMoney, fmtNum } from '../utils/formatters'
 import { loadBooksStart, srDate } from '../services/sef/archiveClient'
 import { loadPreBooksCandidates, PRE_BOOKS_TEXT, type PreBooksCandidate } from '../services/sef/preBooks'
 import {
-  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, isPreBooksPickId, preBooksKey, preBooksListKey, preBooksPickId,
+  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, isPreBooksPickId, preBooksAsInvoice, preBooksKey, preBooksListKey,
+  preBooksNumbers, preBooksPickId,
   type PreBooksPick,
 } from '../services/sef/preBooksPick'
 import { countOf } from '../utils/plural'
@@ -414,6 +415,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   const [preBooksLists, setPreBooksLists] = useState<Record<string, { items: PreBooksCandidate[]; error: string }>>({})
   const preBooksLoading = React.useRef<Set<string>>(new Set())
   const preBooksBooked = React.useRef<Map<string, string>>(new Map())
+  /**
+   * A chosen pre-books invoice at the NBS rates of its own date, per
+   * candidate (preBooksKey): what it will be booked at, so the row can preview
+   * and offer its currency difference. null: the rate could not be read.
+   */
+  const [preBooksBooks, setPreBooksBooks] = useState<Record<string, BookAmounts | null>>({})
+  const preBooksBooksLoading = React.useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const load = async () => {
@@ -570,6 +578,30 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // preBooksListFor reads only booksStart, company and the row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, expandedRow, booksStart, company, preBooksLists])
+
+  useEffect(() => {
+    for (const row of rows) {
+      const pick = row.tx_type === 'invoice_payment' && isPreBooksPickId(row.linked_invoice_id) ? row.pre_books : null
+      if (!pick || !pick.issueDate) continue
+      const key = preBooksKey(pick)
+      if (key in preBooksBooks || preBooksBooksLoading.current.has(key)) continue
+      preBooksBooksLoading.current.add(key)
+      getBookRates(pick.issueDate)
+        .then(rates => bookAmounts(pick.amount, pick.currency, rates))
+        .then(book => setPreBooksBooks(prev => ({ ...prev, [key]: book })))
+        .catch(() => setPreBooksBooks(prev => ({ ...prev, [key]: null })))
+        .finally(() => { preBooksBooksLoading.current.delete(key) })
+    }
+  }, [rows, preBooksBooks])
+
+  /** A refusal of linking a pre-books invoice: its own sentence already says it is booked. */
+  const preBooksLinkError = (message: string) => Object.assign(new Error(message), { preBooks: true })
+  /** After a later failure: which pre-books invoices this attempt booked, and that a retry reuses them. */
+  const preBooksAfterFailure = (err: any, picks: PreBooksPick[], ids: Record<string, string>): string => {
+    if (err?.preBooks) return ''
+    const booked = picks.filter(p => ids[p.rowId]).map(p => p.candidate)
+    return booked.length > 0 ? ` ${PRE_BOOKS_PICK_TEXT.bookedBeforeFailure(preBooksNumbers(booked))}` : ''
+  }
 
   /** The pre-books invoice a row closes, if it closes one. */
   const preBooksPickOf = (row: StatementRow): PreBooksCandidate | null =>
@@ -915,7 +947,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    * against a non-USD invoice has no stored rate to preview with.
    */
   const fxFor = useCallback((row: StatementRow) => {
-    const inv = openInvoices.find(i => i.id === row.linked_invoice_id)
+    // A pre-books invoice is previewed as what it will be once booked: its
+    // amount at its own date's rates, nothing paid (preBooksAsInvoice).
+    const pick = row.tx_type === 'invoice_payment' && isPreBooksPickId(row.linked_invoice_id) ? row.pre_books : null
+    const pickBook = pick ? preBooksBooks[preBooksKey(pick)] : null
+    const inv = pick
+      ? (pickBook ? preBooksAsInvoice(pick, parseFloat(row.debit) > 0, pickBook) : undefined)
+      : openInvoices.find(i => i.id === row.linked_invoice_id)
     if (!inv || row.tx_type !== 'invoice_payment') return null
     const own = parseFloat(row.debit) || parseFloat(row.credit) || 0
     if (own <= 0) return null
@@ -949,7 +987,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       amountOwn: difference.linksToInvoice ? toOwn(difference.amount, inv) : lossOwn,
       currency: difference.linksToInvoice ? (inv.currency || rowCur) : rowCur,
     }
-  }, [openInvoices, defaultCurrency])
+  }, [openInvoices, defaultCurrency, preBooksBooks])
 
   const fxScripts = useMemo(() => orderedForDifference(quickFillScripts), [quickFillScripts])
 
@@ -1477,7 +1515,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
               invoice_id: row.linked_invoice_id, transaction_id: newTx.id,
               ...linkAmountsFromOwn(allocOrig, inv),
             })
-            if (linkErr && rowPreBooks) throw new Error(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
+            if (linkErr && rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
             if (linkErr) throw new Error(`Stavka ${row.date}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${linkErr.message}`)
 
             // ── The currency difference ──────────────────────────────────
@@ -1621,7 +1659,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setPosted(true)
       setTimeout(() => { onImported(); onClose() }, 1500)
     } catch (err: any) {
-      setError(`Greška: ${err.message}`)
+      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}`)
     }
     setPosting(false)
   }
@@ -1872,7 +1910,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
               ...linkAmountsFromOwn(edited.own, inv),
             })
             if (linkErr) {
-              if (rowPreBooks) throw new Error(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
+              if (rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
               throw linkErr
             }
             touchedInvoices.add(row.linked_invoice_id)
@@ -1905,7 +1943,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
-      setError(`Greška: ${err.message}`)
+      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}`)
     }
     setPosting(false)
   }
@@ -2550,6 +2588,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                   <div style={{ marginTop: '8px', background: DIALOG.amberFill, border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: DIALOG.amber }}>
                                     💳 {PRE_BOOKS_PICK_TEXT.proposal(pick, booksStart)} <strong>{fmtMoney(pick.amount, pick.currency)}</strong>
                                     {pick.hasProposal && <div style={{ marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>}
+                                    {preBooksBooks[preBooksKey(pick)] === null && pick.currency !== (row.currency || defaultCurrency) && (
+                                      <div style={{ marginTop: '4px' }}>{PRE_BOOKS_PICK_TEXT.fxUnavailable(pick)}</div>
+                                    )}
                                   </div>
                                 )
                               })()}

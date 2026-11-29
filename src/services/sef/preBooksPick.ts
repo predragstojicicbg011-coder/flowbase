@@ -15,6 +15,7 @@
 // after a failure links to the invoice already booked.
 
 import { matchesAmount } from '../amountSearch'
+import type { BookAmounts } from '../bookAmounts'
 import { srDate } from './archiveClient'
 import { bookPreBooks, type BookAtDate, type PreBooksCandidate, type PreBooksClient } from './preBooks'
 
@@ -63,10 +64,52 @@ export const PRE_BOOKS_PICK_TEXT = {
   /** Bookings of this attempt that did succeed before the refusal. */
   alreadyBooked: (numbers: string[]) =>
     `Već dodate u početno stanje kao otvorene fakture, ne dodaju se ponovo: ${numbers.join(', ')}.`,
+  /** Bookings of this attempt, when a later step of the save failed. */
+  bookedBeforeFailure: (numbers: string[]) =>
+    `Već dodate u početno stanje kao otvorene fakture: ${numbers.join(', ')}. Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.`,
+  /** A foreign-currency invoice whose own date's rate could not be read: no currency difference is offered. */
+  fxUnavailable: (c: Pick<PreBooksCandidate, 'currency'>) =>
+    `Faktura je u ${c.currency}, a kurs na dan fakture nije učitan, pa kursna razlika nije predložena: faktura posle čuvanja može ostati delimično plaćena.`,
   /** Booked, but the payment could not be linked to it. */
   linkFailed: (c: Pick<PreBooksCandidate, 'documentNumber'>, booksStart: string, reason: string) =>
     `Faktura ${numberOf(c)} iz perioda pre ${srDate(booksStart)} je dodata u početno stanje kao otvorena faktura, ali plaćanje nije povezano sa njom: ${closed(reason)} Faktura se ne dodaje ponovo; povežite plaćanje sa njom kao sa svakom otvorenom fakturom.`,
 } as const
+
+/** The numbers of the candidates, each once, for a sentence. */
+export const preBooksNumbers = (list: Pick<PreBooksCandidate, 'source' | 'sourceId' | 'documentNumber'>[]) => {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const c of list) {
+    const key = preBooksKey(c)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(numberOf(c))
+  }
+  return out
+}
+
+/**
+ * The candidate as the open invoice it will be once booked: its amount at
+ * the NBS rates of its own date (`book`, what `bookPreBooks` will store),
+ * nothing paid. What the currency-difference preview of a statement row
+ * reads, so a foreign-currency invoice is not left partial unseen.
+ */
+export function preBooksAsInvoice(c: PreBooksCandidate, isExpense: boolean, book: BookAmounts) {
+  return {
+    id: preBooksPickId(c),
+    type: isExpense ? 'expense' : 'revenue',
+    invoice_number: c.documentNumber,
+    currency: c.currency,
+    amount: Math.abs(c.amount),
+    amount_rsd: Math.abs(book.amount_rsd),
+    amount_eur: Math.abs(book.amount_eur),
+    exchange_rate: book.exchange_rate,
+    eur_rate: book.eur_rate,
+    paid_amount: 0, adjustments: 0, advance_used: 0, advance_deducted: 0,
+    remaining_rsd: Math.abs(book.amount_rsd),
+    project_id: null,
+  }
+}
 
 /** One line's choice, as the screen hands it over. */
 export interface PreBooksPick {

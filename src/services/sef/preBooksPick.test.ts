@@ -1,5 +1,6 @@
 import {
-  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, isPreBooksPickId, preBooksKey, preBooksListKey, preBooksPickId,
+  PRE_BOOKS_PICK_TEXT, bookPreBooksPicks, filterPreBooks, isPreBooksPickId, preBooksAsInvoice, preBooksKey, preBooksListKey,
+  preBooksNumbers, preBooksPickId,
   type PreBooksPick,
 } from './preBooksPick'
 import type { PreBooksCandidate } from './preBooks'
@@ -118,5 +119,27 @@ describe('filterPreBooks', () => {
     expect(filterPreBooks(list, '13056').map(c => c.sourceId)).toEqual(['ar-2'])
     expect(filterPreBooks(list, 'F-1')).toEqual([])
     expect(filterPreBooks(list, 'primer', 'Primer Dobavljač doo')).toBe(list)
+  })
+})
+
+describe('fix round 1', () => {
+  it('pins the two new sentences', () => {
+    expect(PRE_BOOKS_PICK_TEXT.bookedBeforeFailure(['UF-77/2026'])).toBe('Već dodate u početno stanje kao otvorene fakture: UF-77/2026. Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.')
+    expect(PRE_BOOKS_PICK_TEXT.fxUnavailable(cand({ currency: 'EUR' }))).toBe('Faktura je u EUR, a kurs na dan fakture nije učitan, pa kursna razlika nije predložena: faktura posle čuvanja može ostati delimično plaćena.')
+  })
+
+  it('names each candidate once', () => {
+    expect(preBooksNumbers([cand(), cand(), cand({ sourceId: 'ar-2', documentNumber: null })])).toEqual(['UF-77/2026', 'bez broja'])
+  })
+
+  it('previews a candidate as the open invoice it will be: its own date’s rates, nothing paid', () => {
+    const inv = preBooksAsInvoice(cand({ amount: 100, currency: 'EUR' }), true,
+      { exchange_rate: 117.2, eur_rate: 117.2, amount_rsd: 11720, amount_eur: 100 })
+    expect(inv).toEqual({
+      id: 'prebooks:archive:ar-1', type: 'expense', invoice_number: 'UF-77/2026', currency: 'EUR',
+      amount: 100, amount_rsd: 11720, amount_eur: 100, exchange_rate: 117.2, eur_rate: 117.2,
+      paid_amount: 0, adjustments: 0, advance_used: 0, advance_deducted: 0, remaining_rsd: 11720, project_id: null,
+    })
+    expect(preBooksAsInvoice(cand(), false, { exchange_rate: 1, eur_rate: 117.2, amount_rsd: 1200, amount_eur: 10.24 }).type).toBe('revenue')
   })
 })
