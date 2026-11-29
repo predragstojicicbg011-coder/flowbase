@@ -789,7 +789,9 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
             )}
           </div>
           {activeTab === 'info' && (
-            <button style={ds.btnPrimary} onClick={handleSave} disabled={saving || !name.trim()}>
+            // Not while the register is being read: a save then would keep the
+            // partner without the accounts the answer is about to bring.
+            <button style={{ ...ds.btnPrimary, ...(nbsLoading ? { opacity: 0.5, cursor: 'not-allowed' } : {}) }} onClick={handleSave} disabled={saving || nbsLoading || !name.trim()}>
               {saving ? 'Čuvanje…' : partner ? 'Sačuvaj izmene' : 'Sačuvaj partnera'}
             </button>
           )}

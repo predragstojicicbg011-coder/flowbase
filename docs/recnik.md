@@ -320,5 +320,7 @@ fajl.
 | Stop (a running job) / stopping | Zaustavi / Zaustavlja se… |
 | Processed n of N partners | Obrađeno n od N partnera |
 | Partners with new accounts | Partnera sa novim računima |
-| Not known to the register | Registar NBS ih ne poznaje |
+| Not found in the register | Nisu pronađeni u registru NBS |
+| Foreign partners — skipped | Strani partneri — preskočeni |
+| Data does not match the NBS register | Podaci se ne slažu sa registrom NBS |
 | Primary account (★) | Glavni račun |

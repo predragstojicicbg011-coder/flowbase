@@ -108,7 +108,7 @@ describe('the run', () => {
     expect(screen.getByText('Dodato računa: 1. Partnera sa novim računima: 1.')).toBeInTheDocument()
     expect(screen.getByText('Bez matičnog broja i PIB-a (1)')).toBeInTheDocument()
     expect(screen.getByText('Bez Brojeva doo')).toBeInTheDocument()
-    expect(screen.getByText('Registar NBS ih ne poznaje (1)')).toBeInTheDocument()
+    expect(screen.getByText('Nisu pronađeni u registru NBS (1)')).toBeInTheDocument()
     expect(screen.getByText('Nepoznat Primer doo')).toBeInTheDocument()
     expect(screen.getByText('Greške (1)')).toBeInTheDocument()
     expect(screen.getByText('Greška Primer doo: Registar NBS je odgovorio 503.')).toBeInTheDocument()
@@ -118,6 +118,26 @@ describe('the run', () => {
       table: 'partner_accounts',
       rows: [{ partner_id: 'p1', account_number: A2, bank_name: 'Banka B', currency: 'RSD', is_primary: false }],
     }])
+  })
+
+  it('skips foreign partners, and lists a partner the register contradicts without adding to it', async () => {
+    mockState.partners = [
+      { id: 'p1', name: 'Prvi Primer doo', registration_number: '12345678', tax_id: '100000001', country: 'Srbija' },
+      { id: 'f1', name: 'Primer GmbH', tax_id: 'DE123456789' },
+      { id: 'f2', name: 'Primer Kft', registration_number: '11223344', country: 'Mađarska' },
+    ]
+    mockState.invoke = async () => ({ data: { success: true, mb: '12345678', pib: '100000002', accounts: [{ account: A1, bankName: 'Banka A' }] }, error: null })
+    render(<RegisterAccountsPanel delayMs={0} />)
+    fireEvent.click(screen.getByText(START))
+
+    expect(await screen.findByText('Gotovo: obrađeno 1 od 1 partnera.')).toBeInTheDocument()
+    expect(screen.getByText('Podaci se ne slažu sa registrom NBS (1)')).toBeInTheDocument()
+    expect(screen.getByText('Prvi Primer doo: PIB kod partnera 100000001, u registru 100000002')).toBeInTheDocument()
+    expect(screen.getByText('Strani partneri — preskočeni (2)')).toBeInTheDocument()
+    expect(screen.getByText('Primer GmbH')).toBeInTheDocument()
+    expect(screen.getByText('Primer Kft')).toBeInTheDocument()
+    expect(mockState.invokes.map(i => i.body)).toEqual([{ mb: '12345678' }])
+    expect(mockState.inserts).toEqual([])
   })
 
   it('running again asks every partner afresh and adds nothing already there', async () => {

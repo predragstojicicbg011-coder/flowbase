@@ -192,6 +192,19 @@ export class RegisterHttpError extends Error {
 /** One page of the register as HTML; throws RegisterHttpError when the register refuses. */
 export type FetchPage = (url: string) => Promise<string>
 
+/** The register is asked no more often than this, also within one lookup (extra pages, the second search by account). */
+export const REGISTER_REQUEST_GAP_MS = 1000
+
+/** `fetchPage` with `wait` before every request but the first. */
+export function spacedPages(fetchPage: FetchPage, wait: () => Promise<void>): FetchPage {
+  let first = true
+  return async (url: string) => {
+    if (!first) await wait()
+    first = false
+    return fetchPage(url)
+  }
+}
+
 /** Every row the register has for the query, page by page, at most `maxPages` pages. */
 export async function readRegister(query: RegisterQuery, fetchPage: FetchPage, maxPages: number): Promise<RegisterRow[]> {
   const rows: RegisterRow[] = []
@@ -212,12 +225,15 @@ export async function readRegister(query: RegisterQuery, fetchPage: FetchPage, m
  * are then read by the matični broj its row carries. A search by PIB or MB
  * already lists them all.
  */
-export async function lookupCompany(query: RegisterQuery, fetchPage: FetchPage, maxPages: number): Promise<RegisterCompany | null> {
-  let rows = await readRegister(query, fetchPage, maxPages)
+export async function lookupCompany(
+  query: RegisterQuery, fetchPage: FetchPage, maxPages: number, wait: () => Promise<void> = async () => {},
+): Promise<RegisterCompany | null> {
+  const spaced = spacedPages(fetchPage, wait)
+  let rows = await readRegister(query, spaced, maxPages)
   if ('account' in query) {
     const mb = rows.find(r => /^\d{8}$/.test(r.mb))?.mb
     if (mb) {
-      const all = await readRegister({ mb }, fetchPage, maxPages)
+      const all = await readRegister({ mb }, spaced, maxPages)
       if (all.length > 0) rows = all
     }
   }

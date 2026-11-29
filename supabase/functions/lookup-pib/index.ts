@@ -1,5 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { queryFromBody, lookupCompany, notFoundMessage, RegisterHttpError, type RegisterCompany } from './nbsRegister.ts'
+import {
+  queryFromBody, lookupCompany, notFoundMessage, RegisterHttpError, REGISTER_REQUEST_GAP_MS, type RegisterCompany,
+} from './nbsRegister.ts'
 
 // ─── A company from the NBS account register ────────────────────────────────
 //
@@ -77,7 +79,10 @@ Deno.serve(async (req) => {
   }
   let company: RegisterCompany | null
   try {
-    company = await lookupCompany(asked.query, fetchPage, MAX_PAGES)
+    // A second request within one lookup (a next page, or the matični broj
+    // after an account) waits a second, as the bulk run does between partners.
+    company = await lookupCompany(asked.query, fetchPage, MAX_PAGES,
+      () => new Promise<void>(resolve => setTimeout(resolve, REGISTER_REQUEST_GAP_MS)))
   } catch (e) {
     if (e instanceof RegisterHttpError) return fail(502, e.message)
     return fail(502, `Registar NBS nije dostupan: ${e instanceof Error ? e.message : String(e)}`)

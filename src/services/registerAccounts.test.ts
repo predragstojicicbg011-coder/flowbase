@@ -1,5 +1,5 @@
 import {
-  registerKeyFor, missingAccounts, accountRows, startRun, recordOutcome, runRegisterAccounts,
+  registerKeyFor, isSerbia, classifyPartner, registerMismatch, missingAccounts, accountRows, startRun, recordOutcome, runRegisterAccounts,
   functionErrorMessage, REGISTER_DELAY_MS, type RunDeps, type RegisterRunSummary, type AccountInsert,
   type LookupResult, type RegisterKey,
 } from './registerAccounts'
@@ -21,6 +21,44 @@ describe('what a partner is looked up by', () => {
   it('nothing when it has neither in full', () => {
     expect(registerKeyFor({ registration_number: null, tax_id: null })).toBeNull()
     expect(registerKeyFor({ registration_number: '0101990710001', tax_id: '1234' })).toBeNull()
+  })
+  it('a PIB is 9 digits with at most RS before them: another prefix is no key', () => {
+    expect(registerKeyFor({ tax_id: 'DE123456789' })).toBeNull()
+    expect(registerKeyFor({ tax_id: 'RS 100 000 001' })).toEqual({ pib: '100000001' })
+    expect(registerKeyFor({ tax_id: 'x100000001' })).toBeNull()
+  })
+  it('a partner from another country is not asked, whatever its numbers', () => {
+    expect(registerKeyFor({ registration_number: '12345678', tax_id: '100000001', country: 'Nemačka' })).toBeNull()
+  })
+})
+
+describe('which partners are foreign', () => {
+  it.each(['', null, undefined, 'Srbija', 'srbija ', 'Serbia', 'RS', 'Republika Srbija', 'Србија'])('%s is Serbia', country => {
+    expect(isSerbia(country as any)).toBe(true)
+  })
+  it.each(['Nemačka', 'Germany', 'DE', 'Hrvatska', 'Bosna i Hercegovina'])('%s is not', country => {
+    expect(isSerbia(country)).toBe(false)
+  })
+  it('another country, or another country prefix on the tax number, is foreign; no numbers at all is not', () => {
+    expect(classifyPartner({ country: 'Austrija', registration_number: '12345678' })).toEqual({ kind: 'foreign' })
+    expect(classifyPartner({ country: '', tax_id: 'DE123456789' })).toEqual({ kind: 'foreign' })
+    expect(classifyPartner({ country: 'Srbija', tax_id: '' })).toEqual({ kind: 'noKey' })
+    expect(classifyPartner({ country: 'Srbija', registration_number: '12345678', tax_id: 'RS100000001' }))
+      .toEqual({ kind: 'key', key: { mb: '12345678' }, mb: '12345678', pib: '100000001' })
+  })
+})
+
+describe('the register against the partner', () => {
+  it('agrees when the numbers are the same or one side does not say', () => {
+    expect(registerMismatch({ mb: '12345678', pib: '100000001' }, { mb: '12345678', pib: '100000001' })).toBeNull()
+    expect(registerMismatch({ mb: '12345678', pib: null }, { mb: '12345678', pib: '100000001' })).toBeNull()
+    expect(registerMismatch({ mb: '12345678', pib: '100000001' }, {})).toBeNull()
+  })
+  it('names a different PIB, and a different MB', () => {
+    expect(registerMismatch({ mb: '12345678', pib: '100000001' }, { mb: '12345678', pib: '100000002' }))
+      .toBe('PIB kod partnera 100000001, u registru 100000002')
+    expect(registerMismatch({ mb: '12345678', pib: '100000001' }, { mb: '87654321', pib: '100000001' }))
+      .toBe('MB kod partnera 12345678, u registru 87654321')
   })
 })
 
@@ -128,6 +166,40 @@ describe('the run', () => {
       notFound: [{ id: 'p3', name: 'Treći doo' }],
       errors: [{ id: 'p4', name: 'Četvrti doo', message: 'Registar NBS je odgovorio 503.' }],
     })
+  })
+
+  it('skips a foreign partner and a DE tax number, asks by an RS-prefixed PIB', async () => {
+    const f = fakes({}, { '100000003': { found: true, accounts: [{ account: A3 }], pib: '100000003' } })
+    const s = await runRegisterAccounts([
+      { id: 'f1', name: 'Primer GmbH', registration_number: '12345678', tax_id: '100000001', country: 'Nemačka' },
+      { id: 'f2', name: 'Primer Handel GmbH', tax_id: 'DE123456789', country: '' },
+      { id: 'r1', name: 'Primer Srbija doo', tax_id: 'RS100000003', country: 'Srbija' },
+    ], f.deps)
+    expect(f.log).toEqual(['lookup 100000003', 'load r1', 'insert r1'])
+    expect(s).toMatchObject({
+      total: 1, accountsAdded: 1, withoutKey: [],
+      foreign: [{ id: 'f1', name: 'Primer GmbH' }, { id: 'f2', name: 'Primer Handel GmbH' }],
+    })
+  })
+
+  it('a register PIB other than the partner one adds nothing and lists the partner with both', async () => {
+    const f = fakes({}, { '12345678': { found: true, accounts: [{ account: A1 }], mb: '12345678', pib: '100000002' } })
+    const s = await runRegisterAccounts([{ id: 'p1', name: 'Prvi doo', registration_number: '12345678', tax_id: '100000001' }], f.deps)
+    expect(f.inserted).toEqual([])
+    expect(f.log).toEqual(['lookup 12345678'])
+    expect(s).toMatchObject({
+      accountsAdded: 0, partnersChanged: [],
+      mismatched: [{ id: 'p1', name: 'Prvi doo', detail: 'PIB kod partnera 100000001, u registru 100000002' }],
+    })
+  })
+
+  it('searching by PIB, an MB the partner does not have in full is not compared', async () => {
+    // A partner with a full MB is searched by MB (and its PIB compared, above); a
+    // 7-digit MB is no MB, so the PIB is asked and the register's MB stands.
+    const f = fakes({}, { '100000001': { found: true, accounts: [{ account: A1 }], mb: '87654321', pib: '100000001' } })
+    const s = await runRegisterAccounts([{ id: 'p1', name: 'Prvi doo', registration_number: '1234567', tax_id: '100000001' }], f.deps)
+    expect(s.mismatched).toEqual([])
+    expect(s.accountsAdded).toBe(1)
   })
 
   it('says whom it is asking while it asks', async () => {

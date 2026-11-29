@@ -89,6 +89,20 @@ describe('nov partner sa reda izvoda', () => {
     expect(screen.getByDisplayValue('Petar Primerović')).toBeInTheDocument()
   })
 
+  it('dok se registar čita, čuvanje nije moguće', async () => {
+    let answer: (v: any) => void = () => {}
+    mockState.answer = new Promise(resolve => { answer = resolve })
+    render(<PartnerDialog initialName="PRIMER TRG" initialAccountNumber={A1} lookupByAccount onClose={() => {}} onSaved={() => {}} />)
+    expect(await screen.findByText(`⏳ Registar NBS se pretražuje po računu ${A1}…`)).toBeInTheDocument()
+    const save = screen.getByText('Sačuvaj partnera').closest('button') as HTMLButtonElement
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(mockState.inserted).toEqual([])
+    answer(FOUND)
+    await screen.findByDisplayValue('PRIMER TRGOVINA DOO NOVI SAD')
+    expect(screen.getByText('Sačuvaj partnera').closest('button')).not.toBeDisabled()
+  })
+
   it('bez računa na redu, ili bez lookupByAccount, registar se ne pita', async () => {
     const { unmount } = render(<PartnerDialog initialName="Primer" initialAccountNumber="" lookupByAccount onClose={() => {}} onSaved={() => {}} />)
     unmount()

@@ -1,6 +1,6 @@
 import {
   parseRegisterPage, companyFromRows, registerSearchUrl, registerAccount, queryFromBody, readRegister,
-  lookupCompany, notFoundMessage, RegisterHttpError,
+  lookupCompany, notFoundMessage, RegisterHttpError, REGISTER_REQUEST_GAP_MS,
 } from '../../supabase/functions/lookup-pib/nbsRegister'
 
 // The NBS account register (Jedinstveni registar računa), read by the
@@ -185,6 +185,28 @@ describe('a company found in the register', () => {
     const rows = await readRegister({ mb: '12345678' }, fetchPage, 3)
     expect(pages).toEqual([1, 2, 3])
     expect(rows).toHaveLength(3)
+  })
+
+  it('waits before every request after the first: the second search by account, and each next page', async () => {
+    const log: string[] = []
+    const wait = async () => { log.push('wait') }
+    const fetchPage = async (u: string) => {
+      const q = new URL(u).searchParams
+      const n = Number(q.get('Pagging.CurrentPage'))
+      log.push(q.has('BankCode') ? 'account' : `mb page ${n}`)
+      return q.has('BankCode')
+        ? page([row(ACC)], 1)
+        : page([row({ ...ACC, account: `160-000000012340${n}-25` })], 2)
+    }
+    await lookupCompany({ account: '160-0000000123401-25' }, fetchPage, 10, wait)
+    expect(log).toEqual(['account', 'wait', 'mb page 1', 'wait', 'mb page 2'])
+    expect(REGISTER_REQUEST_GAP_MS).toBeGreaterThanOrEqual(1000)
+  })
+
+  it('one page asks once and never waits', async () => {
+    let waited = 0
+    await lookupCompany({ mb: '12345678' }, async () => page([row(ACC)], 1), 10, async () => { waited++ })
+    expect(waited).toBe(0)
   })
 
   it('a refusal of the register reaches the caller', async () => {

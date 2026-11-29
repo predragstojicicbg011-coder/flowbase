@@ -16,6 +16,8 @@
 //     the primary (★). A partner with no account at all gets its first added
 //     account as the primary, as every other insert path in the app does
 //     (PartnerDialog, InvoiceDialog: `is_primary: accounts.length === 0`);
+//   - it skips foreign partners, and adds nothing where the register's PIB
+//     or MB differs from the partner's (listed for a person to look at);
 //   - it asks the register no faster than once a second;
 //   - stopping and running again is the resume: a second run reads every
 //     partner afresh and finds nothing missing where the first one added it.
@@ -41,6 +43,7 @@ export interface PartnerForRegister {
   name: string
   registration_number?: string | null
   tax_id?: string | null
+  country?: string | null
 }
 
 export interface PartnerRef {
@@ -48,13 +51,80 @@ export interface PartnerRef {
   name: string
 }
 
-/** The partner's matični broj (8 digits), or else its PIB (9 digits, an „RS“ before it allowed); null when it has neither. */
-export function registerKeyFor(p: Pick<PartnerForRegister, 'registration_number' | 'tax_id'>): RegisterKey | null {
-  const mb = String(p.registration_number ?? '').replace(/\D/g, '')
-  if (mb.length === 8) return { mb }
-  const pib = String(p.tax_id ?? '').replace(/\D/g, '')
-  if (pib.length === 9) return { pib }
-  return null
+// ── Who the register can be asked about ─────────────────────────────────────
+//
+// The register knows Serbian companies only. A foreign partner's tax number
+// can be nine digits too, and asking the register by it could bring back the
+// accounts of a Serbian company that happens to have the same number: added
+// to the foreign partner, they would make the next payment from that Serbian
+// company read as the foreign one's. So a partner whose country is not Serbia
+// is skipped, and a tax number is a PIB only as 9 digits with at most „RS“
+// before them; „DE123456789“ is a foreign VAT number, not a PIB.
+
+/** How the country column writes Serbia (free text in the partner form, filled „Srbija“ from the register); empty counts as Serbia. */
+const SERBIA = new Set(['', 'srbija', 'serbia', 'rs', 'srb', 'republika srbija', 'republic of serbia', 'србија', 'република србија'])
+
+export function isSerbia(country: string | null | undefined): boolean {
+  return SERBIA.has(String(country ?? '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, ''))
+}
+
+const compact = (v: unknown) => String(v ?? '').replace(/[\s.\-/]/g, '')
+
+/** A matični broj: exactly 8 digits (spaces, dots or dashes between them allowed); null otherwise. */
+export function serbianMb(v: string | null | undefined): string | null {
+  const s = compact(v)
+  return /^\d{8}$/.test(s) ? s : null
+}
+
+/** A PIB: exactly 9 digits, „RS“ before them allowed; null otherwise. */
+export function serbianPib(v: string | null | undefined): string | null {
+  const m = /^(?:RS)?(\d{9})$/i.exec(compact(v))
+  return m ? m[1] : null
+}
+
+export type PartnerClass =
+  | { kind: 'key'; key: RegisterKey; mb: string | null; pib: string | null }
+  | { kind: 'foreign' }
+  | { kind: 'noKey' }
+
+/**
+ * Whether and how a partner is looked up: by its matični broj, or else its
+ * PIB; a foreign partner (another country, or a tax number with another
+ * country's prefix) not at all.
+ */
+export function classifyPartner(p: Pick<PartnerForRegister, 'registration_number' | 'tax_id' | 'country'>): PartnerClass {
+  if (!isSerbia(p.country)) return { kind: 'foreign' }
+  const mb = serbianMb(p.registration_number)
+  const pib = serbianPib(p.tax_id)
+  if (mb) return { kind: 'key', key: { mb }, mb, pib }
+  if (pib) return { kind: 'key', key: { pib }, mb, pib }
+  const tax = compact(p.tax_id)
+  if (/^[A-Z]{2}/i.test(tax) && !/^RS/i.test(tax)) return { kind: 'foreign' }
+  return { kind: 'noKey' }
+}
+
+/** The partner's matični broj, or else its PIB; null when it has neither or is foreign. */
+export function registerKeyFor(p: Pick<PartnerForRegister, 'registration_number' | 'tax_id' | 'country'>): RegisterKey | null {
+  const c = classifyPartner(p)
+  return c.kind === 'key' ? c.key : null
+}
+
+/**
+ * Where the partner's own MB or PIB differs from the register's answer, in
+ * words; null when they agree (or one side does not say). A partner whose
+ * matični broj names a company with another PIB is a typo in one of the two,
+ * and adding that company's accounts would file its payments under this one.
+ */
+export function registerMismatch(
+  partner: { mb: string | null; pib: string | null },
+  register: { mb?: string | null; pib?: string | null },
+): string | null {
+  const parts: string[] = []
+  const regPib = serbianPib(register.pib) ?? (compact(register.pib) || null)
+  const regMb = serbianMb(register.mb) ?? (compact(register.mb) || null)
+  if (partner.pib && regPib && regPib !== partner.pib) parts.push(`PIB kod partnera ${partner.pib}, u registru ${regPib}`)
+  if (partner.mb && regMb && regMb !== partner.mb) parts.push(`MB kod partnera ${partner.mb}, u registru ${regMb}`)
+  return parts.length > 0 ? parts.join('; ') : null
 }
 
 /** The register's accounts the partner does not have yet, each once, in the register's order. */
@@ -102,7 +172,11 @@ export interface RegisterRunSummary {
   /** Partners that got at least one account, with how many. */
   partnersChanged: (PartnerRef & { added: number })[]
   withoutKey: PartnerRef[]
+  /** Another country, or another country's tax number: not asked. */
+  foreign: PartnerRef[]
   notFound: PartnerRef[]
+  /** The register's PIB or MB differs from the partner's: nothing added. */
+  mismatched: (PartnerRef & { detail: string })[]
   errors: (PartnerRef & { message: string })[]
   stopped: boolean
   finished: boolean
@@ -111,26 +185,32 @@ export interface RegisterRunSummary {
 export type PartnerOutcome =
   | { kind: 'added'; count: number }
   | { kind: 'notFound' }
+  | { kind: 'mismatch'; detail: string }
   | { kind: 'error'; message: string }
 
 export interface QueuedPartner extends PartnerRef {
   key: RegisterKey
+  /** The partner's own MB and PIB, to check the register's answer against. */
+  mb: string | null
+  pib: string | null
 }
 
 /** Who will be asked, in order, and the summary before anyone is. */
 export function startRun(partners: PartnerForRegister[]): { queue: QueuedPartner[]; summary: RegisterRunSummary } {
   const queue: QueuedPartner[] = []
   const withoutKey: PartnerRef[] = []
+  const foreign: PartnerRef[] = []
   for (const p of partners) {
-    const key = registerKeyFor(p)
-    if (key) queue.push({ id: p.id, name: p.name, key })
+    const c = classifyPartner(p)
+    if (c.kind === 'key') queue.push({ id: p.id, name: p.name, key: c.key, mb: c.mb, pib: c.pib })
+    else if (c.kind === 'foreign') foreign.push({ id: p.id, name: p.name })
     else withoutKey.push({ id: p.id, name: p.name })
   }
   return {
     queue,
     summary: {
       total: queue.length, done: 0, current: null, accountsAdded: 0,
-      partnersChanged: [], withoutKey, notFound: [], errors: [], stopped: false, finished: false,
+      partnersChanged: [], withoutKey, foreign, notFound: [], mismatched: [], errors: [], stopped: false, finished: false,
     },
   }
 }
@@ -144,13 +224,17 @@ export function recordOutcome(s: RegisterRunSummary, p: PartnerRef, outcome: Par
     next.partnersChanged = [...s.partnersChanged, { ...ref, added: outcome.count }]
   } else if (outcome.kind === 'notFound') {
     next.notFound = [...s.notFound, ref]
+  } else if (outcome.kind === 'mismatch') {
+    next.mismatched = [...s.mismatched, { ...ref, detail: outcome.detail }]
   } else if (outcome.kind === 'error') {
     next.errors = [...s.errors, { ...ref, message: outcome.message }]
   }
   return next
 }
 
-export type LookupResult = { found: true; accounts: RegisterAccount[] } | { found: false }
+export type LookupResult =
+  | { found: true; accounts: RegisterAccount[]; mb?: string | null; pib?: string | null }
+  | { found: false }
 
 export interface RunDeps {
   /** The register's open dinar accounts of a partner; throws when the register could not be read. */
@@ -188,8 +272,11 @@ export async function runRegisterAccounts(
     let outcome: PartnerOutcome
     try {
       const found = await deps.lookup(p.key)
+      const mismatch = found.found ? registerMismatch(p, found) : null
       if (!found.found) {
         outcome = { kind: 'notFound' }
+      } else if (mismatch) {
+        outcome = { kind: 'mismatch', detail: mismatch }
       } else {
         const existing = await deps.loadAccounts(p.id)
         const add = missingAccounts(existing, found.accounts)

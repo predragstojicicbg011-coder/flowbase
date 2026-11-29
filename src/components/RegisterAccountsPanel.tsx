@@ -21,7 +21,7 @@ import {
 async function lookup(key: RegisterKey): Promise<LookupResult> {
   const { data, error } = await supabase.functions.invoke('lookup-pib', { body: key })
   if (error) throw new Error(await functionErrorMessage(error))
-  if (data?.success) return { found: true, accounts: data.accounts || [] }
+  if (data?.success) return { found: true, accounts: data.accounts || [], mb: data.mb ?? null, pib: data.pib ?? null }
   if (data && data.success === false) return { found: false }
   throw new Error('Funkcija lookup-pib nije vratila odgovor.')
 }
@@ -62,7 +62,7 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
     setPhase('loading')
     let partners: PartnerForRegister[]
     try {
-      partners = await fetchAllPartners<PartnerForRegister>(supabase, 'id,name,registration_number,tax_id')
+      partners = await fetchAllPartners<PartnerForRegister>(supabase, 'id,name,registration_number,tax_id,country')
     } catch (e: any) {
       setLoadError(`Partneri nisu mogli da se učitaju: ${e?.message || e}`)
       setPhase('idle')
@@ -93,9 +93,10 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
         <div>
           <div style={s.title}>🏛 Računi iz registra NBS</div>
           <div style={s.hint}>
-            Za svakog partnera sa matičnim brojem ili PIB-om čita se Jedinstveni registar računa NBS i dodaju se
-            dinarski računi koji nedostaju. Postojeći računi i glavni račun se ne menjaju. Ostavite ovaj ekran
-            otvoren dok traje; prekid i ponovno pokretanje su bezbedni.
+            Za svakog domaćeg partnera sa matičnim brojem ili PIB-om čita se Jedinstveni registar računa NBS i dodaju
+            se dinarski računi koji nedostaju. Postojeći računi i glavni račun se ne menjaju. Strani partneri se
+            preskaču, a partneru čiji se PIB ili matični broj ne slaže sa registrom ništa se ne dodaje. Ostavite ovaj
+            ekran otvoren dok traje; prekid i ponovno pokretanje su bezbedni.
           </div>
         </div>
         {busy ? (
@@ -129,8 +130,10 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
               : `Gotovo: obrađeno ${summary.done} od ${summary.total} partnera.`}
           </div>
           <div style={s.line}>Dodato računa: {summary.accountsAdded}. Partnera sa novim računima: {summary.partnersChanged.length}.</div>
+          <NameList title={`Podaci se ne slažu sa registrom NBS (${summary.mismatched.length})`} items={summary.mismatched.map(p => `${p.name}: ${p.detail}`)} danger />
           <NameList title={`Bez matičnog broja i PIB-a (${summary.withoutKey.length})`} items={summary.withoutKey.map(p => p.name)} />
-          <NameList title={`Registar NBS ih ne poznaje (${summary.notFound.length})`} items={summary.notFound.map(p => p.name)} />
+          <NameList title={`Strani partneri — preskočeni (${summary.foreign.length})`} items={summary.foreign.map(p => p.name)} />
+          <NameList title={`Nisu pronađeni u registru NBS (${summary.notFound.length})`} items={summary.notFound.map(p => p.name)} />
           <NameList title={`Greške (${summary.errors.length})`} items={summary.errors.map(p => `${p.name}: ${p.message}`)} danger />
         </div>
       )}
