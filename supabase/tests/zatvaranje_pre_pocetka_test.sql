@@ -27,6 +27,8 @@
 --   A9 purchase P1 'PB 2026 1'  1200 RSD: the same bill number as A1
 --   A10 purchase P1 'PB-2026-10' 70 CHF
 --   A11 purchase, no PIB at all 'PB-2026-16' 30 RSD: nobody's, P0's neither
+--   A12 purchase P1 'PB-2026-18' issued 31.10.2026, delivered 01.11.2026: its
+--       turnover is books start itself, so it is never offered (R14)
 --   A9 carries a proposal (proposal_invoice_ids non-empty): has_proposal.
 --   A2 is a credit note: booked when asked directly, never offered (R11).
 -- Inbox (sef_inbox):
@@ -95,6 +97,10 @@ begin
     (v_co2, 'purchase', -9501, 'PB-2026-1', 'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-15', '2026-10-15 08:00+00', null,         1200, 'RSD', 'Approved'),
     (v_co2, 'purchase', -9502, 'PB-B-2',    'Invoice',    'Test dobavljač 1', '900000301',   '2026-10-20', '2026-10-20 08:00+00', null,          200, 'RSD', 'Approved');
   update public.sef_archive set proposal_invoice_ids = array[gen_random_uuid()] where company_id = v_co and sef_invoice_id = -9409;
+  -- A12: issued before books start, turnover on it (R14).
+  insert into public.sef_archive (company_id, direction, sef_invoice_id, document_number, document_type,
+                                  partner_name, partner_vat_number, issue_date, sent_date, delivery_date, due_date, amount, currency, sef_status)
+  values (v_co, 'purchase', -9417, 'PB-2026-18', 'Invoice', 'Test dobavljač 1', '900000301', '2026-10-31', '2026-10-31 08:00+00', '2026-11-01', null, 80, 'RSD', 'Approved');
 
   insert into public.sef_inbox (company_id, direction, sef_invoice_id, overview_json, supplier_vat_number, customer_vat_number,
                                 document_number, document_type, issue_date, sent_date, delivery_date, due_date, amount, currency,
@@ -205,7 +211,7 @@ begin
   -- Not the bookkeepers: the manager, an account with no profile, nobody signed in.
   foreach who in array array['5a7f1000-0000-4000-8000-0000000010f3', '5a7f1000-0000-4000-8000-0000000010f5'] loop
     a := pg_temp.pb_as(who, pg_temp.pb_book('archive', pg_temp.pb_arch(-9401), 'p1', 1200, 10.24, 1, 117.2));
-    assert a = '42501|Samo administrator, vlasnik ili administrativni asistent može da proknjiži fakturu sa SEF-a iz perioda pre početka knjiga. Ništa nije promenjeno.|', who || ': ' || a;
+    assert a = '42501|Samo finansijski tim može da proknjiži fakturu sa SEF-a iz perioda pre početka knjiga. Ništa nije promenjeno.|', who || ': ' || a;
   end loop;
   a := pg_temp.pb_as(null, pg_temp.pb_book('archive', pg_temp.pb_arch(-9401), 'p1', 1200, 10.24, 1, 117.2));
   assert split_part(a, '|', 1) = '42501', 'nobody: ' || a;
@@ -244,9 +250,19 @@ declare a text; r pg_temp.pb_cand;
 begin
   -- Newest issue date first: archive and ignored rows of P1's PIB, purchase.
   -- Not A2 and Q5 (credit notes, R11), A4 (Storno), A7 (another PIB), Q2 (waiting),
-  -- Q4 (Cancelled), nor company B's B1, B2 and QB (R10) of the same PIB.
+  -- Q4 (Cancelled), A12 (turnover on books start, R14), nor company B's B1, B2
+  -- and QB (R10) of the same PIB.
   a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'purchase');
   assert a = '00000||archive:PB-2026-10,archive:PB 2026 1,archive:PB-2026-5,archive:PB-2026-8,archive:PB-2026-1,ignored:PB-2026-11,archive:PB-2026-6', 'P1 purchase: ' || a;
+  -- R14: A12 is offered once books start moves past its turnover, and the
+  -- archive offers nothing at all without books start (the ignored row stays).
+  update public.job_config set value = '2026-11-02' where key = 'books_start';
+  a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'purchase');
+  assert a = '00000||archive:PB-2026-18,archive:PB-2026-10,archive:PB 2026 1,archive:PB-2026-5,archive:PB-2026-8,archive:PB-2026-1,ignored:PB-2026-11,archive:PB-2026-6', 'P1 purchase, books start 02.11: ' || a;
+  delete from public.job_config where key = 'books_start';
+  a := pg_temp.pb_cands('5a7f1000-0000-4000-8000-0000000010f4', 'p1', 'purchase');
+  assert a = '00000||ignored:PB-2026-11', 'P1 purchase without books start: ' || a;
+  insert into public.job_config (key, value, note) values ('books_start', '2026-11-01', 'test');
   -- Company B's statement: B's rows only, for someone with access to B; nothing for A's assistant.
   a := pg_temp.pb_cands_in('co2', '5a7f1000-0000-4000-8000-0000000010f1', 'p1', 'purchase');
   assert a = '00000||archive:PB-B-2,archive:PB-2026-1,ignored:PB-2026-11', 'B for the administrator: ' || a;
@@ -494,9 +510,10 @@ begin
   -- Each has exactly one SEF row, imported to it.
   assert (select count(*) from public.sef_inbox s join public.invoices i on i.id = s.imported_invoice_id
            where i.company_id = current_setting('pb.co')::uuid and s.state = 'imported') = 7, 'SEF rows linked';
-  -- Left in the archive: A4 (Storno), A7 (another PIB), A8 (no amount), A9 (duplicate), A10 (CHF), A11 (no PIB).
+  -- Left in the archive: A4 (Storno), A7 (another PIB), A8 (no amount), A9 (duplicate), A10 (CHF), A11 (no PIB),
+  -- A12 (turnover on books start, never offered).
   assert (select string_agg(sef_invoice_id::text, ',' order by sef_invoice_id desc) from public.sef_archive
-           where company_id = current_setting('pb.co')::uuid) = '-9404,-9407,-9408,-9409,-9410,-9415', 'archive left';
+           where company_id = current_setting('pb.co')::uuid) = '-9404,-9407,-9408,-9409,-9410,-9415,-9417', 'archive left';
   -- Company B's statement books B's row in company B (R10), beside A's own PB-2026-1.
   assert pg_temp.pb_arch2(-9501) is not null and pg_temp.pb_arch2(-9502) is not null, 'B archive touched by A';
   assert (select state from public.sef_inbox where id = pg_temp.pb_inbox2(-9511)) = 'ignored', 'QB touched by A';
@@ -505,6 +522,164 @@ begin
   assert (select company_id from public.invoices where id = split_part(a, '|', 3)::uuid) = current_setting('pb.co2')::uuid, 'B1 not in B';
   assert (select count(*) from public.invoices where company_id = current_setting('pb.co')::uuid) = 7, 'A count changed';
   raise notice '7 ok';
+end $$;
+
+-- ══ 8. Linking a waiting inbox row with a proposed opening invoice (R15) ══
+--
+-- Opening invoices (company A unless said, RSD, 31.10.2026):
+--   O1 P1 'PB-OS-1' 300   O2 P1 'PB-OS-2' 400 (edited after the proposal)
+--   O3 P1 'PB-OS-3' 500 NOT an opening invoice   O4 P1 'PB-OS-4' 600 in company B
+--   O5 P1 'PB-OS-5' 700 deleted   O7 P1 'PB-OS-7' 800   O8 P2 'IZL-OS-8' 900 revenue
+--   O9 P1 'PB-OS-9' 950   O10 P2 'IZL-OS-10' 1000 revenue
+-- Waiting rows (company A, turnover in October), each named by its number:
+--   R1 and R2 both 'PB-OS-1' 300 (two SEF invoices proposing O1), R3 'PB-OS-2',
+--   R4 'PB-OS-3', R5 'PB-OS-4', R6 'PB-OS-5', R7 'PB-OS-7' IGNORED,
+--   R8 sales 'IZL-OS-8' Storno, R9 'PB-OS-9', R10 sales 'IZL-OS-10'.
+
+do $$
+declare v_co uuid := current_setting('pb.co')::uuid; v_co2 uuid := current_setting('pb.co2')::uuid;
+        v_p1 uuid := current_setting('pb.p1')::uuid; v_p2 uuid := current_setting('pb.p2')::uuid;
+begin
+  insert into public.invoices (company_id, partner_id, invoice_number, invoice_date, type, currency, amount, document_type, opening_balance, deleted_at)
+  values
+    (v_co,  v_p1, 'PB-OS-1',   '2026-10-31', 'expense', 'RSD',  300, 'invoice', true,  null),
+    (v_co,  v_p1, 'PB-OS-2',   '2026-10-31', 'expense', 'RSD',  400, 'invoice', true,  null),
+    (v_co,  v_p1, 'PB-OS-3',   '2026-10-31', 'expense', 'RSD',  500, 'invoice', false, null),
+    (v_co2, v_p1, 'PB-OS-4',   '2026-10-31', 'expense', 'RSD',  600, 'invoice', true,  null),
+    (v_co,  v_p1, 'PB-OS-5',   '2026-10-31', 'expense', 'RSD',  700, 'invoice', true,  now()),
+    (v_co,  v_p1, 'PB-OS-7',   '2026-10-31', 'expense', 'RSD',  800, 'invoice', true,  null),
+    (v_co,  v_p2, 'IZL-OS-8',  '2026-10-31', 'revenue', 'RSD',  900, 'invoice', true,  null),
+    (v_co,  v_p1, 'PB-OS-9',   '2026-10-31', 'expense', 'RSD',  950, 'invoice', true,  null),
+    (v_co,  v_p2, 'IZL-OS-10', '2026-10-31', 'revenue', 'RSD', 1000, 'invoice', true,  null);
+
+  insert into public.sef_inbox (company_id, direction, sef_invoice_id, overview_json, supplier_vat_number, customer_vat_number,
+                                document_number, document_type, issue_date, sent_date, delivery_date, amount, currency,
+                                sef_status, state, ignored_at, ignored_reason)
+  values
+    (v_co, 'purchase', -9601, '{}', '900000301', null, 'PB-OS-1',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  300, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9602, '{}', '900000301', null, 'PB-OS-1',   'Invoice', '2026-10-21', '2026-10-21 08:00+00', '2026-10-21',  300, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9603, '{}', '900000301', null, 'PB-OS-2',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  400, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9604, '{}', '900000301', null, 'PB-OS-3',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  500, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9605, '{}', '900000301', null, 'PB-OS-4',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  600, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9606, '{}', '900000301', null, 'PB-OS-5',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  700, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'purchase', -9607, '{}', '900000301', null, 'PB-OS-7',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  800, 'RSD', 'Seen',  'ignored', now(), 'Promet pre početka knjiga'),
+    (v_co, 'sales',    -9608, '{}', null, '900000302', 'IZL-OS-8',  'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  900, 'RSD', 'Storno', 'pending', null, null),
+    (v_co, 'purchase', -9609, '{}', '900000301', null, 'PB-OS-9',   'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20',  950, 'RSD', 'Seen',  'pending', null, null),
+    (v_co, 'sales',    -9610, '{}', null, '900000302', 'IZL-OS-10', 'Invoice', '2026-10-20', '2026-10-20 08:00+00', '2026-10-20', 1000, 'RSD', 'Sent',  'pending', null, null);
+end $$;
+
+-- The opening invoice of a number (any company), and the link call as text.
+create function pg_temp.pb_os(p_number text) returns uuid
+language sql as $$ select id from public.invoices where invoice_number = p_number $$;
+
+create function pg_temp.pb_link(p_row bigint, p_number text) returns text
+language sql as $$
+  select format('select public.sef_inbox_link_opening_row(%L, %L)::text', pg_temp.pb_inbox(p_row), pg_temp.pb_os(p_number))
+$$;
+
+-- What opening_match proposes for a waiting row, as the assistant sees it: the numbers.
+create function pg_temp.pb_proposed(p_row bigint) returns text
+language sql as $$
+  select pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', format(
+    'select coalesce(string_agg(i.invoice_number, '','' order by i.invoice_number), '''')
+       from public.sef_inbox s
+       cross join lateral public.opening_match(s.company_id, s.direction,
+              case when s.direction = ''sales'' then s.customer_vat_number else s.supplier_vat_number end,
+              s.document_number, s.document_type, s.amount, s.currency) m
+       join public.invoices i on i.id = m.invoice_id
+      where s.id = %L', pg_temp.pb_inbox(p_row)))
+$$;
+
+do $$
+declare a text; who text; s record;
+begin
+  assert not has_function_privilege('anon', 'public.sef_inbox_link_opening_row(uuid, uuid)', 'execute'), 'anon may link';
+  assert not has_function_privilege('public', 'public.sef_inbox_link_opening_row(uuid, uuid)', 'execute'), 'public may link';
+  assert has_function_privilege('authenticated', 'public.sef_inbox_link_opening_row(uuid, uuid)', 'execute'), 'authenticated may not link';
+
+  -- Not the bookkeepers: the manager, an account with no profile, nobody signed in, the owner of the database.
+  foreach who in array array['5a7f1000-0000-4000-8000-0000000010f3', '5a7f1000-0000-4000-8000-0000000010f5'] loop
+    a := pg_temp.pb_as(who, pg_temp.pb_link(-9601, 'PB-OS-1'));
+    assert a = '42501|Samo finansijski tim može da poveže fakturu sa SEF-a sa početnim stanjem. Ništa nije promenjeno.|', who || ': ' || a;
+  end loop;
+  a := pg_temp.pb_as(null, pg_temp.pb_link(-9601, 'PB-OS-1'));
+  assert split_part(a, '|', 1) = '42501', 'nobody: ' || a;
+  begin
+    execute pg_temp.pb_link(-9601, 'PB-OS-1') into a;
+    a := '00000';
+  exception when others then
+    get stacked diagnostics a = returned_sqlstate;
+  end;
+  assert a = '42501', 'owner without a user: ' || a;
+  -- A bookkeeper without access to the row's company.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f6', pg_temp.pb_link(-9601, 'PB-OS-1'));
+  assert a = '42501|Nemate pristup firmi ove fakture sa SEF-a. Ništa nije promenjeno.|', 'assistant without access: ' || a;
+  -- Nothing said.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', format('select public.sef_inbox_link_opening_row(%L, null)::text', pg_temp.pb_inbox(-9601)));
+  assert a = '22004|Nije rečeno koja faktura sa SEF-a se povezuje i sa kojom fakturom iz početnog stanja. Ništa nije promenjeno.|', 'null: ' || a;
+  assert (select state from public.sef_inbox where id = pg_temp.pb_inbox(-9601)) = 'pending', 'R1 moved on a refusal';
+
+  -- Both R1 and R2 are proposed O1 (a proposal each screen may hold).
+  assert pg_temp.pb_proposed(-9601) = '00000||PB-OS-1', 'R1 proposals: ' || pg_temp.pb_proposed(-9601);
+  assert pg_temp.pb_proposed(-9602) = '00000||PB-OS-1', 'R2 proposals: ' || pg_temp.pb_proposed(-9602);
+
+  -- R1 takes O1, as sef_inbox_mark_imported would mark it.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9601, 'PB-OS-1'));
+  assert a = '00000||', 'R1 linked: ' || a;
+  select * into s from public.sef_inbox where id = pg_temp.pb_inbox(-9601);
+  assert s.state = 'imported' and s.imported_invoice_id = pg_temp.pb_os('PB-OS-1') and s.imported_at is not null
+     and s.dismissed_at is null and s.ignored_at is null, 'R1 row: ' || row_to_json(s)::text;
+  -- The stale proposal: R2 linking the invoice R1 already took is refused.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9602, 'PB-OS-1'));
+  assert a = 'SEFOL|Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.|', 'R2 stale: ' || a;
+  assert (select state from public.sef_inbox where id = pg_temp.pb_inbox(-9602)) = 'pending', 'R2 moved';
+  assert (select count(*) from public.sef_inbox where imported_invoice_id = pg_temp.pb_os('PB-OS-1')) = 1, 'O1 has two SEF rows';
+  -- R1 again: no longer waiting.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9601, 'PB-OS-9'));
+  assert a = 'SEFOL|Ova faktura sa SEF-a više ne čeka u sandučetu: proknjižena je, povezana, odbijena ili zanemarena. Ništa nije promenjeno.|', 'R1 twice: ' || a;
+
+  -- R3 was proposed O2; O2 is edited (another number and amount) before the click.
+  assert pg_temp.pb_proposed(-9603) = '00000||PB-OS-2', 'R3 proposals: ' || pg_temp.pb_proposed(-9603);
+  update public.invoices set invoice_number = 'DRUGI-2', amount = 410 where id = pg_temp.pb_os('PB-OS-2');
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4',
+    format('select public.sef_inbox_link_opening_row(%L, %L)::text', pg_temp.pb_inbox(-9603), pg_temp.pb_os('DRUGI-2')));
+  assert a = 'SEFOL|Ta faktura iz početnog stanja više ne odgovara ovoj fakturi sa SEF-a po PIB-u, broju, iznosu, valuti ili vrsti. Ništa nije promenjeno.|', 'R3 stale: ' || a;
+  -- An invoice of the right number but another kind (a sales row on an expense) is not a candidate either.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9610, 'PB-OS-9'));
+  assert split_part(a, '|', 1) = 'SEFOL' and split_part(a, '|', 2) like 'Ta faktura iz početnog stanja više ne odgovara%', 'R10 on O9: ' || a;
+
+  -- Not an opening invoice, deleted, or no invoice at all.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9604, 'PB-OS-3'));
+  assert a = 'SEFOL|Ta faktura nije u početnom stanju: obrisana je ili nema oznaku početnog stanja. Ništa nije promenjeno.|', 'R4 on O3: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9606, 'PB-OS-5'));
+  assert a = 'SEFOL|Ta faktura nije u početnom stanju: obrisana je ili nema oznaku početnog stanja. Ništa nije promenjeno.|', 'R6 on deleted O5: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4',
+    format('select public.sef_inbox_link_opening_row(%L, %L)::text', pg_temp.pb_inbox(-9606), gen_random_uuid()));
+  assert split_part(a, '|', 2) = 'Ta faktura nije u početnom stanju: obrisana je ili nema oznaku početnog stanja. Ništa nije promenjeno.', 'R6 on nothing: ' || a;
+  -- Another company's opening invoice (the administrator sees both companies).
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f1', pg_temp.pb_link(-9605, 'PB-OS-4'));
+  assert a = 'SEFOL|Ta faktura iz početnog stanja pripada drugoj firmi, a ne firmi ove fakture sa SEF-a. Ništa nije promenjeno.|', 'R5 on B: ' || a;
+  -- An ignored row is not waiting.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9607, 'PB-OS-7'));
+  assert a = 'SEFOL|Ova faktura sa SEF-a više ne čeka u sandučetu: proknjižena je, povezana, odbijena ili zanemarena. Ništa nije promenjeno.|', 'R7 ignored: ' || a;
+  -- A voided invoice is nobody's.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f4', pg_temp.pb_link(-9608, 'IZL-OS-8'));
+  assert a = 'SEFOL|Faktura je stornirana, otkazana ili odbijena na SEF-u i ne povezuje se sa početnim stanjem. Ništa nije promenjeno.|', 'R8 Storno: ' || a;
+
+  assert (select string_agg(sef_invoice_id::text, ',' order by sef_invoice_id desc) from public.sef_inbox
+           where company_id = current_setting('pb.co')::uuid and sef_invoice_id between -9610 and -9602 and state = 'pending')
+       = '-9602,-9603,-9604,-9605,-9606,-9608,-9609,-9610', 'a refusal moved a row';
+
+  -- A sales row by the owner, a purchase row by the administrator.
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f2', pg_temp.pb_link(-9610, 'IZL-OS-10'));
+  assert a = '00000||', 'R10 linked: ' || a;
+  a := pg_temp.pb_as('5a7f1000-0000-4000-8000-0000000010f1', pg_temp.pb_link(-9609, 'PB-OS-9'));
+  assert a = '00000||', 'R9 linked: ' || a;
+  assert (select imported_invoice_id from public.sef_inbox where id = pg_temp.pb_inbox(-9610)) = pg_temp.pb_os('IZL-OS-10')
+     and (select state from public.sef_inbox where id = pg_temp.pb_inbox(-9609)) = 'imported', 'R9/R10 rows';
+  -- Linking books nothing: no invoice was added or changed by it.
+  assert (select count(*) from public.invoices where invoice_number in ('PB-OS-1', 'PB-OS-9', 'IZL-OS-10') and opening_balance and deleted_at is null) = 3, 'invoices changed';
+  raise notice '8 ok';
 end $$;
 
 do $$ begin raise notice 'ALL TESTS PASSED'; end $$;

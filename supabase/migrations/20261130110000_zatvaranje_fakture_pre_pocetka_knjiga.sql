@@ -25,7 +25,10 @@
 -- 1. `pre_books_candidates(company, partner, direction)`: what a statement
 --    line of that company, partner and direction may close besides its regular
 --    open invoices. Archive rows OF THAT COMPANY whose PIB is the partner's
---    (digits only, as the matcher compares), and ignored inbox rows of that
+--    (digits only, as the matcher compares) whose turnover is before books
+--    start (ruling R14: an archive invoice with its turnover on or after books
+--    start belongs to the books, not to the opening balance; without books
+--    start, none), and ignored inbox rows of that
 --    company, PIB and direction (ruling R10: two companies may share a
 --    supplier, and one company's statement never sees the other's invoices).
 --    Only for a member with access to the company. Not offered: a voided SEF
@@ -76,6 +79,23 @@
 --    (and clears its ignored columns there); the row's earlier `restored_at`
 --    is put back, since it never waited in the queue.
 --
+-- 3. `sef_inbox_link_opening_row(row, invoice)`: the inboxes' „Poveži sa
+--    početnim stanjem“ on a proposal (ruling R15). The proposal was computed
+--    in the browser (`opening_match`) and may be stale by the click: another
+--    row may have taken the invoice since, the invoice may have been edited,
+--    unmarked or deleted. `sef_inbox_mark_imported` checks none of that, so
+--    this DEFINER function asks it all again, under a lock on both rows:
+--    `can_write_books()`, access to the row's company, the row still waiting
+--    (pending, not linked) and not voided on SEF (the automatic link's rule),
+--    the invoice live, an opening-balance invoice, of the row's company, with
+--    no SEF row imported to it, and still among `opening_match`'s candidates
+--    for the row. Then it marks the row exactly as `sef_inbox_mark_imported`
+--    does (state `imported`, `imported_invoice_id`, `imported_at`). Every
+--    refusal is a Serbian sentence and changes nothing.
+--
+-- Every can_write_books() refusal in 20261130090000..110000 says „Samo
+-- finansijski tim može da …“, the house wording of `sef_inbox_ignore`.
+--
 -- Every function pins `search_path = public, pg_temp` and is revoked from
 -- public and anon. The archive move helper stays executable by nobody; the
 -- definer function (its owner) calls it.
@@ -117,6 +137,8 @@ as $$
    where public.is_member() and public.has_company_access(p_company_id)
      and a.company_id = p_company_id
      and a.direction = p_direction
+     -- R14: only what is before books start; no books start, nothing.
+     and a.turnover_date < public.books_start()
      and regexp_replace(coalesce(a.partner_vat_number, ''), '\D', '', 'g') = pa.vat
      and lower(coalesce(a.sef_status, '')) not in ('cancelled', 'storno', 'rejected')
      -- A payment never closes a credit note (R11); the matcher's rule.
@@ -183,7 +205,7 @@ declare
 begin
   if not coalesce(public.can_write_books(), false) then
     raise exception using errcode = 'insufficient_privilege',
-      message = 'Samo administrator, vlasnik ili administrativni asistent može da proknjiži fakturu sa SEF-a iz perioda pre početka knjiga. Ništa nije promenjeno.';
+      message = 'Samo finansijski tim može da proknjiži fakturu sa SEF-a iz perioda pre početka knjiga. Ništa nije promenjeno.';
   end if;
   if p_company_id is null or p_source is null or p_source_id is null or p_partner_id is null
      or p_amount_rsd is null or p_amount_eur is null or p_exchange_rate is null or p_eur_rate is null then
@@ -331,12 +353,94 @@ end $$;
 revoke all on function public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric) from public, anon;
 grant execute on function public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric) to authenticated;
 
--- ── 3. Checks ───────────────────────────────────────────────────────────────
+-- ── 3. Linking a waiting inbox row with an opening invoice it was proposed ─
+
+create or replace function public.sef_inbox_link_opening_row(p_id uuid, p_invoice_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  s public.sef_inbox%rowtype;
+  i record;
+begin
+  if not coalesce(public.can_write_books(), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Samo finansijski tim može da poveže fakturu sa SEF-a sa početnim stanjem. Ništa nije promenjeno.';
+  end if;
+  if p_id is null or p_invoice_id is null then
+    raise exception using errcode = 'null_value_not_allowed',
+      message = 'Nije rečeno koja faktura sa SEF-a se povezuje i sa kojom fakturom iz početnog stanja. Ništa nije promenjeno.';
+  end if;
+
+  select * into s from public.sef_inbox where id = p_id for update;
+  if not found then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ova faktura sa SEF-a više ne čeka u sandučetu: proknjižena je, povezana, odbijena ili zanemarena. Ništa nije promenjeno.';
+  end if;
+  if not coalesce(public.has_company_access(s.company_id), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Nemate pristup firmi ove fakture sa SEF-a. Ništa nije promenjeno.';
+  end if;
+  if s.state <> 'pending' or s.imported_invoice_id is not null then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ova faktura sa SEF-a više ne čeka u sandučetu: proknjižena je, povezana, odbijena ili zanemarena. Ništa nije promenjeno.';
+  end if;
+  -- The automatic link's rule (sef_inbox_link_opening): a voided invoice is nobody's.
+  if lower(coalesce(s.sef_status, '')) in ('cancelled', 'storno', 'rejected') then
+    raise exception using errcode = 'SEFOL',
+      message = 'Faktura je stornirana, otkazana ili odbijena na SEF-u i ne povezuje se sa početnim stanjem. Ništa nije promenjeno.';
+  end if;
+
+  -- Locked, so two rows linking one invoice at once are taken one after the other.
+  select inv.id, inv.company_id, inv.opening_balance, inv.deleted_at into i
+    from public.invoices inv where inv.id = p_invoice_id for update;
+  if not found or i.deleted_at is not null or not coalesce(i.opening_balance, false) then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ta faktura nije u početnom stanju: obrisana je ili nema oznaku početnog stanja. Ništa nije promenjeno.';
+  end if;
+  if i.company_id is distinct from s.company_id then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ta faktura iz početnog stanja pripada drugoj firmi, a ne firmi ove fakture sa SEF-a. Ništa nije promenjeno.';
+  end if;
+  if exists (select 1 from public.sef_inbox x where x.imported_invoice_id = p_invoice_id) then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ta faktura iz početnog stanja već ima svoju fakturu sa SEF-a. Ništa nije promenjeno.';
+  end if;
+  if not exists (
+       select 1
+         from public.opening_match(s.company_id, s.direction,
+                                   case when s.direction = 'sales' then s.customer_vat_number else s.supplier_vat_number end,
+                                   s.document_number, s.document_type, s.amount, s.currency) m
+        where m.invoice_id = p_invoice_id) then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ta faktura iz početnog stanja više ne odgovara ovoj fakturi sa SEF-a po PIB-u, broju, iznosu, valuti ili vrsti. Ništa nije promenjeno.';
+  end if;
+
+  -- Exactly as sef_inbox_mark_imported marks a row.
+  update public.sef_inbox
+     set state = 'imported', imported_invoice_id = p_invoice_id, imported_at = now()
+   where id = p_id and state = 'pending' and imported_invoice_id is null;
+  if not found then
+    raise exception using errcode = 'SEFOL',
+      message = 'Ova faktura sa SEF-a više ne čeka u sandučetu: proknjižena je, povezana, odbijena ili zanemarena. Ništa nije promenjeno.';
+  end if;
+end $$;
+
+comment on function public.sef_inbox_link_opening_row(uuid, uuid) is
+  'Links a waiting SEF inbox row with an opening-balance invoice it was proposed for, re-checking the proposal (R15). can_write_books(). 20261130110000.';
+
+revoke all on function public.sef_inbox_link_opening_row(uuid, uuid) from public, anon;
+grant execute on function public.sef_inbox_link_opening_row(uuid, uuid) to authenticated;
+
+-- ── 4. Checks ───────────────────────────────────────────────────────────────
 
 do $$
 declare
   v_book text := 'public.book_pre_books_invoice(uuid, text, uuid, uuid, numeric, numeric, numeric, numeric)';
   v_cand text := 'public.pre_books_candidates(uuid, uuid, text)';
+  v_link text := 'public.sef_inbox_link_opening_row(uuid, uuid)';
   v_def  boolean;
   v_conf text[];
   v_src  text;
@@ -369,6 +473,36 @@ begin
   if (length(v_src) - length(replace(v_src, '_type, '''') ~* ''credit'' or btrim(coalesce(', '')))
      / length('_type, '''') ~* ''credit'' or btrim(coalesce(') <> 2 then
     raise exception '% does not leave credit notes out of both branches -- rolling back', v_cand;
+  end if;
+  if v_src not like '%and a.turnover_date < public.books_start()%' then
+    raise exception '% offers archive invoices whose turnover is not before books start (R14) -- rolling back', v_cand;
+  end if;
+
+  select p.prosecdef, p.proconfig, p.prosrc into v_def, v_conf, v_src from pg_proc p where p.oid = v_link::regprocedure;
+  if not v_def or not ('search_path=public, pg_temp' = any (coalesce(v_conf, '{}'::text[]))) then
+    raise exception '% is not security definer with search_path public, pg_temp -- rolling back', v_link;
+  end if;
+  if v_src not like '%if not coalesce(public.can_write_books(), false) then%'
+     or v_src not like '%if not coalesce(public.has_company_access(s.company_id), false) then%'
+     or v_src not like '%if s.state <> ''pending'' or s.imported_invoice_id is not null then%'
+     or v_src not like '%not coalesce(i.opening_balance, false)%'
+     or v_src not like '%if i.company_id is distinct from s.company_id then%'
+     or v_src not like '%if exists (select 1 from public.sef_inbox x where x.imported_invoice_id = p_invoice_id) then%'
+     or v_src not like '%from public.opening_match(s.company_id, s.direction,%' then
+    raise exception '% does not ask everything R15 asks before linking -- rolling back', v_link;
+  end if;
+  if has_function_privilege('anon', v_link, 'execute') or not has_function_privilege('authenticated', v_link, 'execute') then
+    raise exception '% must be executable by authenticated and not by anon -- rolling back', v_link;
+  end if;
+
+  -- One wording for every can_write_books() refusal of 20261130090000..110000.
+  if exists (select 1 from pg_proc p
+              where p.oid in ('public.sef_inbox_ignore(uuid[])'::regprocedure, 'public.sef_inbox_unignore(uuid[])'::regprocedure,
+                              v_book::regprocedure, v_link::regprocedure)
+                and p.prosrc not like '%if not coalesce(public.can_write_books(), false) then
+    raise exception using errcode = ''insufficient_privilege'',
+      message = ''Samo finansijski tim može da %') then
+    raise exception 'a can_write_books() refusal of the SEF archive functions is not worded „Samo finansijski tim može da …“ -- rolling back';
   end if;
 
   if has_function_privilege('anon', v_book, 'execute') or has_function_privilege('anon', v_cand, 'execute') then
