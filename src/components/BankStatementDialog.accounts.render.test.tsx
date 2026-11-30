@@ -163,7 +163,7 @@ const twoRows = () => {
 const post = async () => {
   fireEvent.click(screen.getByText(/^Proknjiži \(\d+\)$/))
   await waitFor(() =>
-    expect(Boolean(screen.queryByText('Izvod je proknjižen.')) || warning() !== '').toBe(true))
+    expect(Boolean(screen.queryByText(/^(Izvod je proknjižen|Izvod nije zapisan|Ništa nije proknjiženo)\.$/)) || warning() !== '').toBe(true))
 }
 
 /** Every write, and every rpc but the books-start read the dialog makes when it opens. */
@@ -500,5 +500,164 @@ describe('a reopened statement keeps its lines', () => {
     expect(rpcs('record_statement')).toEqual([])
     expect(inserts('transactions')).toHaveLength(1)
     expect(inserts('transactions')[0]).not.toHaveProperty('statement_line_id')
+  })
+})
+
+// ── Fix round 1 ─────────────────────────────────────────────────────────────
+
+describe('fix round 1: the post', () => {
+  it('a refused statement record is said, and the post is not called finished', async () => {
+    mockState.insertError = (table) => table === 'import_logs' ? { message: 'zapis odbijen' } : null
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(screen.getByText('Izvod nije zapisan.')).toBeInTheDocument()
+    expect(screen.queryByText('Izvod je proknjižen.')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Ručno proknjiženo stavki: 2 i zapisano redova izvoda na računu 105-0000000000001-11: 2, '
+      + 'ali zapis o uvozu nije upisan: zapis odbijen. Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. '
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.')
+    expect(screen.getByText('Zatvori')).toBeInTheDocument()
+  })
+
+  it('a booking refused as already booked is skipped and counted, keeps its line, and the post finishes', async () => {
+    // Not found by the read (a soft-deleted booking is hidden), refused by the unique index.
+    mockState.insertError = (table, p) => table === 'transactions' && p.note === 'Placanje robe' ? { code: '23505', message: 'duplicate key' } : null
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(screen.getByText('Izvod je proknjižen.')).toBeInTheDocument()
+    expect(screen.getByText(/Preskočeno kao već uvezeno: 1\./)).toBeInTheDocument()
+    expect(rpcs('record_statement')[0].p_lines).toHaveLength(2)
+    expect(rpcs('delete_statement_cascade')).toEqual([])
+    expect(rpcs('abandon_statement_batch')).toEqual([])
+    expect(mockState.writes.filter(w => w.table === 'statement_lines' && w.op === 'delete')).toEqual([])
+    expect(inserts('import_logs')).toEqual([expect.objectContaining({
+      row_count: 1, note: 'Proknjiženo stavki: 1, preskočeno kao već uvezeno: 1', company_account_id: 'a1',
+    })])
+  })
+
+  it('a post that wrote no line and no booking records nothing, and says so', async () => {
+    const hash = (i: number, date: string, d: string, c: string, opis: string) =>
+      JSON.stringify(['co', 'b1', '12', i, date, d, c, 'RSD', opis, '', ''])
+    const both = [hash(0, '2026-11-03', '1500', '', 'Placanje robe'), hash(1, '2026-11-04', '', '9000', 'Uplata kupca')]
+    mockState.tables.transactions = both.map((h, i) => ({ id: `old-${i}`, import_hash: h }))
+    mockState.insertError = (table, p) => table === 'transactions' && both.includes(p.import_hash) ? { code: '23505', message: 'duplicate' } : null
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(screen.getByText('Ništa nije proknjiženo.')).toBeInTheDocument()
+    expect(screen.getByText('Svi redovi ovog izvoda već su na računu 105-0000000000001-11, a nijedna stavka nije proknjižena, pa izvod nije zapisan.')).toBeInTheDocument()
+    expect(rpcs('record_statement')).toEqual([])
+    expect(inserts('import_logs')).toEqual([])
+  })
+
+  it('a post that only took over lines of an unfinished post is still recorded', async () => {
+    const both = [
+      JSON.stringify(['co', 'b1', '12', 0, '2026-11-03', '1500', '', 'RSD', 'Placanje robe', '', '']),
+      JSON.stringify(['co', 'b1', '12', 1, '2026-11-04', '', '9000', 'RSD', 'Uplata kupca', '', '']),
+    ]
+    mockState.insertError = (table, p) => table === 'transactions' && both.includes(p.import_hash) ? { code: '23505', message: 'duplicate' } : null
+    mockState.rpc.record_statement = (args) => {
+      mockState.tables.statement_lines = [{ id: 'adopted', import_batch_id: args.p_import_batch_id }]
+      return { data: { ids: ['adopted', 'adopted-2'], inserted: 0 }, error: null }
+    }
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(inserts('import_logs')).toHaveLength(1)
+  })
+})
+
+describe('fix round 1: the editor', () => {
+  const BATCH = 'batch-old'
+  const stored = (over: Record<string, unknown>): any => ({
+    import_batch_id: BATCH, partner_id: null, statement_number: '7',
+    currency: 'RSD', exchange_rate: 1, eur_rate: 117.2, type: 'direct', status: 'posted',
+    is_advance: false, pl_impact: true, reference_number: null, model: null, account_number: null,
+    revenue_stream: null, pl_subcategory: null, dept_subcategory: null, expense_description: null, project_id: null,
+    cf_type: null, cf_frequency: null, cf_next_month_est: null, ...over,
+  })
+  const COST = stored({
+    id: 'tx-1', note: 'Placanje robe', transaction_date: '2026-11-03', tx_subtype: 'expense',
+    amount: 1500, amount_rsd: 1500, amount_eur: 12.8, pl_category: 'Kancelarija', department: 'Uprava', statement_line_id: 'l1',
+  })
+  const reopen = async (log: Record<string, unknown> = {}) => {
+    mockState.tables.transactions = [COST]
+    const editLog = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
+      import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,
+    }
+    mockState.tables.import_logs = [editLog]
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={editLog} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Placanje robe'))
+  }
+  const save = async () => {
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() =>
+      expect(Boolean(screen.queryByText(/Izvod je sačuvan/)) || warning() !== '').toBe(true))
+  }
+  const lineWrites = () => mockState.writes.filter(w => w.table === 'statement_lines')
+
+  it('a removed row whose line the delete did not reach says the line stays', async () => {
+    mockState.deleteRemovesNothing = (table) => table === 'statement_lines'
+    await reopen()
+    fireEvent.click(within(header(0)).getByText('×'))
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(warning()).toBe('Redova izvoda uklonjenih stavki koji nisu obrisani: 1. Oni i dalje ulaze u stanje računa; '
+      + 'administrator ili vlasnik može da ih ukloni brisanjem celog izvoda preko „Obriši izvod“.')
+  })
+
+  it('a save tried again after a later row failed books each added row once', async () => {
+    let refuse = true
+    mockState.insertError = (table, p) => table === 'transactions' && p.note === 'Druga' && refuse ? { message: 'Baza je odbila red.' } : null
+    await reopen()
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    typeRow(1, { date: '2026-11-05', opis: 'Kamata', uplata: '250' })
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    typeRow(2, { date: '2026-11-06', opis: 'Druga', uplata: '40' })
+    await save()
+    expect(warning()).toBe('Greška: Baza je odbila red.')
+    const kamata = inserts('transactions').filter(t => t.note === 'Kamata')
+    expect(kamata).toHaveLength(1)
+
+    refuse = false
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    // One booking per row: the first added row is now updated, not inserted again.
+    expect(inserts('transactions').filter(t => t.note === 'Kamata')).toHaveLength(1)
+    expect(inserts('transactions').filter(t => t.note === 'Druga')).toHaveLength(2) // the refused try and the one that went in
+    const kamataId = mockState.tables.transactions.find((t: any) => t.note === 'Kamata').id
+    expect(writesOf('transactions', 'update').some(w => w.filters.some(([c, v]) => c === 'id' && v === kamataId))).toBe(true)
+    // Its line was written once, by the first try.
+    expect(rpcs('record_statement').filter(r => r.p_lines[0].amount === 250)).toHaveLength(1)
+  })
+
+  it('a file statement\'s line never moves with the booking\'s date', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    fireEvent.change(header(0).querySelector('input[type="date"]')!, { target: { value: '2026-11-07' } })
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(lineWrites()).toEqual([])
+  })
+
+  it('a file statement\'s line takes a new figure and keeps its date when both changed', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    fireEvent.change(header(0).querySelector('input[type="date"]')!, { target: { value: '2026-11-07' } })
+    fireEvent.change(cell('Isplata', 0), { target: { value: '1600' } })
+    await save()
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] }])
+  })
+
+  it('a new statement number reaches the statement\'s lines', async () => {
+    await reopen()
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_number: '8' }, filters: [['import_batch_id', BATCH]] }])
   })
 })

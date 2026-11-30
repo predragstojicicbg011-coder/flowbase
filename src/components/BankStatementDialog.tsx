@@ -88,6 +88,11 @@ const withStop = (m: string): string => `${withoutStop(m)}.`
 
 /** Under the edit banner, for a statement posted on no company account. *(plan wording)* */
 const LEGACY_EDIT = 'Ovaj izvod nije vezan za račun firme, pa izmene i dodate stavke ne pomeraju stanje po računima.'
+/** What to do about a statement whose record was refused: as BulkImport says it. *(plan wording, Task 4)* */
+const NOT_RECORDED_REMEDY = 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.'
+/** Lines of removed rows that the delete did not reach (RLS: deleting a line is the administrator's and the owner's). *(plan wording)* */
+const linesKeptText = (n: number) =>
+  `Redova izvoda uklonjenih stavki koji nisu obrisani: ${n}. Oni i dalje ulaze u stanje računa; administrator ili vlasnik može da ih ukloni brisanjem celog izvoda preko „Obriši izvod“.`
 /** A line written for a row added in this save could not be taken back after the save failed. *(plan wording)* */
 const LINE_LEFT_BEHIND = ' Red izvoda dodate stavke ostao je zapisan na računu; sačuvajte izmenu ponovo i stavka će ga preuzeti.'
 
@@ -389,6 +394,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      * edits and added rows move no balance.
      */
     accountId: string | null
+    /** The statement number as the editor showed it when the statement was opened. */
+    statementNumber: string
     /**
      * The months the editable rows sat in when the statement was opened.
      *
@@ -409,7 +416,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   // closing the dialog without saving changes nothing.
   // A row of a typed statement takes its statement line with it; a file
   // statement's row keeps its line, because the bank did move that money.
-  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null }[]>([])
+  // `soft_deleted`: a save that failed afterwards already soft-deleted it, so
+  // the next save does not try again (it would be refused as already gone).
+  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null; soft_deleted?: boolean }[]>([])
 
   const applyQuickFillRow = (rowId: string, scriptId: string) => {
     const script = quickFillScripts.find(sc => sc.id === scriptId)
@@ -433,6 +442,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     })
   }
   const [posted, setPosted] = useState(false)
+  /**
+   * What the finished screen says: bookings written, rows skipped as already
+   * booked, the statement record refused (its message), or that the post
+   * wrote nothing at all and so recorded nothing.
+   */
+  const [done, setDone] = useState<{ booked: number; skipped: number; refusal: string; note: string }>({ booked: 0, skipped: 0, refusal: '', note: '' })
   const [error, setError] = useState('')
   const [invoiceSearch, setInvoiceSearch] = useState<Record<string, string>>({})
   /**
@@ -906,9 +921,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setExpandedRow(null)
       // A file's name is not a statement number, so it is left out of that
       // box rather than shown there as one.
-      setStatementNumber(log.import_type === 'bank_statement'
+      const openedNumber = log.import_type === 'bank_statement'
         ? ''
-        : String(log.file_name || '').replace(/^Statement #/, '').replace(/^Izvod #/, '').trim())
+        : String(log.file_name || '').replace(/^Statement #/, '').replace(/^Izvod #/, '').trim()
+      setStatementNumber(openedNumber)
       setEditDescription(log.note || '')
       if (log.default_currency) setDefaultCurrency(log.default_currency)
       setEditing({
@@ -920,6 +936,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         fromFile: log.import_type === 'bank_statement',
         fileName: log.file_name || null,
         accountId: log.company_account_id ?? null,
+        statementNumber: openedNumber,
         label: log.file_name || 'Ručni unos',
         lockedCount: loaded.filter(r => r.locked).length,
         originalMonths: Array.from(new Set(
@@ -1326,13 +1343,14 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // already booked has its line from the post that booked it (or was
     // booked before lines existed) and gets none. Refused, nothing is booked.
     const lineIdOf: Record<string, string> = {}
+    let linesInserted = 0
     if (target.account) {
       try {
         const existing = await existingImportHashes(supabase as any, hashes)
         const lineRows = validRows.map((row, i) => ({ row, hash: hashes[i] }))
           .filter(({ row, hash }) => !existing.has(hash) && bankAmountOf(row) !== 0)
         if (lineRows.length > 0) {
-          const { ids } = await recordStatement(supabase as any, target.account.id, importBatchId,
+          const { ids, inserted } = await recordStatement(supabase as any, target.account.id, importBatchId,
             lineRows.map(({ row, hash }) => ({
               key: hash,
               statementNumber: statementNumber || null,
@@ -1340,6 +1358,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
               amount: bankAmountOf(row),
             })))
           lineRows.forEach(({ hash }, i) => { lineIdOf[hash] = ids[i] })
+          linesInserted = inserted
         }
       } catch (err: any) {
         setError(`${STATEMENT_ACCOUNT_TEXT.linesFailed(withoutStop(err?.message || String(err)))} Ništa nije sačuvano.`)
@@ -1863,10 +1882,53 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
 
     try {
-      // Record the batch, last, so the statement can be found and reopened later.
-      await writeRecord(validRows.length - skippedDuplicates, skippedDuplicates > 0
-        ? `Proknjiženo stavki: ${validRows.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
-        : `Ručno proknjiženo stavki: ${validRows.length}`)
+      // ── The statement record, last ────────────────────────────────────
+      //
+      // Only once every booking is written. A row refused as already booked
+      // (23505: its booking exists, perhaps soft-deleted and hidden) is
+      // skipped and counted, and keeps the line this post wrote for it -- the
+      // record makes that line deletable. A post on an account that wrote
+      // nothing at all -- no booking, no new line, no line taken over from an
+      // unfinished post -- records no statement: "Obriši izvod" would have
+      // nothing to delete (BulkImport's ruling 4).
+      let recordIt = true
+      let doneNote = ''
+      if (target.account && bookingsWritten === 0 && linesInserted === 0) {
+        const [ownLines, ownCover] = await Promise.all([
+          supabase.from('statement_lines').select('id').eq('import_batch_id', importBatchId).limit(1),
+          supabase.from('statement_bank_balances').select('id').eq('import_batch_id', importBatchId).limit(1),
+        ])
+        // Unread is as good as owned: a record too many is deletable, one too few is not.
+        recordIt = !!(ownLines.error || ownCover.error)
+          || (ownLines.data || []).length > 0 || (ownCover.data || []).length > 0
+        // *(plan wording, after Task 4)*
+        if (!recordIt) doneNote = `Svi redovi ovog izvoda već su na računu ${formatAccount(target.account.account_number)}, a nijedna stavka nije proknjižena, pa izvod nije zapisan.`
+      }
+      let refusal = ''
+      if (recordIt) {
+        // Record the batch, so the statement can be found and reopened later.
+        const booked = skippedDuplicates > 0
+          ? `Proknjiženo stavki: ${validRows.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
+          : `Ručno proknjiženo stavki: ${validRows.length}`
+        const refused = await writeRecord(validRows.length - skippedDuplicates, booked)
+        if (refused !== null) {
+          // The record is what lists the statement and lets "Obriši izvod"
+          // delete it: refused, the post is not finished, and is not called
+          // so. *(plan wording, Task 4)*
+          const written = target.account
+            ? `${booked} i zapisano redova izvoda na računu ${formatAccount(target.account.account_number)}: ${linesInserted}`
+            : booked
+          refusal = `${written}, ali zapis o uvozu nije upisan: ${withStop(refused)} Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. ${NOT_RECORDED_REMEDY}`
+          setHistoryRefresh(n => n + 1)
+        }
+      }
+      setDone({ booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates, refusal, note: doneNote })
+      if (refusal || doneNote) {
+        // Said on the finished screen, which stays until it is closed.
+        setPosted(true)
+        setPosting(false)
+        return
+      }
       if (skippedDuplicates > 0) {
         setError(`Napomena: ${skippedDuplicates} od ${validRows.length} stavki je već bilo uvezeno i preskočeno je.`)
       }
@@ -2059,36 +2121,73 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
     /**
      * A stored row's line rewritten when its figure, box or date changed --
-     * not when only what the row IS changed (Review Focus 3). A file
-     * statement's line keeps its own date unless the date was changed: a
-     * Halcom line carries its cover's date, not the row's.
+     * not when only what the row IS changed (Review Focus 3). A FILE
+     * statement's line stays on the bank's date whatever the booking's date
+     * becomes (a Halcom line carries its cover's date): only its amount is
+     * ever rewritten (controller's ruling). A typed statement's line follows
+     * the row's date.
      */
     const correctLine = async (row: StatementRow) => {
       const lineId = row.seed?.statement_line_id
       if (!row.tx_id || !lineId) return
       const correction = lineCorrection(row, row.seed)
       if (!correction) return
-      const patch = editing.fromFile && row.date === row.seed!.date ? { amount: correction.amount } : correction
+      let patch: { statement_date?: string; amount: number } = correction
+      if (editing.fromFile) {
+        if (Math.round(correction.amount * 100) === Math.round(bankAmountOf(row.seed!) * 100)) return
+        patch = { amount: correction.amount }
+      }
       const { error: lineErr } = await supabase.from('statement_lines').update(patch).eq('id', lineId)
       if (lineErr) throw lineErr
     }
+    /**
+     * A row added in this save, once its booking is written: the grid holds
+     * it as a stored row from now on, so a save tried again after a later
+     * failure updates it instead of booking it a second time.
+     */
+    const markBooked = (original: StatementRow, txId: string, source: RowSource, lineId: string | null) => {
+      const seed: RowSeed = {
+        tx_id: txId, source, locked: false,
+        date: original.date, partner_name: original.partner_name, partner_id: original.partner_id,
+        description: original.description, debit: original.debit, credit: original.credit,
+        currency: original.currency, reference_number: original.reference_number, model: original.model,
+        account_number: original.account_number, tx_type: original.tx_type, tx_subtype: original.tx_subtype,
+        pt_direction: original.pt_direction, pt_period: original.pt_period, linked_invoice_id: original.linked_invoice_id,
+        pl_category_name: original.pl_category_name, pl_subcategory_name: original.pl_subcategory_name,
+        department_name: original.department_name, revenue_stream: original.revenue_stream,
+        project_id: original.project_id, cf_type: original.cf_type, cf_frequency: original.cf_frequency,
+        cf_next_month_est: original.cf_next_month_est, note: original.note, is_advance: original.is_advance,
+        statement_line_id: lineId,
+      }
+      setRows(prev => prev.map(r => r.id === original.id ? { ...r, tx_id: txId, source, seed, subtype_chosen: true } : r))
+    }
+    /** Lines of removed rows the delete did not reach. */
+    let linesKept = 0
 
     try {
       // ── Rows dropped from the grid ────────────────────────────────────────
       for (const removed of removedRows) {
-        if (removed.source === 'transactions') {
-          const { data: links } = await supabase.from('invoice_transaction_links')
-            .select('invoice_id').eq('transaction_id', removed.id)
-          for (const l of links || []) touchedInvoices.add(l.invoice_id)
-          await supabase.from('invoice_transaction_links').delete().eq('transaction_id', removed.id)
+        if (!removed.soft_deleted) {
+          if (removed.source === 'transactions') {
+            const { data: links } = await supabase.from('invoice_transaction_links')
+              .select('invoice_id').eq('transaction_id', removed.id)
+            for (const l of links || []) touchedInvoices.add(l.invoice_id)
+            await supabase.from('invoice_transaction_links').delete().eq('transaction_id', removed.id)
+          }
+          const del = await softDeleteRow(supabase, removed.source, removed.id)
+          if (!del.ok) throw new Error(del.message)
+          setRemovedRows(prev => prev.map(r => r.id === removed.id ? { ...r, soft_deleted: true } : r))
         }
-        const del = await softDeleteRow(supabase, removed.source, removed.id)
-        if (!del.ok) throw new Error(del.message)
         // A typed statement's row takes its line: the bank never moved that
-        // money. A file statement's row keeps it -- the bank did.
+        // money. A file statement's row keeps it -- the bank did. A delete
+        // RLS refuses removes nothing and says nothing, so the rows it
+        // removed are counted.
         if (!editing.fromFile && removed.statement_line_id) {
-          const { error: lineErr } = await supabase.from('statement_lines').delete().eq('id', removed.statement_line_id)
+          const { data: gone, error: lineErr } = await supabase.from('statement_lines')
+            .delete().eq('id', removed.statement_line_id).select('id')
           if (lineErr) throw lineErr
+          if ((gone || []).length === 0) linesKept++
+          setRemovedRows(prev => prev.map(r => r.id === removed.id ? { ...r, statement_line_id: null } : r))
         }
       }
 
@@ -2120,10 +2219,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             // No import_hash: a row typed into an existing statement has no
             // source file line to be idempotent against.
             const line = await lineForNewRow(row)
-            const { error: ptErr } = await supabase.from('passthrough')
-              .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired', ...line })
+            const { data: createdPt, error: ptErr } = await supabase.from('passthrough')
+              .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired', ...line }).select('id').single()
             if (ptErr) throw ptErr
-            if ('statement_line_id' in line) pendingLines.delete(line.statement_line_id)
+            const lineId = 'statement_line_id' in line ? line.statement_line_id : null
+            if (lineId) pendingLines.delete(lineId)
+            if (createdPt?.id) markBooked(original, createdPt.id, 'passthrough', lineId)
           }
           continue
         }
@@ -2181,8 +2282,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           const { data: created, error: txErr } = await supabase.from('transactions')
             .insert({ ...payload, import_batch_id: editing.batchId, ...line }).select().single()
           if (txErr) throw txErr
-          if ('statement_line_id' in line) pendingLines.delete(line.statement_line_id)
+          const lineId = 'statement_line_id' in line ? line.statement_line_id : null
+          if (lineId) pendingLines.delete(lineId)
           txId = created?.id
+          if (txId) markBooked(original, txId, 'transactions', lineId)
         }
         if (!txId) continue
 
@@ -2227,6 +2330,14 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
       for (const invoiceId of Array.from(touchedInvoices)) await refreshInvoiceStatus(invoiceId)
 
+      // A new statement number reaches the statement's lines too, so one
+      // statement's lines never carry two numbers (controller's ruling).
+      if (statementNumber !== editing.statementNumber) {
+        const { error: numberErr } = await supabase.from('statement_lines')
+          .update({ statement_number: statementNumber || null }).eq('import_batch_id', editing.batchId)
+        if (numberErr) throw numberErr
+      }
+
       // ── The log entry, rewritten to match what the statement now holds ────
       const span = statementSpan(rows)
       const { error: logErr } = await supabase.from('import_logs').update({
@@ -2247,6 +2358,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         (editing.lockedCount > 0 ? `, nedirnutih stavki kredita: ${editing.lockedCount}` : '') + '.'
       )
       exitEdit()
+      if (linesKept > 0) setError(linesKeptText(linesKept))
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
@@ -2302,8 +2414,27 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>Izvod je proknjižen.</div>
-        <div style={{ fontSize: '13px', color: DIALOG.dim }}>Dodato: {countOf(validRows.length, 'transakcija', 'transakcije', 'transakcija')}.</div>
+        {/* *(plan wording)* for the refused record and the post that wrote nothing */}
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>
+          {done.refusal ? 'Izvod nije zapisan.' : done.note ? 'Ništa nije proknjiženo.' : 'Izvod je proknjižen.'}
+        </div>
+        <div style={{ fontSize: '13px', color: DIALOG.dim }}>
+          Dodato: {countOf(done.booked, 'transakcija', 'transakcije', 'transakcija')}.
+          {done.skipped > 0 && ` Preskočeno kao već uvezeno: ${done.skipped}.`}
+        </div>
+        {done.refusal && (
+          <div role="alert" style={{
+            fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
+            border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '10px 14px',
+            maxWidth: '560px', textAlign: 'left' as const,
+          }}>
+            {done.refusal}
+          </div>
+        )}
+        {done.note && <div style={{ fontSize: '12px', color: DIALOG.dim, maxWidth: '560px', textAlign: 'center' as const }}>{done.note}</div>}
+        {(done.refusal || done.note) && (
+          <button style={s.btnPrimary} onClick={() => { onImported(); onClose() }}>Zatvori</button>
+        )}
       </div>
     </div>
   )
