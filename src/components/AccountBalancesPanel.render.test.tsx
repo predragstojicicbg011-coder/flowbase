@@ -1,5 +1,6 @@
 import React from 'react'
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import AccountBalancesPanel from './AccountBalancesPanel'
 
 /**
@@ -21,18 +22,20 @@ jest.mock('../supabase', () => ({
 }))
 
 // The panel opens on today, so the clock is pinned: the test does not depend on
-// the day it runs.
+// the day it runs. Noon UTC unless a test moves it.
 const FIXED_NOW = Date.UTC(2026, 10, 30, 12, 0, 0)
+let now = FIXED_NOW
 const RealDate = Date
 class FixedDate extends RealDate {
   constructor(...args: any[]) {
-    if (args.length === 0) super(FIXED_NOW)
+    if (args.length === 0) super(now)
     else super(...(args as [any]))
   }
-  static now() { return FIXED_NOW }
+  static now() { return now }
 }
 beforeAll(() => { ;(global as any).Date = FixedDate })
 afterAll(() => { ;(global as any).Date = RealDate })
+afterEach(() => { now = FIXED_NOW })
 
 const line = (o: Record<string, any>) => ({
   company_id: 'co', bank_id: 'b1', bank_name: 'Banka Primer', currency: 'RSD',
@@ -144,6 +147,81 @@ describe('Stanje po računima', () => {
     expect(calls('books_start')).toHaveLength(1)
   })
 
+  it('opens on today in Belgrade, not the UTC date, half an hour before midnight UTC', async () => {
+    now = Date.UTC(2026, 10, 29, 23, 30, 0) // 30.11.2026 00:30 in Belgrade
+    await open()
+    expect(screen.getByLabelText('Stanje na dan:')).toHaveValue('2026-11-30')
+    expect(calls('account_balances')).toEqual([['account_balances', { p_company_ids: ['co'], p_on: '2026-11-30' }]])
+  })
+
+  it('refuses a day before the opening day without asking, and says which day it shows', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '2026-10-15' } })
+    expect(screen.getByText('Stanje po računima počinje 31.10.2026 (početno stanje). Prikazano je stanje na dan 30.11.2026.')).toBeInTheDocument()
+    expect(screen.getByText('105-0000000000001-11')).toBeInTheDocument()
+    expect(calls('account_balances')).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '2026-10-31' } })
+    await waitFor(() => expect(calls('account_balances')).toHaveLength(2))
+    expect(calls('account_balances')[1][1]).toEqual({ p_company_ids: ['co'], p_on: '2026-10-31' })
+    expect(screen.queryByText(/Stanje po računima počinje/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the last whole day when the date field is emptied, and says so', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '' } })
+    expect(screen.getByText('Datum nije potpun. Prikazano je stanje na dan 30.11.2026.')).toBeInTheDocument()
+    expect(screen.getByText('105-0000000000001-11')).toBeInTheDocument()
+    expect(calls('account_balances')).toHaveLength(1)
+  })
+
+  describe('a new day while the previous answer is out', () => {
+    let pending: Record<string, (rows: any[]) => void>
+    beforeEach(() => {
+      pending = {}
+      mockRpc.mockImplementation((fn: string, args: any) => {
+        if (fn === 'account_balances' && args.p_on !== '2026-11-30') {
+          return new Promise(ok => { pending[args.p_on] = rows => ok({ data: rows, error: null }) })
+        }
+        return Promise.resolve({ data: answers[fn], error: null })
+      })
+    })
+
+    it('shows no figures of the previous day under the new one', async () => {
+      await open()
+      fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '2026-11-15' } })
+      expect(await screen.findByText('Učitavanje…')).toBeInTheDocument()
+      expect(screen.queryByText('105-0000000000001-11')).not.toBeInTheDocument()
+      await act(async () => { pending['2026-11-15']([R1]) })
+      expect(await screen.findByText('105-0000000000001-11')).toBeInTheDocument()
+    })
+
+    it('ignores the older answer when it arrives last', async () => {
+      await open()
+      fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '2026-11-15' } })
+      fireEvent.change(screen.getByLabelText('Stanje na dan:'), { target: { value: '2026-11-20' } })
+      await waitFor(() => expect(Object.keys(pending).sort()).toEqual(['2026-11-15', '2026-11-20']))
+      await act(async () => { pending['2026-11-20']([E1]) })
+      expect(await screen.findByText('105-0000000000003-33')).toBeInTheDocument()
+      await act(async () => { pending['2026-11-15']([R1]) })
+      expect(screen.queryByText('105-0000000000001-11')).not.toBeInTheDocument()
+      expect(screen.getByText('105-0000000000003-33')).toBeInTheDocument()
+    })
+  })
+
+  it('opens and closes the days of an account from the keyboard', async () => {
+    await open()
+    const button = screen.getByRole('button', { name: '105-0000000000001-11' })
+    expect(button).toHaveAttribute('aria-expanded', 'false')
+    button.focus()
+    userEvent.keyboard('{Enter}')
+    expect(await screen.findByText('Dnevni pregled — Banka Primer 105-0000000000001-11')).toBeInTheDocument()
+    const again = screen.getByRole('button', { name: '105-0000000000001-11' })
+    expect(again).toHaveAttribute('aria-expanded', 'true')
+    again.focus()
+    userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByText(/Dnevni pregled/)).not.toBeInTheDocument())
+  })
+
   it('opens one account\'s days, opening first', async () => {
     await open()
     fireEvent.click(screen.getByText('105-0000000000001-11'))
@@ -213,6 +291,16 @@ describe('Stanje po računima', () => {
       : { data: answers[fn], error: null }))
     render(<AccountBalancesPanel companyIds={['co']} />)
     expect(await screen.findByText('Stanje po računima nije učitano: canceling statement due to statement timeout')).toBeInTheDocument()
+  })
+
+  it('says why books start could not be read, in its own words once', async () => {
+    mockRpc.mockImplementation((fn: string) => Promise.resolve(fn === 'books_start'
+      ? { data: null, error: { message: 'permission denied' } }
+      : { data: answers[fn], error: null }))
+    render(<AccountBalancesPanel companyIds={['co']} />)
+    expect(await screen.findByText('Početak knjiga nije mogao da se pročita: permission denied')).toBeInTheDocument()
+    expect(screen.queryByText(/nije učitano/)).not.toBeInTheDocument()
+    expect(calls('account_balances')).toHaveLength(0)
   })
 
   it('reads nothing from the ledger', async () => {

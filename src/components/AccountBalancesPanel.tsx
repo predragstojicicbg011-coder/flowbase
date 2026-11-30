@@ -3,6 +3,7 @@ import { supabase } from '../supabase'
 import { fmtNum } from '../utils/formatters'
 import { formatAccount } from '../services/bankCodes'
 import { isIsoDate, loadBooksStart, srDate } from '../services/sef/archiveClient'
+import { belgradeToday } from '../utils/today'
 import {
   bankSays, currencyTotals, dayBefore, lastStatementText, loadAccountBalances, loadAccountDaily, openingCheck,
   type AccountBalanceRow, type AccountDay, type BankWithoutAccount,
@@ -23,7 +24,11 @@ const RED = '#FF5B5A'
 
 export default function AccountBalancesPanel({ companyIds }: { companyIds: string[] }) {
   const key = companyIds.join(',')
-  const [on, setOn] = useState(() => new Date().toISOString().slice(0, 10))
+  // `on` is the day the figures are for; `typed` is what the date field holds.
+  // A typed value that is not a whole date, or lies before the opening day,
+  // never reaches the server: `on` keeps the last valid day and a note says so.
+  const [on, setOn] = useState(() => belgradeToday())
+  const [typed, setTyped] = useState(on)
   // undefined while it is read; null when it is not set.
   const [booksStart, setBooksStart] = useState<string | null | undefined>(undefined)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -39,6 +44,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
     let live = true
     loadBooksStart(supabase as any)
       .then(bs => { if (live) setBooksStart(bs) })
+      // The loader's message is already a whole sentence.
       .catch(e => { if (live) { setBooksStart(null); setError(e instanceof Error ? e.message : String(e)) } })
     return () => { live = false }
   }, [])
@@ -50,9 +56,13 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
   useEffect(() => {
     if (!booksStart || !isIsoDate(on) || key === '') return
     const ask = ++balancesAsk.current
+    // No figures of the previous day under the new one while it is read.
+    setLoaded(null)
     loadAccountBalances(supabase, key.split(','), on)
       .then(r => { if (ask === balancesAsk.current) { setLoaded(r); setError('') } })
-      .catch(e => { if (ask === balancesAsk.current) setError(e instanceof Error ? e.message : String(e)) })
+      .catch(e => {
+        if (ask === balancesAsk.current) setError(`Stanje po računima nije učitano: ${e instanceof Error ? e.message : String(e)}`)
+      })
   }, [booksStart, on, key])
 
   useEffect(() => {
@@ -67,17 +77,30 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
 
   if (key === '') return null
 
+  const firstDay = booksStart ? dayBefore(booksStart) : null
+  const pickDay = (value: string) => {
+    setTyped(value)
+    if (isIsoDate(value) && firstDay && value >= firstDay) setOn(value)
+  }
+  const typedNote = !firstDay || typed === on ? null
+    : !isIsoDate(typed) ? `Datum nije potpun. Prikazano je stanje na dan ${srDate(on)}.`
+    : typed < firstDay ? `Stanje po računima počinje ${srDate(firstDay)} (početno stanje). Prikazano je stanje na dan ${srDate(on)}.`
+    : null
+
   const header = (withDate: boolean) => (
-    <div style={s.head}>
-      <div style={{ ...s.sectionLabel, marginBottom: 0 }}>Stanje po računima</div>
-      {withDate && booksStart && (
-        <label style={s.dateLabel}>
-          Stanje na dan:
-          <input type="date" style={s.dateInput} value={on} min={dayBefore(booksStart)}
-            onChange={e => setOn(e.target.value)} />
-        </label>
-      )}
-    </div>
+    <>
+      <div style={s.head}>
+        <div style={{ ...s.sectionLabel, marginBottom: 0 }}>Stanje po računima</div>
+        {withDate && firstDay && (
+          <label style={s.dateLabel}>
+            Stanje na dan:
+            <input type="date" style={s.dateInput} value={typed} min={firstDay}
+              onChange={e => pickDay(e.target.value)} />
+          </label>
+        )}
+      </div>
+      {withDate && typedNote && <div style={{ ...s.note, color: '#F5A623', marginBottom: '10px' }}>{typedNote}</div>}
+    </>
   )
 
   if (booksStart === null && !error) {
@@ -93,7 +116,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
     return (
       <div style={s.panel}>
         {header(true)}
-        <div style={{ ...s.note, color: RED }}>Stanje po računima nije učitano: {error}</div>
+        <div style={{ ...s.note, color: RED }}>{error}</div>
       </div>
     )
   }
@@ -142,9 +165,14 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
                 const isOpen = r.company_account_id === openId
                 return (
                   <tr key={r.company_account_id} style={{ ...s.dataRow, cursor: 'pointer', background: isOpen ? '#111F30' : undefined }}
-                    onClick={() => setOpenId(r.company_account_id)}>
+                    onClick={() => setOpenId(isOpen ? null : r.company_account_id)}>
                     <td style={s.td}>{r.bank_id ? r.bank_name : `${r.bank_name} · nije povezan sa bankom iz uvoza`}</td>
-                    <td style={{ ...s.td, whiteSpace: 'nowrap' as const }}>{formatAccount(r.account_number)}</td>
+                    <td style={{ ...s.td, whiteSpace: 'nowrap' as const }}>
+                      {/* The keyboard's way in: a button opens and closes the
+                          daily view (Enter, Space); its click reaches the row's
+                          handler, so the mouse may click anywhere on the row. */}
+                      <button type="button" style={s.account} aria-expanded={isOpen}>{formatAccount(r.account_number)}</button>
+                    </td>
                     <td style={s.td}>{r.currency}</td>
                     {r.opening_set ? (
                       <td style={{ ...s.td, ...right }}>{fmtNum(r.opening_balance)}</td>
@@ -185,7 +213,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
             <div style={{ ...s.sectionLabel, marginBottom: 0 }}>{`Dnevni pregled — ${openRow.bank_name} ${formatAccount(openRow.account_number)}`}</div>
             <button type="button" style={s.close} onClick={() => setOpenId(null)}>Zatvori</button>
           </div>
-          <div style={s.tableWrap}>
+          <div style={{ ...s.tableWrap, overflowX: 'auto' as const }}>
             <table style={s.table}>
               <thead>
                 <tr style={s.theadRow}>
@@ -243,6 +271,7 @@ const s: Record<string, React.CSSProperties> = {
   sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
   dateLabel: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#7A9BB8' },
   dateInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '6px 10px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', colorScheme: 'dark' },
+  account: { font: 'inherit', color: 'inherit', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' as const, textDecoration: 'underline dotted rgba(255,255,255,0.30)' },
   close: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '5px 12px', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
   note: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '12px 16px', fontSize: '13px', color: '#7A9BB8' },
   tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
