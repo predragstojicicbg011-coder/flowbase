@@ -978,7 +978,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
    * pa bi ponovni uvoz istog fajla prosao kao nov.
    */
   const markAlreadyImported = async (importRows: ImportRow[]): Promise<ImportRow[]> => {
-    if (!company || !bank || importRows.length === 0) { setHashedFor(''); return importRows }
+    if (!company || !bank || importRows.length === 0) return importRows
 
     const withHash = await Promise.all(importRows.map(async (r, index) => {
       const p = r.parsed
@@ -1008,7 +1008,6 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
     }
 
-    setHashedFor(`${company}|${bank}`)
     return withHash.map(r => existing.has(r.import_hash)
       ? { ...r, already_imported: true, status: 'rejected' as RowStatus }
       : r)
@@ -1020,6 +1019,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   // except that a row no longer found imported waits again.
   useEffect(() => {
     if (!company || !bank || rows.length === 0 || hashedFor === `${company}|${bank}`) return
+    const keyedFor = `${company}|${bank}`
     let cancelled = false
     const fresh = rows.map(r => r.already_imported ? { ...r, already_imported: false, status: 'pending' as RowStatus } : r)
     markAlreadyImported(fresh).then(next => {
@@ -1031,7 +1031,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         const status: RowStatus = n.already_imported ? 'rejected' : p.already_imported ? 'pending' : p.status
         return { ...p, import_hash: n.import_hash, already_imported: n.already_imported, status }
       }))
-    }).catch(() => { /* keyed on the next change; posting waits for the keys */ })
+      setHashedFor(keyedFor)
+    }).catch((err: any) => {
+      // Nothing is reviewed or posted until the keys are there. *(plan wording, Task 4)*
+      if (!cancelled) setParseError(`Stavke nisu pripremljene za izabranu banku: ${withoutStop(err?.message || String(err))}. Izaberite banku ponovo.`)
+    })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company, bank, rows.length, hashedFor])
@@ -1048,8 +1052,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     // The earlier file's rows go with its Halcom binding: a file that then
     // fails to read leaves nothing that could be posted without it.
     setRows([])
+    setHashedFor('')
     setHalcomOwnAccounts(null)
     setHalcomCover(null)
+    /** The company and bank the rows below are keyed for: none while no bank is chosen. */
+    const keyedFor = company && bank ? `${company}|${bank}` : ''
 
     // Always fetch fresh data from DB before matching
     const fetchFreshData = async () => {
@@ -1095,6 +1102,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           if (matched) console.log(`✓ Match: ${r.parsed.account_number} → ${matched.name}`)
           return matched ? { ...r, override_partner_name: matched.name, override_partner_id: matched.id } : r
         }))
+        setHashedFor(keyedFor)
       } else {
         // `file.text()` always decodes as UTF-8, and the domestic statements
         // are windows-1250 — where `Ć` is a single byte that UTF-8 rejects and
@@ -1147,6 +1155,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           const matched = matchPartnerByAccount(r.parsed.account_number, accList, partList)
           return matched ? { ...r, override_partner_name: matched.name, override_partner_id: matched.id } : r
         }))
+        setHashedFor(keyedFor)
       }
     } catch (err: any) {
       setParseError(`Fajl nije pročitan: ${err.message}`)
@@ -1391,7 +1400,17 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
     }
 
-    setRows(result)
+    // The keys are the rows' own, as they are now: the bank may have changed
+    // and the rows been keyed again while recognition ran.
+    setRows(prev => {
+      const now = new Map(prev.map(p => [p.parsed.id, p]))
+      return result.map(r => {
+        const p = now.get(r.parsed.id)
+        if (!p) return r
+        const status: RowStatus = p.already_imported ? 'rejected' : r.already_imported ? 'pending' : r.status
+        return { ...r, import_hash: p.import_hash, already_imported: p.already_imported, status }
+      })
+    })
     setProgress(100)
     setAnalyzing(false)
     setStep('review')
@@ -1473,6 +1492,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
    * (services/statementAccount.ts). A bank with no account in Settings posts
    * as before, with no statement lines.
    */
+  /** Every row carries its key for this company and bank. */
+  const rowsKeyed = (): boolean =>
+    !!company && !!bank && hashedFor === `${company}|${bank}` && rows.every(r => !!r.import_hash)
   const statementTarget = (): StatementTarget => {
     if (!company || !bank) return { account: null, why: null }
     if (accountsError) return { account: null, why: withStop(accountsError) }
@@ -1481,7 +1503,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     // Every row needs its own key for this company and bank before anything
     // is posted: it decides what is already imported and which line is whose.
     // *(plan wording, Task 4)*
-    if (rows.length > 0 && (hashedFor !== `${company}|${bank}` || rows.some(r => !r.import_hash))) {
+    if (rows.length > 0 && !rowsKeyed()) {
       return { account: null, why: 'Stavke izvoda se još pripremaju za izabranu banku.' }
     }
     return chooseStatementAccount({
@@ -2279,6 +2301,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const rejected = rows.filter(r => r.status === 'rejected').length
   const pending = rows.filter(r => r.status === 'pending').length
   // The account the statement goes on, and the rows that move it.
+  const keysReady = rowsKeyed()
   const target = statementTarget()
   const lineRowCount = target.account ? statementLineRows(rows).length : 0
   const canPost = !target.why && (accepted > 0 || (!!target.account && lineRowCount > 0))
@@ -3546,13 +3569,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               <span style={{ fontSize: '12px', color: DIALOG.dim }}>{rows.length > 0 ? `Spremno stavki: ${rows.length}` : 'Otpremite fajl da biste počeli'}</span>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button style={s.btnGhost} onClick={onClose}>Otkaži</button>
-                <button style={{ ...s.btnGhost, opacity: (!company || !bank || rows.length === 0 || analyzing) ? 0.5 : 1 }}
-                  onClick={() => { if (company && bank && rows.length > 0) { setRows(prev => prev.map(r => r.already_imported ? r : ({ ...r, status: 'pending' as RowStatus }))); setStep('review') } }}
-                  disabled={!company || !bank || rows.length === 0 || analyzing}>
+                <button style={{ ...s.btnGhost, opacity: (!company || !bank || rows.length === 0 || analyzing || !keysReady) ? 0.5 : 1 }}
+                  onClick={() => { if (company && bank && rows.length > 0 && keysReady) { setRows(prev => prev.map(r => r.already_imported ? r : ({ ...r, status: 'pending' as RowStatus }))); setStep('review') } }}
+                  disabled={!company || !bank || rows.length === 0 || analyzing || !keysReady}>
                   📋 Pregledaj ručno
                 </button>
-                <button style={{ ...s.btnPrimary, opacity: (!company || !bank || rows.length === 0 || analyzing) ? 0.5 : 1 }}
-                  onClick={recognize} disabled={!company || !bank || rows.length === 0 || analyzing}>
+                <button style={{ ...s.btnPrimary, opacity: (!company || !bank || rows.length === 0 || analyzing || !keysReady) ? 0.5 : 1 }}
+                  onClick={recognize} disabled={!company || !bank || rows.length === 0 || analyzing || !keysReady}>
                   {analyzing ? `🔎 Prepoznavanje… ${progress}%` : '🔎 Prepoznaj i pregledaj'}
                 </button>
               </div>

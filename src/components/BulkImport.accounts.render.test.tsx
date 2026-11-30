@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import BulkImport from './BulkImport'
 import {
   SAMPLE_LINES, SAMPLE_COVER, SAMPLE_LINE_FILE_NAME, SAMPLE_COVER_FILE_NAME, win1250,
@@ -24,6 +24,9 @@ const mockState = {
   rpc: {} as Record<string, (args: any) => { data: any; error: any }>,
   /** An insert refused: the error, or null to let it through. */
   insertError: (_table: string, _payload: any): any => null,
+  /** While set, every rate (recognition) or every import key waits for it. */
+  ratesGate: null as Promise<void> | null,
+  hashGate: null as Promise<void> | null,
 }
 
 jest.mock('../supabase', () => {
@@ -76,11 +79,19 @@ jest.mock('../contexts/CompaniesContext', () => {
 jest.mock('../contexts/SystemCategoriesContext', () => ({ useSystemCategories: () => ({}) }))
 jest.mock('../services/bookAmounts', () => ({
   ...jest.requireActual('../services/bookAmounts'),
-  getBookRates: async (date: string) => ({ date, eurRate: 117.2, usdRate: 100, source: 'test' }),
+  getBookRates: async (date: string) => {
+    if (mockState.ratesGate) await mockState.ratesGate
+    return { date, eurRate: 117.2, usdRate: 100, source: 'test' }
+  },
 }))
 jest.mock('../services/allPartners', () => ({ fetchAllPartners: async () => mockState.tables.partners }))
 jest.mock('../services/quickFillStore', () => ({ ...jest.requireActual('../services/quickFillStore'), fetchScripts: async () => [] }))
-jest.mock('../utils/importHash', () => ({ importRowHash: async (parts: unknown[]) => JSON.stringify(parts) }))
+jest.mock('../utils/importHash', () => ({
+  importRowHash: async (parts: unknown[]) => {
+    if (mockState.hashGate) await mockState.hashGate
+    return JSON.stringify(parts)
+  },
+}))
 jest.mock('./SplitEditor', () => () => null)
 jest.mock('./ProjectSelect', () => () => null)
 jest.mock('./PartnerDialog', () => () => null)
@@ -96,6 +107,8 @@ beforeEach(() => {
   mockState.writes.length = 0
   mockState.rpc = {}
   mockState.insertError = () => null
+  mockState.ratesGate = null
+  mockState.hashGate = null
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   Object.assign(mockState.tables, {
@@ -501,6 +514,8 @@ describe('fix round 1', () => {
     fireEvent.change(input, { target: { files: [fileOf(text, 'izvod.txt')] } })
     await screen.findByText('Spremno stavki: 3')
     fireEvent.change(bankSelect, { target: { value: 'b1' } })
+    // The review opens once the rows are keyed for the bank.
+    await waitFor(() => expect(screen.getByText('📋 Pregledaj ručno').closest('button')).not.toBeDisabled())
   }
 
   it('a file read before the bank is chosen: each row its own key and line, and posting it again writes no line twice (Important 1)', async () => {
@@ -533,13 +548,6 @@ describe('fix round 1', () => {
     expect(rpcs('record_statement')[0].p_lines.map((l: any) => l.key)).toEqual(first.slice(1))
     expect(inserts('transactions').map(t => t.statement_line_id)).toEqual(['L2', 'L3'])
     expect(inserts('import_logs')[0].note).toBe('Proknjiženo stavki: 2 · redova izvoda na računu: 0')
-  })
-
-  it('rows not yet keyed for the chosen bank are not posted', async () => {
-    mockState.tables.company_bank_accounts = [account()]
-    await loadBeforeTheBank(RAIFFEISEN)
-    await review()
-    expect(screen.queryByText(/Stavke izvoda se još pripremaju/)).toBeNull()
   })
 
   it('a new file that cannot be read takes the Halcom rows with it (Important 2)', async () => {
@@ -613,5 +621,59 @@ describe('fix round 1', () => {
     expect(screen.getByText(/Proknjiženo stavki: 0\./)).toBeInTheDocument()
     expect(screen.getByText(/Preskočeno: 3\./)).toBeInTheDocument()
     expect(screen.getByText('Svi redovi ovog izvoda već su na računu 105-0000000000001-11, a nijedna stavka nije proknjižena, pa uvoz nije zapisan.')).toBeInTheDocument()
+  })
+})
+
+describe('fix round 2: the keys and recognition', () => {
+  /** A gate the test opens by hand. */
+  const gate = () => { let open = () => {}; const p = new Promise<void>(r => { open = r }); return { p, open } }
+  const upload = (text: string) => {
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [fileOf(text, 'izvod.txt')] } })
+  }
+  const button = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement
+
+  it('review and recognition wait for the keys of the chosen bank (Minor 2)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    render(<BulkImport onClose={() => {}} onImported={() => {}} />)
+    const bankSelect = await screen.findByDisplayValue('Izaberite banku…')
+    await screen.findByText('Banka Primer')
+    upload(RAIFFEISEN)
+    await screen.findByText('Spremno stavki: 3')
+    const keys = gate()
+    mockState.hashGate = keys.p
+    fireEvent.change(bankSelect, { target: { value: 'b1' } })
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    // Chosen, not yet keyed: neither way to the review is open.
+    expect(button('📋 Pregledaj ručno')).toBeDisabled()
+    expect(button('🔎 Prepoznaj i pregledaj')).toBeDisabled()
+    await act(async () => { keys.open() })
+    await waitFor(() => expect(button('📋 Pregledaj ručno')).not.toBeDisabled())
+    expect(button('🔎 Prepoznaj i pregledaj')).not.toBeDisabled()
+  })
+
+  it('a bank changed while recognition runs: the rows keep the new keys and can be posted (Important)', async () => {
+    mockState.tables.banks = [...mockState.tables.banks, { id: 'b2', name: 'Druga banka Primer', company_id: 'co', currency: 'RSD' }]
+    mockState.tables.company_bank_accounts = [account(), account({ id: 'a2', bank_id: 'b2', account_number: '105-0000000000002-22' })]
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    const rates = gate()
+    mockState.ratesGate = rates.p
+    fireEvent.click(button('🔎 Prepoznaj i pregledaj'))
+    // Recognition waits for its rates; meanwhile the bank changes and the
+    // rows are keyed again for it.
+    fireEvent.change(screen.getByDisplayValue('Banka Primer'), { target: { value: 'b2' } })
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    await act(async () => { rates.open() })
+    await screen.findByText(/Samo za proveru/)
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(3)
+    await screen.findByText('Uvoz je završen.')
+
+    const tx = inserts('transactions')
+    expect(tx).toHaveLength(3)
+    expect(tx.every(t => t.import_hash.includes('"b2"') && t.bank_id === 'b2')).toBe(true)
+    const lines = rpcs('record_statement')[0]
+    expect(lines.p_company_account_id).toBe('a2')
+    expect(lines.p_lines.map((l: any) => l.key)).toEqual(tx.map(t => t.import_hash))
   })
 })
