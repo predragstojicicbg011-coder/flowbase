@@ -397,18 +397,66 @@ describe('when something fails', () => {
     expect(rpcs('abandon_statement_batch')).toEqual([{ p_batch: 'batch-1' }])
   })
 
-  it('what could not be taken back is said in the database\'s words', async () => {
-    mockState.tables.company_bank_accounts = [account()]
-    let n = 0
-    mockState.insertError = (table) => table === 'transactions' && ++n === 2 ? { message: 'veza je prekinuta' } : null
+  // An administrative assistant may post but not delete a statement: the
+  // statement delete refuses, abandon then refuses the batch it left booked.
+  // The client cannot see the role; it sees these two refusals.
+  const assistantRefusals = () => {
     mockState.rpc.delete_statement_cascade = () => ({ data: null, error: { message: 'Samo administrator ili vlasnik može da obriše izvod.' } })
     mockState.rpc.abandon_statement_batch = () => ({ data: null, error: { message: 'Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano.' } })
+  }
+  const failSecondBooking = () => {
+    let n = 0
+    mockState.insertError = (table) => table === 'transactions' && ++n === 2 ? { message: 'veza je prekinuta' } : null
+  }
+
+  it('an assistant\'s post that fails partway is recorded anyway, so an administrator or owner can delete it (ruling on concern 1)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    failSecondBooking()
+    assistantRefusals()
     await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
     await review()
     fireEvent.click(screen.getByText('✓ Prihvati sve'))
     await post(3)
     expect((await screen.findByRole('alert')).textContent).toBe('⚠️ Knjiženje je prekinuto: veza je prekinuta. Već upisano nije moglo da se ukloni: '
-      + 'Samo administrator ili vlasnik može da obriše izvod. Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano.')
+      + 'Samo administrator ili vlasnik može da obriše izvod. Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano. '
+      + 'Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.')
+    const log = inserts('import_logs')
+    expect(log).toHaveLength(1)
+    expect(log[0]).toMatchObject({
+      filing_ref: 'batch-1', company_account_id: 'a1', row_count: 1, date_from: '2026-11-03', date_to: '2026-11-05',
+      note: 'Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: 1) · redova izvoda na računu: 3',
+    })
+    // The record comes after the attempts to take the post back.
+    const order = mockState.writes.map(w => `${w.op}:${w.table}`)
+    expect(order.indexOf('rpc:abandon_statement_batch')).toBeLessThan(order.indexOf('insert:import_logs'))
+  })
+
+  it('a record that cannot be written either is said too', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    failSecondBooking()
+    assistantRefusals()
+    const refuseBooking = mockState.insertError
+    mockState.insertError = (table, payload) => table === 'import_logs' ? { message: 'zapis odbijen' } : refuseBooking(table, payload)
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    await review()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(3)
+    expect((await screen.findByRole('alert')).textContent).toBe('⚠️ Knjiženje je prekinuto: veza je prekinuta. Već upisano nije moglo da se ukloni: '
+      + 'Samo administrator ili vlasnik može da obriše izvod. Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano. '
+      + 'Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: zapis odbijen. '
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.')
+    expect(inserts('import_logs')).toHaveLength(1)
+  })
+
+  it('a post taken back in full writes no record', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    failSecondBooking()
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    await review()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(3)
+    await screen.findByRole('alert')
+    expect(inserts('import_logs')).toHaveLength(0)
   })
 
   it('a bank with no account: a refused booking is still taken back, and nothing is abandoned', async () => {

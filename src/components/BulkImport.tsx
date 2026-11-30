@@ -1610,6 +1610,66 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       + (fxWritten > 0 ? `${problems.length > 0 ? ' ' : ''}Upisana kursna razlika (${fxWritten}) nije uklonjena — obrišite je na strani Transakcije.` : '')
       + (problems.length === 0 && fxWritten === 0 ? 'Ništa nije proknjiženo.' : '')
 
+    /**
+     * The statement record of this batch (`import_logs`): what the history
+     * lists and "Obriši izvod" deletes. The database's message when it was
+     * refused, else null.
+     */
+    const writeRecord = async (rowCount: number, booked: string): Promise<string | null> => {
+      let dateFrom: string | null
+      let dateTo: string | null
+      if (target.account) {
+        // The statement's span is its lines'.
+        const lineDates = lineRows.map(lineDateOf).filter(Boolean).sort()
+        dateFrom = lineDates[0] || null
+        dateTo = lineDates[lineDates.length - 1] || null
+      } else {
+        const dates = accepted.map(r => r.parsed.date).filter(Boolean).sort()
+        dateFrom = dates[0] ? dates[0].split('.').reverse().join('-') : null
+        dateTo = dates[dates.length - 1] ? dates[dates.length - 1].split('.').reverse().join('-') : null
+      }
+      try {
+        const { error } = await supabase.from('import_logs').insert({
+          company_id: company,
+          bank_id: bank,
+          import_type: 'bank_statement',
+          file_name: fileName,
+          date_from: dateFrom,
+          date_to: dateTo,
+          row_count: rowCount,
+          // *(plan wording)*
+          note: target.account ? `${booked} · redova izvoda na računu: ${linesInserted}` : booked,
+          filing_ref: importBatchId,
+          ...(target.account ? { company_account_id: target.account.id } : {}),
+        })
+        return error ? (error.message || String(error)) : null
+      } catch (err: any) {
+        return err?.message || String(err)
+      }
+    }
+    /**
+     * A post that stopped. When what it wrote could not all be taken back
+     * (the statement delete is the administrator's and the owner's; an
+     * administrative assistant's post is refused it), the batch is recorded
+     * anyway, so it shows in the history and an administrator or owner can
+     * delete it with "Obriši izvod": a record too many can be deleted, one
+     * too few cannot (controller's ruling on concern 1).
+     */
+    const failAndRecord = async (say: (problems: string[]) => string): Promise<void> => {
+      const problems = await giveUp()
+      let message = say(problems)
+      if (problems.length > 0) {
+        // *(plan wording, Task 4)*
+        const refused = await writeRecord(bookingsWritten, `Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: ${bookingsWritten})`)
+        message += refused === null
+          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.'
+          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.`
+        if (refused === null) setHistoryRefresh(n => n + 1)
+      }
+      setAnalyzeError(message)
+      setStep('review')
+    }
+
     // Every pre-books invoice the rows close is booked before the first
     // payment is written: a refusal leaves no payment behind, and one booked
     // in an earlier attempt is not booked again (services/sef/preBooksPick.ts).
@@ -1618,9 +1678,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       try {
         preBooksIds = await bookPreBooksPicks(supabase as any, preBooksPicks, preBooksBooked.current, bookRow, booksStart as string)
       } catch (err: any) {
-        const problems = await giveUp()
-        setAnalyzeError([err.message, ...problems].join(' '))
-        setStep('review')
+        await failAndRecord(problems => [err.message, ...problems].join(' '))
         return
       }
     }
@@ -2097,10 +2155,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     }
     } catch (err: any) {
       // A booking refused partway: what this post wrote is taken back, and
-      // no statement record is written (controller's ruling 2).
-      const problems = await giveUp()
-      setAnalyzeError(stopped(err?.message || String(err), problems))
-      setStep('review')
+      // no statement record is written (controller's ruling 2) -- unless the
+      // taking back is refused.
+      await failAndRecord(problems => stopped(err?.message || String(err), problems))
       return
     }
 
@@ -2127,34 +2184,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
     }
     if (recordIt) {
-      let dateFrom: string | null
-      let dateTo: string | null
-      if (target.account) {
-        // The statement's span is its lines'.
-        const lineDates = lineRows.map(lineDateOf).filter(Boolean).sort()
-        dateFrom = lineDates[0] || null
-        dateTo = lineDates[lineDates.length - 1] || null
-      } else {
-        const dates = accepted.map(r => r.parsed.date).filter(Boolean).sort()
-        dateFrom = dates[0] ? dates[0].split('.').reverse().join('-') : null
-        dateTo = dates[dates.length - 1] ? dates[dates.length - 1].split('.').reverse().join('-') : null
-      }
       const booked = skippedDuplicates > 0
         ? `Proknjiženo stavki: ${accepted.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
         : `Proknjiženo stavki: ${accepted.length}`
-      await supabase.from('import_logs').insert({
-        company_id: company,
-        bank_id: bank,
-        import_type: 'bank_statement',
-        file_name: fileName,
-        date_from: dateFrom,
-        date_to: dateTo,
-        row_count: accepted.length - skippedDuplicates,
-        // *(plan wording)*
-        note: target.account ? `${booked} · redova izvoda na računu: ${linesInserted}` : booked,
-        filing_ref: importBatchId,
-        ...(target.account ? { company_account_id: target.account.id } : {}),
-      })
+      await writeRecord(accepted.length - skippedDuplicates, booked)
     }
     // Did the invoices end up where the rows said they would? Nothing here
     // can be undone by this point; this exists so nobody walks away from a
