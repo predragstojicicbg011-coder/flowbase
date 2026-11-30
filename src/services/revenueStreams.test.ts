@@ -8,7 +8,8 @@ import * as path from 'path'
 describe('revenue streams', () => {
   it('is the construction company list, in Serbian, in picker order', () => {
     expect(REVENUE_STREAMS).toEqual([
-      'Građevinske situacije', 'Zakup', 'Povraćaj PDV-a', 'Prihod od kamata', 'Krediti', 'Ostalo',
+      'Građevinske situacije', 'Građevinske situacije - Faktoring', 'Zakup', 'Povraćaj PDV-a',
+      'Prihod od kamata', 'Krediti', 'Ostalo',
     ])
   })
 
@@ -40,14 +41,15 @@ describe('revenue streams', () => {
     expect(normaliseRevenueStream('Nešto treće')).toBeNull()
   })
 
-  it('matches the CHECK the migration puts on the database', () => {
-    const sql = fs.readFileSync(
-      path.join(__dirname, '../../supabase/migrations/20261008170000_projects.sql'), 'utf8')
-    // On invoices: revenue_entries, which carried the same CHECK, was dropped
-    // in 20261008180000.
-    const check = sql.match(/add constraint invoices_revenue_stream_check\s+check \(revenue_stream is null or revenue_stream = any \(array\[([^\]]+)\]/)
-    expect(check).not.toBeNull()
-    const values = check![1].split(',').map(s => s.trim().replace(/::text$/, '').replace(/^'|'$/g, ''))
+  // The newest migration that sets the CHECK is the one in force.
+  // (revenue_entries, which carried the same CHECK, was dropped in 20261008180000.)
+  it.each(['transactions', 'invoices'])('matches the CHECK the latest migration puts on %s', table => {
+    const dir = path.join(__dirname, '../../supabase/migrations')
+    const re = new RegExp(`add constraint ${table}_revenue_stream_check\\s+check \\(revenue_stream is null or revenue_stream = any \\(array\\[([^\\]]+)\\]`)
+    const latest = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
+      .map(f => fs.readFileSync(path.join(dir, f), 'utf8').match(re)).filter(Boolean).pop()
+    expect(latest).toBeTruthy()
+    const values = latest![1].split(',').map(s => s.trim().replace(/::text$/, '').replace(/^'|'$/g, ''))
     expect(values).toEqual([...REVENUE_STREAMS])
   })
 })

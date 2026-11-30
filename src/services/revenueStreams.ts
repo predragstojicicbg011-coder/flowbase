@@ -7,8 +7,8 @@
 // so the list is the kinds of money a construction company takes in.
 //
 // The stored values are Serbian, because the UI is, and they are stable: a
-// database CHECK on both tables (20261008170000_projects.sql) allows
-// exactly REVENUE_STREAMS. Renaming one is a migration, not an edit here.
+// database CHECK on both tables (20261008170000_projects.sql, widened by
+// 20261130160000_vrsta_prihoda_faktoring.sql) allows exactly REVENUE_STREAMS. Renaming one is a migration, not an edit here.
 //
 // This is the one list. TransactionDialog, InvoiceDialog, BankStatementDialog,
 // BulkImport and the Ledger's filters all read it.
@@ -21,6 +21,11 @@
 export const REVENUE_STREAM = {
   /** Billed construction progress — "situacije" to an investor. */
   construction: 'Građevinske situacije',
+  /**
+   * Billed progress collected through factoring: the agency pays the invoice
+   * less its fee, the customer later pays us and we pass it on to the agency.
+   */
+  constructionFactoring: 'Građevinske situacije - Faktoring',
   /** Rent from a rental building. */
   rental: 'Zakup',
   /** VAT refunded by the tax authority. */
@@ -38,6 +43,7 @@ export type RevenueStream = typeof REVENUE_STREAM[keyof typeof REVENUE_STREAM]
 /** In the order the pickers show them. Must match the database CHECK. */
 export const REVENUE_STREAMS: readonly RevenueStream[] = [
   REVENUE_STREAM.construction,
+  REVENUE_STREAM.constructionFactoring,
   REVENUE_STREAM.rental,
   REVENUE_STREAM.vatRefund,
   REVENUE_STREAM.interest,
