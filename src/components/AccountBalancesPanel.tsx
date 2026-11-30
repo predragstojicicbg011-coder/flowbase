@@ -1,0 +1,256 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { supabase } from '../supabase'
+import { fmtNum } from '../utils/formatters'
+import { formatAccount } from '../services/bankCodes'
+import { isIsoDate, loadBooksStart, srDate } from '../services/sef/archiveClient'
+import {
+  bankSays, currencyTotals, dayBefore, lastStatementText, loadAccountBalances, loadAccountDaily, openingCheck,
+  type AccountBalanceRow, type AccountDay, type BankWithoutAccount,
+} from '../services/accountBalances'
+
+// "Stanje po računima" at the top of the cash flow page (spec 2026-11-30 §4).
+//
+// Every figure comes from the balance functions (services/accountBalances.ts),
+// which sum `statement_lines` in the database: opening the panel asks
+// `books_start` once and the balances once (two functions in parallel), a new
+// day asks the balances again, and the daily view asks `account_daily` for one
+// account. Nothing here reads `transactions` or the statement history.
+
+type Loaded = { rows: AccountBalanceRow[]; banksWithoutAccounts: BankWithoutAccount[] }
+
+const GREEN = '#00D47E'
+const RED = '#FF5B5A'
+
+export default function AccountBalancesPanel({ companyIds }: { companyIds: string[] }) {
+  const key = companyIds.join(',')
+  const [on, setOn] = useState(() => new Date().toISOString().slice(0, 10))
+  // undefined while it is read; null when it is not set.
+  const [booksStart, setBooksStart] = useState<string | null | undefined>(undefined)
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [error, setError] = useState('')
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [days, setDays] = useState<AccountDay[] | null>(null)
+  const [daysError, setDaysError] = useState('')
+  const balancesAsk = useRef(0)
+  const daysAsk = useRef(0)
+
+  // Books start belongs to the whole database, not to a company: read once.
+  useEffect(() => {
+    let live = true
+    loadBooksStart(supabase as any)
+      .then(bs => { if (live) setBooksStart(bs) })
+      .catch(e => { if (live) { setBooksStart(null); setError(e instanceof Error ? e.message : String(e)) } })
+    return () => { live = false }
+  }, [])
+
+  // Another set of companies: no rows of the previous ones while the new ones
+  // are read, and no daily view of an account that may not be among them.
+  useEffect(() => { setLoaded(null); setOpenId(null) }, [key])
+
+  useEffect(() => {
+    if (!booksStart || !isIsoDate(on) || key === '') return
+    const ask = ++balancesAsk.current
+    loadAccountBalances(supabase, key.split(','), on)
+      .then(r => { if (ask === balancesAsk.current) { setLoaded(r); setError('') } })
+      .catch(e => { if (ask === balancesAsk.current) setError(e instanceof Error ? e.message : String(e)) })
+  }, [booksStart, on, key])
+
+  useEffect(() => {
+    if (!openId || !booksStart || !isIsoDate(on)) return
+    const ask = ++daysAsk.current
+    setDays(null)
+    setDaysError('')
+    loadAccountDaily(supabase, openId, on)
+      .then(d => { if (ask === daysAsk.current) setDays(d) })
+      .catch(e => { if (ask === daysAsk.current) setDaysError(e instanceof Error ? e.message : String(e)) })
+  }, [openId, booksStart, on])
+
+  if (key === '') return null
+
+  const header = (withDate: boolean) => (
+    <div style={s.head}>
+      <div style={{ ...s.sectionLabel, marginBottom: 0 }}>Stanje po računima</div>
+      {withDate && booksStart && (
+        <label style={s.dateLabel}>
+          Stanje na dan:
+          <input type="date" style={s.dateInput} value={on} min={dayBefore(booksStart)}
+            onChange={e => setOn(e.target.value)} />
+        </label>
+      )}
+    </div>
+  )
+
+  if (booksStart === null && !error) {
+    return (
+      <div style={s.panel}>
+        {header(false)}
+        <div style={s.note}>Početak knjiga nije podešen, pa se stanja po računima ne računaju. Podesite ga u Podešavanjima → SEF.</div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div style={s.panel}>
+        {header(true)}
+        <div style={{ ...s.note, color: RED }}>Stanje po računima nije učitano: {error}</div>
+      </div>
+    )
+  }
+
+  if (!booksStart || !loaded) {
+    return (
+      <div style={s.panel}>
+        {header(true)}
+        <div style={s.note}>Učitavanje…</div>
+      </div>
+    )
+  }
+
+  const { rows, banksWithoutAccounts } = loaded
+  const openingDay = dayBefore(booksStart)
+  const totals = currencyTotals(rows)
+  const openRow = openId ? rows.find(r => r.company_account_id === openId) ?? null : null
+  const right = { textAlign: 'right' as const }
+
+  return (
+    <div style={s.panel}>
+      {header(true)}
+
+      {rows.length === 0 ? (
+        <div style={s.note}>Firma nema račune u Podešavanjima → Profili firmi → Tekući računi.</div>
+      ) : (
+        <div style={{ ...s.tableWrap, overflowX: 'auto' as const }}>
+          <table style={s.table}>
+            <thead>
+              <tr style={s.theadRow}>
+                <th style={s.th}>Banka</th>
+                <th style={s.th}>Račun</th>
+                <th style={s.th}>Val.</th>
+                <th style={{ ...s.th, ...right }}>{`Početno ${srDate(openingDay).slice(0, 5)}`}</th>
+                <th style={{ ...s.th, ...right }}>Prilivi</th>
+                <th style={{ ...s.th, ...right }}>Odlivi</th>
+                <th style={{ ...s.th, ...right }}>Stanje</th>
+                <th style={s.th}>Poslednji izvod</th>
+                <th style={s.th}>Banka kaže</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => {
+                const says = bankSays(r)
+                const check = openingCheck(r)
+                const isOpen = r.company_account_id === openId
+                return (
+                  <tr key={r.company_account_id} style={{ ...s.dataRow, cursor: 'pointer', background: isOpen ? '#111F30' : undefined }}
+                    onClick={() => setOpenId(r.company_account_id)}>
+                    <td style={s.td}>{r.bank_id ? r.bank_name : `${r.bank_name} · nije povezan sa bankom iz uvoza`}</td>
+                    <td style={{ ...s.td, whiteSpace: 'nowrap' as const }}>{formatAccount(r.account_number)}</td>
+                    <td style={s.td}>{r.currency}</td>
+                    {r.opening_set ? (
+                      <td style={{ ...s.td, ...right }}>{fmtNum(r.opening_balance)}</td>
+                    ) : (
+                      <td style={{ ...s.td, ...right, color: RED }}>početno stanje nije uneto</td>
+                    )}
+                    <td style={{ ...s.td, ...right, color: GREEN }}>{fmtNum(r.inflow)}</td>
+                    <td style={{ ...s.td, ...right, color: RED }}>{fmtNum(r.outflow)}</td>
+                    <td style={{ ...s.td, ...right, fontWeight: 500 }}>{r.opening_set ? fmtNum(r.balance) : '—'}</td>
+                    <td style={{ ...s.td, whiteSpace: 'nowrap' as const }}>{lastStatementText(r)}</td>
+                    <td style={s.td}>
+                      <div style={{ color: says.startsWith('✓') ? GREEN : says.startsWith('razlika') ? RED : undefined }}>{says}</div>
+                      {check && <div style={{ color: RED, fontSize: '11px', marginTop: '2px' }}>{check}</div>}
+                    </td>
+                  </tr>
+                )
+              })}
+              {totals.map(t => (
+                <tr key={t.currency} style={s.subTotalRow}>
+                  <td style={s.subTotalCell} colSpan={3}>
+                    {`Ukupno ${t.currency}${t.excluded > 0 ? ` — nije uključeno računa bez početnog stanja: ${t.excluded}` : ''}`}
+                  </td>
+                  <td style={{ ...s.subTotalCell, ...right }}>{fmtNum(t.opening)}</td>
+                  <td style={{ ...s.subTotalCell, ...right }}>{fmtNum(t.inflow)}</td>
+                  <td style={{ ...s.subTotalCell, ...right }}>{fmtNum(t.outflow)}</td>
+                  <td style={{ ...s.subTotalCell, ...right }}>{fmtNum(t.balance)}</td>
+                  <td style={s.subTotalCell} colSpan={2} />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {openRow && (
+        <div style={{ marginTop: '14px' }}>
+          <div style={s.head}>
+            <div style={{ ...s.sectionLabel, marginBottom: 0 }}>{`Dnevni pregled — ${openRow.bank_name} ${formatAccount(openRow.account_number)}`}</div>
+            <button type="button" style={s.close} onClick={() => setOpenId(null)}>Zatvori</button>
+          </div>
+          <div style={s.tableWrap}>
+            <table style={s.table}>
+              <thead>
+                <tr style={s.theadRow}>
+                  <th style={s.th}>Dan</th>
+                  <th style={s.th}>Izvod</th>
+                  <th style={{ ...s.th, ...right }}>Prilivi</th>
+                  <th style={{ ...s.th, ...right }}>Odlivi</th>
+                  <th style={{ ...s.th, ...right }}>Stanje</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr style={s.dataRow}>
+                  <td style={s.td}>{srDate(openingDay)}</td>
+                  <td style={s.td}>Početno stanje</td>
+                  <td style={{ ...s.td, ...right }}>—</td>
+                  <td style={{ ...s.td, ...right }}>—</td>
+                  <td style={{ ...s.td, ...right }}>{openRow.opening_set ? fmtNum(openRow.opening_balance) : 'nije uneto'}</td>
+                </tr>
+                {daysError ? (
+                  <tr style={s.dataRow}><td style={{ ...s.td, color: RED }} colSpan={5}>Dnevni pregled nije učitan: {daysError}</td></tr>
+                ) : days === null ? (
+                  <tr style={s.dataRow}><td style={{ ...s.td, color: '#7A9BB8' }} colSpan={5}>Učitavanje…</td></tr>
+                ) : days.length === 0 ? (
+                  <tr style={s.dataRow}>
+                    <td style={{ ...s.td, color: '#7A9BB8' }} colSpan={5}>{`Nema prometa od ${srDate(booksStart)} do ${srDate(on)}.`}</td>
+                  </tr>
+                ) : days.map(d => (
+                  <tr key={d.day} style={s.dataRow}>
+                    <td style={s.td}>{srDate(d.day)}</td>
+                    <td style={s.td}>{d.statements ?? '—'}</td>
+                    <td style={{ ...s.td, ...right, color: GREEN }}>{fmtNum(d.inflow)}</td>
+                    <td style={{ ...s.td, ...right, color: RED }}>{fmtNum(d.outflow)}</td>
+                    <td style={{ ...s.td, ...right }}>{d.balance === null ? '—' : fmtNum(d.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {banksWithoutAccounts.length > 0 && (
+        <div style={{ ...s.note, marginTop: '10px' }}>
+          {`Banke sa proknjiženim izvodima bez računa u Podešavanjima: ${banksWithoutAccounts.map(b => b.bank_name).join(', ')}`}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// The cash flow page's own look (CashFlow.tsx `s`), so the panel reads as part of it.
+const s: Record<string, React.CSSProperties> = {
+  panel: { marginBottom: '1.5rem' },
+  head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' as const, marginBottom: '10px' },
+  sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
+  dateLabel: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#7A9BB8' },
+  dateInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '6px 10px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', colorScheme: 'dark' },
+  close: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '5px 12px', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
+  note: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '12px 16px', fontSize: '13px', color: '#7A9BB8' },
+  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
+  table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
+  theadRow: { background: '#060E1A' },
+  th: { padding: '10px 16px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' },
+  dataRow: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  td: { padding: '9px 16px', color: '#DCE9F6', fontSize: '13px' },
+  subTotalRow: { background: '#111F30', borderTop: '0.5px solid rgba(255,255,255,0.075)' },
+  subTotalCell: { padding: '8px 16px', fontSize: '12px', fontWeight: '500', color: '#7A9BB8' },
+}

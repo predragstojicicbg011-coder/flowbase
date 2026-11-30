@@ -19,6 +19,8 @@ jest.mock('../contexts/SystemCategoriesContext', () => ({
 }))
 // The twelve-month line has its own tests; here it simply has nothing to say.
 jest.mock('../services/loadCashTimeline', () => ({ loadCashTimeline: () => Promise.resolve(null) }))
+// The account balances have their own tests (AccountBalancesPanel.render.test.tsx).
+jest.mock('../components/AccountBalancesPanel', () => () => null)
 
 jest.mock('../supabase', () => {
   const chain = (table: string) => {

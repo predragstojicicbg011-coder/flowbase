@@ -15,6 +15,7 @@ import { countOf } from '../utils/plural'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import { classificationOrNull } from '../services/systemCategories'
 import SystemCategoryNotice from '../components/SystemCategoryNotice'
+import AccountBalancesPanel from '../components/AccountBalancesPanel'
 
 export default function CashFlow() {
 
@@ -255,6 +256,8 @@ export default function CashFlow() {
             </select>
           </div>
         </div>
+
+        <AccountBalancesPanel companyIds={companyId === 'all' ? companies.map(c => c.id) : [companyId]} />
 
         <SystemCategoryNotice what="Novčani tok" roles={['cashflow_banking', 'cashflow_taxes']}
           map={systemCategories.map} loading={systemCategories.loading}
