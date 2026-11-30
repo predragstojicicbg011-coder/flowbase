@@ -1,0 +1,1225 @@
+-- ============================================================================
+-- Statement lines, the bank's balance, balances per account, statement delete
+--
+-- The database half of "Stanje po računima" on the Cash Flow page
+-- (docs/superpowers/specs/2026-11-30-stanje-po-racunima-design.md). It stands
+-- on 20261130140000 (each company account's bank link and opening balance,
+-- and `company_bank_accounts_id_company_key`).
+--
+-- WHAT THIS FILE ADDS
+--
+--   `public.statement_lines`          one row per row of a posted bank
+--                                     statement: the account, the statement
+--                                     number and date, the bank's SIGNED amount
+--                                     (+ uplata, − isplata) in the account's
+--                                     currency. A balance is computed from these
+--                                     rows and from nothing else.
+--   `public.statement_bank_balances`  the cover of a statement that carries one
+--                                     (Halcom): the bank's opening and closing
+--                                     balance, debit and credit totals.
+--   `transactions.statement_line_id`, `passthrough.statement_line_id`
+--                                     which line a booking came from.
+--   `import_logs.company_account_id`  which account a posted statement is on.
+--   `record_statement(...)`           writes a statement's lines and cover.
+--   `account_balances(...)`, `account_daily(...)`,
+--   `statement_banks_without_accounts(...)`  what the screen reads.
+--   `delete_statement_cascade(text, uuid)`   also removes the lines and the
+--                                     cover of the statement it deletes.
+--
+-- ── WHY THE BOOKING POINTS AT THE LINE, AND NOT THE LINE AT ITS BOOKINGS ──
+--
+-- One statement row becomes any number of bookings: none (a rejected row --
+-- an own transfer, an FX purchase -- which, by the owner's decision, still
+-- moves the balance), one, or several (one payment of several invoices, a
+-- credit instalment split into principal and interest legs, pass-throughs).
+-- And a booking can be reclassified, re-amounted, split and joined in the
+-- books at any time. So the line is the fixed point, and each booking that
+-- came from it says so with one nullable column. A booking typed in by hand
+-- (TransactionDialog, PassthroughDialog, payroll) has no line and moves no
+-- bank balance: the money shows on the account when its statement arrives.
+-- Nothing that computes a balance reads `transactions` or `passthrough`.
+--
+-- ── WHY THE LINES ARE WRITTEN BEFORE THE BOOKINGS ─────────────────────────
+--
+-- A booking needs its line's id to point at, so `record_statement` runs first
+-- and answers the ids in the order of the rows it was given. A rejected row
+-- gets its line and no booking. Every line carries a key (the row's
+-- `import_hash`), unique over all lines: the same file imported again gets the
+-- id of the line that is already there instead of a second line, so a row
+-- rejected at the first import and accepted at the second moves the balance
+-- once, and its booking points at the existing line.
+--
+-- ── WHO OWNS A LINE WHEN A STATEMENT IS DELETED ──────────────────────────
+--
+-- A line belongs to the batch (`import_batch_id`) that first wrote it.
+-- Deleting that batch deletes the line -- unless a LIVE booking of another
+-- batch still points at it (the row was rejected in the first import and
+-- booked in a later one): then the line passes to that booking's batch and
+-- stays, so deleting the first statement does not take money off an account
+-- that a later, still posted statement shows. A booking of the deleted batch
+-- that points at another batch's line is soft-deleted as always and the line
+-- is not touched: it belongs to its own batch. The cover goes with its batch.
+-- A statement of only rejected rows (lines and a statement record, no
+-- booking) is now something to delete, not "nema nijednu stavku".
+--
+-- ── WHY A HALCOM LINE CARRIES THE COVER'S DATE (Task 4) ──────────────────
+--
+-- The bank's closing balance on the cover is the balance at the end of the
+-- statement's date. Halcom rows carry their own value dates, which may fall
+-- before or after it. The check "ours at the end of that date = the bank's
+-- closing" (`ours_at_last_cover`) is a sum of lines up to the cover's date, so
+-- every line of a Halcom statement is dated with its cover's date -- otherwise
+-- a row valued a day later would make a correct statement disagree. Other
+-- formats carry no cover and keep each row's own date.
+--
+-- ── WHO MAY ───────────────────────────────────────────────────────────────
+--
+-- Both tables: RLS, the restrictive `members_only`, reading by
+-- `has_company_access(company_id)`, writing by the `transactions_insert` roles
+-- (`can_write_books()`); deleting a line by the `transactions_delete` roles.
+-- A line's amount, number and date can be corrected (Task 5); its key,
+-- account, company and batch cannot (no column grant). A cover is never
+-- updated and is deleted only by `delete_statement_cascade`. The period lock
+-- (`enforce_period_lock`, not replaced) is attached to both on
+-- `statement_date`; the opening balance is not in a period.
+--
+-- The four new functions are INVOKER: RLS already decides what each caller
+-- may read and write, and each still pins `search_path`.
+--
+-- Re-applying 20261130140000 after this file fails (it drops and re-adds
+-- `company_bank_accounts_id_company_key`, which the foreign keys below now
+-- depend on). Accepted: migrations apply once.
+--
+-- Tests: supabase/tests/redovi_izvoda_i_stanje_racuna_test.sql.
+-- ============================================================================
+
+begin;
+
+set local lock_timeout = '3s';
+
+-- ── 0. What this file stands on ──────────────────────────────────────────
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'public.company_bank_accounts'::regclass
+                    and conname = 'company_bank_accounts_id_company_key' and contype = 'u') then
+    raise exception 'company_bank_accounts_id_company_key is missing: 20261130140000 has not been applied -- rolling back';
+  end if;
+  if to_regprocedure('public.books_start()') is null
+     or to_regprocedure('public.enforce_period_lock()') is null
+     or to_regprocedure('public.audit_trigger()') is null
+     or to_regprocedure('public.can_write_books()') is null
+     or to_regprocedure('public.get_my_role()') is null
+     or to_regprocedure('public.is_member()') is null
+     or to_regprocedure('public.has_company_access(uuid)') is null
+     or to_regprocedure('public.delete_statement_cascade(text, uuid)') is null then
+    raise exception 'a function this file calls or replaces is missing -- rolling back';
+  end if;
+  if (select format_type(a.atttypid, a.atttypmod) from pg_attribute a
+       where a.attrelid = 'public.transactions'::regclass and a.attname = 'import_batch_id' and not a.attisdropped)
+     is distinct from 'uuid' then
+    raise exception 'transactions.import_batch_id is no longer uuid -- rolling back';
+  end if;
+end $$;
+
+-- ── 1. The statement lines ───────────────────────────────────────────────
+
+create table if not exists public.statement_lines (
+  id                 uuid primary key default gen_random_uuid(),
+  company_id         uuid not null,
+  company_account_id uuid not null,
+  import_batch_id    uuid not null,
+  statement_number   text,
+  statement_date     date not null,
+  amount             numeric(18,2) not null,
+  dedup_key          text,
+  created_at         timestamptz not null default now(),
+  created_by         uuid default auth.uid(),
+  constraint statement_lines_amount_not_zero check (amount <> 0),
+  constraint statement_lines_account_fkey foreign key (company_account_id, company_id)
+    references public.company_bank_accounts (id, company_id) on delete restrict
+);
+
+comment on table public.statement_lines is
+  'One row per row of a posted bank statement: the account, the statement number and date, and the bank''s signed amount (+ in, - out) in the account''s currency. Account balances are computed from this table only. Bookings point at it (transactions/passthrough.statement_line_id). 20261130150000.';
+comment on column public.statement_lines.amount is
+  'Signed as the bank writes it: + uplata (credit), - isplata (debit), in the account''s currency. Never zero.';
+comment on column public.statement_lines.dedup_key is
+  'The row''s import key (import_hash); unique over all lines, so the same row imported again finds its line instead of writing a second one. Null for a row without a key.';
+comment on column public.statement_lines.import_batch_id is
+  'The statement (batch) that owns the line: the one that first wrote it, or a later one it passed to when the first was deleted while a booking of the later one used it.';
+
+create index if not exists statement_lines_account_date_idx on public.statement_lines (company_account_id, statement_date);
+create index if not exists statement_lines_batch_idx on public.statement_lines (import_batch_id);
+create unique index if not exists statement_lines_dedup_key_uidx on public.statement_lines (dedup_key) where dedup_key is not null;
+
+-- ── 2. The bank's balance from a statement's cover ───────────────────────
+
+create table if not exists public.statement_bank_balances (
+  id                 uuid primary key default gen_random_uuid(),
+  company_id         uuid not null,
+  company_account_id uuid not null,
+  import_batch_id    uuid not null,
+  statement_number   text not null,
+  statement_date     date not null,
+  opening_balance    numeric(18,2) not null,
+  closing_balance    numeric(18,2) not null,
+  debit_total        numeric(18,2) not null,
+  credit_total       numeric(18,2) not null,
+  debit_count        int not null,
+  credit_count       int not null,
+  created_at         timestamptz not null default now(),
+  constraint statement_bank_balances_account_fkey foreign key (company_account_id, company_id)
+    references public.company_bank_accounts (id, company_id) on delete restrict,
+  constraint statement_bank_balances_account_date_number_key unique (company_account_id, statement_date, statement_number)
+);
+
+comment on table public.statement_bank_balances is
+  'The cover of a statement that carries one (Halcom): the bank''s opening and closing balance and debit/credit totals, for comparing with our balance. Written by record_statement, removed only by delete_statement_cascade. 20261130150000.';
+
+create index if not exists statement_bank_balances_batch_idx on public.statement_bank_balances (import_batch_id);
+
+-- ── 3. Which line a booking came from; which account a statement is on ───
+
+alter table public.transactions
+  add column if not exists statement_line_id uuid null references public.statement_lines (id) on delete set null;
+alter table public.passthrough
+  add column if not exists statement_line_id uuid null references public.statement_lines (id) on delete set null;
+alter table public.import_logs
+  add column if not exists company_account_id uuid null references public.company_bank_accounts (id) on delete set null;
+
+comment on column public.transactions.statement_line_id is
+  'The statement line this booking came from (several bookings may share one). Null for a booking typed in by hand. Never read by a balance. 20261130150000.';
+comment on column public.passthrough.statement_line_id is
+  'The statement line this pass-through came from. Null for one typed in by hand. 20261130150000.';
+comment on column public.import_logs.company_account_id is
+  'The company account the statement was posted on; null when its bank has no account in Settings. 20261130150000.';
+
+create index if not exists transactions_statement_line_idx on public.transactions (statement_line_id) where statement_line_id is not null;
+create index if not exists passthrough_statement_line_idx on public.passthrough (statement_line_id) where statement_line_id is not null;
+
+-- ── 4. Who may: RLS, grants, triggers ────────────────────────────────────
+
+alter table public.statement_lines enable row level security;
+alter table public.statement_bank_balances enable row level security;
+
+drop policy if exists members_only on public.statement_lines;
+create policy members_only on public.statement_lines as restrictive
+  for all to authenticated
+  using (public.is_member()) with check (public.is_member());
+
+drop policy if exists statement_lines_select on public.statement_lines;
+create policy statement_lines_select on public.statement_lines
+  for select to authenticated
+  using (public.has_company_access(company_id));
+
+drop policy if exists statement_lines_insert on public.statement_lines;
+create policy statement_lines_insert on public.statement_lines
+  for insert to authenticated
+  with check (public.get_my_role() in ('administrator', 'owner', 'administrative_assistant') and public.has_company_access(company_id));
+
+drop policy if exists statement_lines_update on public.statement_lines;
+create policy statement_lines_update on public.statement_lines
+  for update to authenticated
+  using (public.get_my_role() in ('administrator', 'owner', 'administrative_assistant') and public.has_company_access(company_id))
+  with check (public.get_my_role() in ('administrator', 'owner', 'administrative_assistant') and public.has_company_access(company_id));
+
+drop policy if exists statement_lines_delete on public.statement_lines;
+create policy statement_lines_delete on public.statement_lines
+  for delete to authenticated
+  using (public.get_my_role() in ('administrator', 'owner') and public.has_company_access(company_id));
+
+drop policy if exists members_only on public.statement_bank_balances;
+create policy members_only on public.statement_bank_balances as restrictive
+  for all to authenticated
+  using (public.is_member()) with check (public.is_member());
+
+drop policy if exists statement_bank_balances_select on public.statement_bank_balances;
+create policy statement_bank_balances_select on public.statement_bank_balances
+  for select to authenticated
+  using (public.has_company_access(company_id));
+
+drop policy if exists statement_bank_balances_insert on public.statement_bank_balances;
+create policy statement_bank_balances_insert on public.statement_bank_balances
+  for insert to authenticated
+  with check (public.get_my_role() in ('administrator', 'owner', 'administrative_assistant') and public.has_company_access(company_id));
+
+-- `revoke all` on a table also takes back its column grants, so a second run
+-- starts from nothing as the first did.
+revoke all on table public.statement_lines from public, anon, authenticated;
+grant select, insert, delete on table public.statement_lines to authenticated;
+grant update (statement_number, statement_date, amount) on table public.statement_lines to authenticated;
+grant all on table public.statement_lines to service_role;
+
+revoke all on table public.statement_bank_balances from public, anon, authenticated;
+grant select, insert on table public.statement_bank_balances to authenticated;
+grant all on table public.statement_bank_balances to service_role;
+
+drop trigger if exists period_lock_statement_lines on public.statement_lines;
+create trigger period_lock_statement_lines
+  before insert or delete or update on public.statement_lines
+  for each row execute function public.enforce_period_lock('statement_date');
+
+drop trigger if exists period_lock_statement_bank_balances on public.statement_bank_balances;
+create trigger period_lock_statement_bank_balances
+  before insert or delete or update on public.statement_bank_balances
+  for each row execute function public.enforce_period_lock('statement_date');
+
+drop trigger if exists audit_statement_lines on public.statement_lines;
+create trigger audit_statement_lines
+  after insert or delete or update on public.statement_lines
+  for each row execute function public.audit_trigger();
+
+-- ── 5. Writing a statement's lines and cover ─────────────────────────────
+
+create or replace function public.record_statement(
+  p_company_account_id uuid,
+  p_import_batch_id    uuid,
+  p_lines              jsonb,
+  p_cover              jsonb default null
+)
+returns jsonb
+language plpgsql
+volatile
+security invoker
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_acc_id      uuid;
+  v_acc_company uuid;
+  v_lines       jsonb := coalesce(p_lines, '[]'::jsonb);
+  v_el          jsonb;
+  v_n           int := 0;
+  v_text        text;
+  v_key         text;
+  v_number      text;
+  v_date        date;
+  v_amount      numeric;
+  v_other_acc   uuid;
+  v_other_no    text;
+  v_id          uuid;
+  v_ids         uuid[] := '{}';
+  v_inserted    int := 0;
+  c_number      text;
+  c_date        date;
+  c_opening     numeric;
+  c_closing     numeric;
+  c_debit       numeric;
+  c_credit      numeric;
+  c_debit_n     int;
+  c_credit_n    int;
+begin
+  if not coalesce(public.can_write_books(), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Samo finansijski tim može da knjiži izvode. Ništa nije zapisano.';
+  end if;
+
+  if p_import_batch_id is null then
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Izvod nije naveden. Ništa nije zapisano.';
+  end if;
+
+  -- Under RLS: an account of a company the caller may not see is not found.
+  select a.id, a.company_id into v_acc_id, v_acc_company
+    from public.company_bank_accounts a
+   where a.id = p_company_account_id;
+  if v_acc_id is null or v_acc_company is null then
+    raise exception using errcode = 'no_data_found',
+      message = 'Račun firme nije pronađen ili nemate pristup toj firmi. Ništa nije zapisano.';
+  end if;
+
+  if jsonb_typeof(v_lines) <> 'array' then
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Redovi izvoda nisu poslati kao lista. Ništa nije zapisano.';
+  end if;
+
+  for v_el in
+    select e.value from jsonb_array_elements(v_lines) with ordinality as e(value, n) order by e.n
+  loop
+    v_n := v_n + 1;
+    v_date := null;
+    v_amount := null;
+    if jsonb_typeof(v_el) = 'object' then
+      -- Only YYYY-MM-DD: a bare `::date` would read 03.11.2026 by DateStyle.
+      v_text := btrim(v_el ->> 'date');
+      begin
+        if v_text ~ '^\d{4}-\d{2}-\d{2}$' then
+          v_date := v_text::date;
+        end if;
+        v_amount := round((v_el ->> 'amount')::numeric, 2);
+      exception when invalid_datetime_format or datetime_field_overflow
+                  or invalid_text_representation or numeric_value_out_of_range then
+        v_date := null;
+        v_amount := null;
+      end;
+    end if;
+    if v_date is null or v_amount is null or v_amount = 0 then
+      raise exception using errcode = 'invalid_parameter_value',
+        message = format('Red izvoda %s nema datum ili iznos. Ništa nije zapisano.', v_n);
+    end if;
+
+    v_key := nullif(v_el ->> 'key', '');
+    v_number := nullif(btrim(v_el ->> 'statement_number'), '');
+
+    if v_key is not null then
+      v_other_acc := null;
+      select l.company_account_id, a.account_number into v_other_acc, v_other_no
+        from public.statement_lines l
+        left join public.company_bank_accounts a on a.id = l.company_account_id
+       where l.dedup_key = v_key;
+      if v_other_acc is not null and v_other_acc <> v_acc_id then
+        raise exception using errcode = 'check_violation',
+          message = format('Red izvoda %s je već zapisan na drugom računu (%s). Ništa nije zapisano.', v_n, v_other_no);
+      end if;
+    end if;
+
+    v_id := null;
+    insert into public.statement_lines
+      (company_id, company_account_id, import_batch_id, statement_number, statement_date, amount, dedup_key)
+    values
+      (v_acc_company, v_acc_id, p_import_batch_id, v_number, v_date, v_amount, v_key)
+    on conflict (dedup_key) where dedup_key is not null do nothing
+    returning id into v_id;
+
+    if v_id is not null then
+      v_inserted := v_inserted + 1;
+    else
+      -- The key is already written: its line answers for this row.
+      v_other_acc := null;
+      select l.id, l.company_account_id, a.account_number into v_id, v_other_acc, v_other_no
+        from public.statement_lines l
+        left join public.company_bank_accounts a on a.id = l.company_account_id
+       where l.dedup_key = v_key;
+      if v_id is null then
+        -- Held by a line under RLS: an account of a company the caller may
+        -- not see. *(plan wording)*
+        raise exception using errcode = 'check_violation',
+          message = format('Red izvoda %s je već zapisan na računu firme kojoj nemate pristup. Ništa nije zapisano.', v_n);
+      end if;
+      if v_other_acc <> v_acc_id then
+        -- Written on another account between the check above and the insert.
+        raise exception using errcode = 'check_violation',
+          message = format('Red izvoda %s je već zapisan na drugom računu (%s). Ništa nije zapisano.', v_n, v_other_no);
+      end if;
+    end if;
+
+    v_ids := v_ids || v_id;
+  end loop;
+
+  if p_cover is not null and jsonb_typeof(p_cover) <> 'null' then
+    begin
+      c_number  := nullif(btrim(p_cover ->> 'statement_number'), '');
+      v_text    := btrim(p_cover ->> 'date');
+      if v_text ~ '^\d{4}-\d{2}-\d{2}$' then
+        c_date := v_text::date;
+      end if;
+      c_opening  := round((p_cover ->> 'opening')::numeric, 2);
+      c_closing  := round((p_cover ->> 'closing')::numeric, 2);
+      c_debit    := round((p_cover ->> 'debit_total')::numeric, 2);
+      c_credit   := round((p_cover ->> 'credit_total')::numeric, 2);
+      c_debit_n  := (p_cover ->> 'debit_count')::int;
+      c_credit_n := (p_cover ->> 'credit_count')::int;
+    exception when invalid_datetime_format or datetime_field_overflow
+                or invalid_text_representation or numeric_value_out_of_range then
+      c_date := null;
+    end;
+    if jsonb_typeof(p_cover) <> 'object' or c_number is null or c_date is null
+       or c_opening is null or c_closing is null or c_debit is null or c_credit is null
+       or c_debit_n is null or c_credit_n is null then
+      -- *(plan wording)*
+      raise exception using errcode = 'invalid_parameter_value',
+        message = 'Zaglavlje izvoda nema broj, datum, stanja ili zbirove. Ništa nije zapisano.';
+    end if;
+
+    insert into public.statement_bank_balances
+      (company_id, company_account_id, import_batch_id, statement_number, statement_date,
+       opening_balance, closing_balance, debit_total, credit_total, debit_count, credit_count)
+    values
+      (v_acc_company, v_acc_id, p_import_batch_id, c_number, c_date,
+       c_opening, c_closing, c_debit, c_credit, c_debit_n, c_credit_n)
+    on conflict (company_account_id, statement_date, statement_number) do nothing;
+  end if;
+
+  return jsonb_build_object('ids', to_jsonb(v_ids), 'inserted', v_inserted);
+end $fn$;
+
+comment on function public.record_statement(uuid, uuid, jsonb, jsonb) is
+  'Writes a statement''s lines on a company account (one per element of p_lines, a key already written answers its existing line) and its cover when given. Returns {"ids": [one per element, in order], "inserted": new lines}. All or nothing. Invoker: RLS decides; can_write_books() first. 20261130150000.';
+
+revoke all on function public.record_statement(uuid, uuid, jsonb, jsonb) from public, anon;
+grant execute on function public.record_statement(uuid, uuid, jsonb, jsonb) to authenticated;
+
+-- ── 6. Balances per account ──────────────────────────────────────────────
+--
+-- Every figure is read from `statement_lines` through
+-- `statement_lines_account_date_idx`: one range per account (books start ..
+-- the day), read once for all the sums, never the whole history of every
+-- account. `bs` is materialized so `books_start()` is asked once per call.
+-- Most of the time goes to RLS (`has_company_access` and `is_member` are asked
+-- per line read), which is why each line is read once.
+
+create or replace function public.account_balances(p_company_ids uuid[], p_on date)
+returns table (
+  company_account_id      uuid,
+  company_id              uuid,
+  bank_id                 uuid,
+  bank_name               text,
+  account_number          text,
+  currency                text,
+  opening_set             boolean,
+  opening_balance         numeric,
+  inflow                  numeric,
+  outflow                 numeric,
+  balance                 numeric,
+  last_statement_number   text,
+  last_statement_date     date,
+  last_cover_number       text,
+  last_cover_date         date,
+  last_cover_closing      numeric,
+  ours_at_last_cover      numeric,
+  first_cover_number      text,
+  first_cover_date        date,
+  first_cover_opening     numeric,
+  ours_before_first_cover numeric
+)
+language sql
+stable
+security invoker
+set search_path = public, pg_temp
+as $fn$
+  with bs as materialized (
+    select public.books_start() as d
+  )
+  select a.id,
+         a.company_id,
+         a.bank_id,
+         coalesce(b.name, a.bank_name),
+         a.account_number,
+         a.currency,
+         a.opening_balance_set,
+         a.opening_balance,
+         t.inflow,
+         t.outflow,
+         a.opening_balance + t.inflow - t.outflow,
+         ls.statement_number,
+         ls.statement_date,
+         lc.statement_number,
+         lc.statement_date,
+         lc.closing_balance,
+         case when lc.id is not null then a.opening_balance + t.to_last_cover end,
+         fc.statement_number,
+         fc.statement_date,
+         fc.opening_balance,
+         case when fc.id is not null then a.opening_balance + t.before_first_cover end
+    from bs
+    join public.company_bank_accounts a
+      on p_company_ids is null or a.company_id = any (p_company_ids)
+    left join public.banks b on b.id = a.bank_id
+    left join lateral (
+      select l.statement_number, l.statement_date
+        from public.statement_lines l
+       where l.company_account_id = a.id
+         and l.statement_date >= bs.d
+         and l.statement_date <= p_on
+       order by l.statement_date desc, l.created_at desc, l.id desc
+       limit 1
+    ) ls on true
+    left join lateral (
+      select c.id, c.statement_number, c.statement_date, c.closing_balance
+        from public.statement_bank_balances c
+       where c.company_account_id = a.id
+         and c.statement_date >= bs.d
+         and c.statement_date <= p_on
+       order by c.statement_date desc,
+                nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric desc nulls last,
+                c.statement_number desc
+       limit 1
+    ) lc on true
+    left join lateral (
+      select c.id, c.statement_number, c.statement_date, c.opening_balance
+        from public.statement_bank_balances c
+       where c.company_account_id = a.id
+         and c.statement_date >= bs.d
+         and c.statement_date <= p_on
+       order by c.statement_date asc,
+                nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric asc nulls last,
+                c.statement_number asc
+       limit 1
+    ) fc on true
+    -- One pass over the account's lines of the period gives every sum: both
+    -- covers lie inside it.
+    cross join lateral (
+      select coalesce(sum(l.amount) filter (where l.amount > 0), 0) as inflow,
+             coalesce(sum(-l.amount) filter (where l.amount < 0), 0) as outflow,
+             coalesce(sum(l.amount) filter (where l.statement_date <= lc.statement_date), 0) as to_last_cover,
+             coalesce(sum(l.amount) filter (where l.statement_date <= fc.statement_date - 1), 0) as before_first_cover
+        from public.statement_lines l
+       where l.company_account_id = a.id
+         and l.statement_date >= bs.d
+         and l.statement_date <= p_on
+    ) t
+   where bs.d is not null
+     and p_on is not null
+   order by coalesce(b.name, a.bank_name), a.account_number;
+$fn$;
+
+comment on function public.account_balances(uuid[], date) is
+  'One row per visible company account of the given companies (null = every visible company): opening balance, inflow and outflow from books start to p_on, the balance at the end of p_on, the last statement, and the last/first bank cover with our balance at it. From statement_lines only. Empty without books_start() or p_on. Invoker. 20261130150000.';
+
+revoke all on function public.account_balances(uuid[], date) from public, anon;
+grant execute on function public.account_balances(uuid[], date) to authenticated;
+
+create or replace function public.account_daily(p_company_account_id uuid, p_to date)
+returns table (
+  day        date,
+  statements text,
+  inflow     numeric,
+  outflow    numeric,
+  balance    numeric
+)
+language sql
+stable
+security invoker
+set search_path = public, pg_temp
+as $fn$
+  with bs as materialized (
+    select public.books_start() as d
+  ),
+  acc as materialized (
+    select a.id, a.opening_balance, a.opening_balance_set
+      from public.company_bank_accounts a
+     where a.id = p_company_account_id
+  ),
+  days as (
+    select l.statement_date as day,
+           string_agg(distinct l.statement_number, ', ' order by l.statement_number) as statements,
+           coalesce(sum(l.amount) filter (where l.amount > 0), 0) as inflow,
+           coalesce(sum(-l.amount) filter (where l.amount < 0), 0) as outflow,
+           sum(l.amount) as net
+      from bs
+      cross join acc
+      join public.statement_lines l on l.company_account_id = acc.id
+     where l.statement_date >= bs.d
+       and l.statement_date <= p_to
+     group by l.statement_date
+  )
+  select d.day,
+         d.statements,
+         d.inflow,
+         d.outflow,
+         case when acc.opening_balance_set then acc.opening_balance + sum(d.net) over (order by d.day) end
+    from days d
+    cross join acc
+   order by d.day;
+$fn$;
+
+comment on function public.account_daily(uuid, date) is
+  'The days with statement lines of one visible account, books start to p_to: statement numbers, inflow, outflow, and the balance at the end of the day (null while the opening balance is not entered). From statement_lines only. Invoker. 20261130150000.';
+
+revoke all on function public.account_daily(uuid, date) from public, anon;
+grant execute on function public.account_daily(uuid, date) to authenticated;
+
+create or replace function public.statement_banks_without_accounts(p_company_ids uuid[])
+returns table (
+  bank_id    uuid,
+  bank_name  text,
+  statements bigint
+)
+language sql
+stable
+security invoker
+set search_path = public, pg_temp
+as $fn$
+  with bs as materialized (
+    select public.books_start() as d
+  )
+  -- `import_logs` is readable by every member (baseline), so the company
+  -- scope is asked here.
+  select b.id, b.name, count(*)::bigint
+    from bs
+    join public.import_logs g on true
+    join public.banks b on b.id = g.bank_id
+   where bs.d is not null
+     and g.import_type in ('bank_statement', 'manual_statement')
+     and g.bank_id is not null
+     and g.company_id is not null
+     and (p_company_ids is null or g.company_id = any (p_company_ids))
+     and public.has_company_access(g.company_id)
+     and (g.date_to is null or g.date_to >= bs.d)
+     and not exists (select 1 from public.company_bank_accounts a
+                      where a.company_id = g.company_id and a.bank_id = g.bank_id)
+   group by b.id, b.name
+   order by b.name;
+$fn$;
+
+comment on function public.statement_banks_without_accounts(uuid[]) is
+  'Banks with statements posted since books start (import_logs bank_statement/manual_statement) that have no company account in Settings, with how many statements; for the note under "Stanje po računima". Empty without books_start(). Invoker. 20261130150000.';
+
+revoke all on function public.statement_banks_without_accounts(uuid[]) from public, anon;
+grant execute on function public.statement_banks_without_accounts(uuid[]) to authenticated;
+
+-- ── 7. Deleting a statement also removes its lines and its cover ─────────
+--
+-- 20261125090000's body word for word, plus: step 0 asks the company of every
+-- line of the batch; step 0b asks the months of its lines (and of its covers:
+-- a statement of a cover alone would otherwise be refused by the trigger, in
+-- English, after the writes); step 1b passes a line that a live booking of
+-- another batch uses to that batch, deletes the rest, and deletes the covers;
+-- the "nema nijednu stavku" refusal counts lines and covers too; and the
+-- result gains three keys.
+
+create or replace function public.delete_statement_cascade(
+  p_batch_id   text,
+  p_deleted_by uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  n_tx       int;
+  n_pt       int;
+  n_links    int;
+  n_inst     int;
+  n_credits  int;
+  v_credits  uuid[];
+  n_invoices int;
+  n_logs     int;
+  n_lines    int;
+  n_kept     int;
+  n_covers   int;
+  v_role     text;
+  v_batch    uuid;
+  v_inv      text;
+  v_months   text;
+begin
+  if p_batch_id is null or btrim(p_batch_id) = '' then
+    raise exception 'Nije naveden nijedan izvod.' using errcode = 'invalid_parameter_value';
+  end if;
+
+  -- 0. Who may (20261125090000). `security definer` has thrown the policies
+  --    away, so what they decided is decided here, before any write.
+  v_role := public.get_my_role();
+  if v_role is null or v_role not in ('administrator', 'owner') or not public.is_member() then
+    raise exception 'Samo administrator ili vlasnik može da obriše izvod.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  --    The columns hold a uuid and the name arrives as text. Read once; a
+  --    name that is not a uuid matches nothing and ends in the "nema
+  --    nijednu stavku" refusal below.
+  begin
+    v_batch := btrim(p_batch_id)::uuid;
+  exception when invalid_text_representation then
+    v_batch := null;
+  end;
+
+  --    And every line of the batch (20261130150000).
+  if exists (select 1 from public.transactions t
+              where t.import_batch_id = v_batch and t.deleted_at is null
+                and not public.has_company_access(t.company_id))
+     or exists (select 1 from public.passthrough p
+              where p.import_batch_id = v_batch and p.deleted_at is null
+                and not public.has_company_access(p.company_id))
+     or exists (select 1 from public.statement_lines l
+              where l.import_batch_id = v_batch
+                and not public.has_company_access(l.company_id)) then
+    raise exception 'Nemate pristup toj firmi.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  -- Which invoices this batch was paying, captured BEFORE the allocations go,
+  -- because afterwards there is nothing left to say so.
+  drop table if exists pg_temp._touched_invoices;
+  create temporary table _touched_invoices on commit drop as
+  select distinct l.invoice_id
+    from public.invoice_transaction_links l
+    join public.transactions t on t.id = l.transaction_id
+   where t.import_batch_id = v_batch;
+
+  -- 0b. The statement's own rows in a locked month (20261125090000). The
+  --    period-lock trigger would refuse step 1 in English; the same test is
+  --    asked here, before any write, of every live row of the batch -- and of
+  --    its lines and covers (20261130150000), which step 1b deletes.
+  select string_agg(distinct to_char(d.dt, 'YYYY-MM'), ', ' order by to_char(d.dt, 'YYYY-MM'))
+    into v_months
+    from (select t.company_id, t.transaction_date as dt from public.transactions t
+           where t.import_batch_id = v_batch and t.deleted_at is null
+          union all
+          select p.company_id, p.transaction_date from public.passthrough p
+           where p.import_batch_id = v_batch and p.deleted_at is null
+          union all
+          select l.company_id, l.statement_date from public.statement_lines l
+           where l.import_batch_id = v_batch
+          union all
+          select c.company_id, c.statement_date from public.statement_bank_balances c
+           where c.import_batch_id = v_batch) d
+    join public.closed_periods cp
+      on cp.company_id = d.company_id
+     and cp.period = date_trunc('month', d.dt)::date
+   where coalesce((select f.enabled from public.feature_flags f
+                    where f.name = 'period_lock'), true);
+  if v_months is not null then
+    raise exception
+      'Ništa nije obrisano: izvod ima stavke u zaključanom periodu % — otključajte % u Podešavanjima → Zaključani periodi, pa ponovo obrišite izvod.',
+      v_months, v_months
+      using errcode = 'check_violation';
+  end if;
+
+  --    An invoice this batch paid that is dated in a locked month
+  --    (20261125090000). Step 4 would rewrite its status and
+  --    `period_lock_invoices` would refuse it after the writes, naming a month
+  --    the statement is not in. The refusal stands; it is asked here, before
+  --    any write, with the `enforce_period_lock` test (the switch, then
+  --    `closed_periods` by the invoice's company and the month of
+  --    `invoice_date`), and said plainly.
+  select string_agg(distinct coalesce(i.invoice_number, '(bez broja)'), ', '),
+         string_agg(distinct to_char(i.invoice_date, 'YYYY-MM'), ', ')
+    into v_inv, v_months
+    from public.invoices i
+    join public.closed_periods cp
+      on cp.company_id = i.company_id
+     and cp.period = date_trunc('month', i.invoice_date)::date
+   where i.id in (select invoice_id from pg_temp._touched_invoices)
+     and coalesce((select f.enabled from public.feature_flags f
+                    where f.name = 'period_lock'), true);
+  if v_inv is not null then
+    raise exception
+      'Ništa nije obrisano: ovaj izvod je platio fakturu(e) % datiranu(e) u zaključanom periodu %, pa bi njegovo brisanje promenilo dug po njima u zaključanom mesecu — otključajte % u Podešavanjima → Zaključani periodi, pa ponovo obrišite izvod.',
+      v_inv, v_months, v_months
+      using errcode = 'check_violation';
+  end if;
+
+  -- 1. Soft delete the transactions. First, because the closed-period trigger
+  --    is the only thing that refuses any of this, and it must refuse before
+  --    an allocation has been removed.
+  --
+  --    `import_hash` is cleared in the same write (20261125090000): the
+  --    unique indexes on it count soft-deleted rows, and a statement that was
+  --    deleted must import again rather than read as "already imported".
+  update public.transactions
+     set deleted_at = now(), deleted_by = auth.uid(), import_hash = null
+   where import_batch_id = v_batch
+     and deleted_at is null;
+  get diagnostics n_tx = row_count;
+
+  update public.passthrough
+     set deleted_at = now(), deleted_by = auth.uid(), import_hash = null
+   where import_batch_id = v_batch
+     and deleted_at is null;
+  get diagnostics n_pt = row_count;
+
+  -- 1b. The statement's lines and cover (20261130150000). A line of this
+  --    batch that a live booking of ANOTHER batch uses (rejected here, booked
+  --    there) passes to that batch and stays; the batch of the earliest such
+  --    booking takes it. Every other line of the batch goes, and its cover.
+  --    A line of another batch that a booking of this one used is not
+  --    touched. A booking with no batch is not "another statement": the line
+  --    it uses goes with this one (and the booking's link is cleared by the
+  --    foreign key).
+  with passing as (
+    select distinct on (l.id) l.id, k.batch
+      from public.statement_lines l
+      join lateral (
+        select t.import_batch_id as batch, t.created_at
+          from public.transactions t
+         where t.statement_line_id = l.id
+           and t.deleted_at is null
+           and t.import_batch_id is not null
+           and t.import_batch_id is distinct from v_batch
+        union all
+        select p.import_batch_id, p.created_at
+          from public.passthrough p
+         where p.statement_line_id = l.id
+           and p.deleted_at is null
+           and p.import_batch_id is not null
+           and p.import_batch_id is distinct from v_batch
+      ) k on true
+     where l.import_batch_id = v_batch
+     order by l.id, k.created_at, k.batch
+  )
+  update public.statement_lines l
+     set import_batch_id = passing.batch
+    from passing
+   where l.id = passing.id;
+  get diagnostics n_kept = row_count;
+
+  delete from public.statement_lines where import_batch_id = v_batch;
+  get diagnostics n_lines = row_count;
+
+  delete from public.statement_bank_balances where import_batch_id = v_batch;
+  get diagnostics n_covers = row_count;
+
+  if n_tx = 0 and n_pt = 0 and n_lines = 0 and n_kept = 0 and n_covers = 0 then
+    raise exception
+      'Izvod % nema nijednu stavku — možda je već obrisan, ili njegove stavke nikad nisu označene njime.',
+      p_batch_id using errcode = 'no_data_found';
+  end if;
+
+  -- 2. The allocations. A deleted transaction must not go on closing an
+  --    invoice.
+  delete from public.invoice_transaction_links l
+   using public.transactions t
+   where l.transaction_id = t.id
+     and t.import_batch_id = v_batch;
+  get diagnostics n_links = row_count;
+
+  -- 3. Credit instalments these rows were paying, back to outstanding.
+  with reopened as (
+    update public.credit_installments ci
+       set transaction_id = null, paid_amount = 0, status = 'outstanding',
+           paid_date = null, updated_at = now()
+      from public.transactions t
+     where ci.transaction_id = t.id
+       and t.import_batch_id = v_batch
+    returning ci.credit_id
+  )
+  select count(*), array_agg(distinct credit_id) into n_inst, v_credits from reopened;
+
+  -- 3b. And a credit those instalments had closed, open again
+  --    (20261125090000).
+  update public.credits
+     set status = 'active', updated_at = now()
+   where id = any (coalesce(v_credits, '{}'))
+     and status = 'closed';
+  get diagnostics n_credits = row_count;
+
+  -- 4. The invoices, back to what they are now actually owed. Without this a
+  --    fully paid invoice keeps saying `paid` while the payment that closed it
+  --    is gone.
+  update public.invoices i
+     set status = v.calculated_status, updated_at = now()
+    from public.v_invoice_status v
+   where v.id = i.id
+     and i.id in (select invoice_id from pg_temp._touched_invoices)
+     and i.status is distinct from v.calculated_status;
+  get diagnostics n_invoices = row_count;
+
+  -- 5. And the statement record itself.
+  delete from public.import_logs where filing_ref = p_batch_id;
+  get diagnostics n_logs = row_count;
+
+  return jsonb_build_object(
+    'transactions_deleted', n_tx,
+    'passthroughs_deleted', n_pt,
+    'allocations_removed',  n_links,
+    'installments_reopened', n_inst,
+    'credits_reopened',     n_credits,
+    'invoices_restated',    n_invoices,
+    'statement_records_removed', n_logs,
+    'statement_lines_removed', n_lines,
+    'statement_lines_kept', n_kept,
+    'bank_balances_removed', n_covers
+  );
+end;
+$$;
+
+revoke all on function public.delete_statement_cascade(text, uuid) from public;
+revoke all on function public.delete_statement_cascade(text, uuid) from anon;
+grant execute on function public.delete_statement_cascade(text, uuid) to authenticated, service_role;
+
+comment on function public.delete_statement_cascade(text, uuid) is
+  'Removes a posted statement and everything it created: its transactions and '
+  'pass-throughs (soft, deleted_by the caller, their import_hash cleared so the '
+  'file imports again), their invoice allocations, the credit instalments they '
+  'closed (and the credits those had closed), its statement lines (a line a live '
+  'booking of another statement uses passes to that statement), its bank cover, '
+  'and the statement record. Restates every invoice it touched. All or nothing: a '
+  'closed month of its own rows or of an invoice it paid is refused before any '
+  'write. SECURITY DEFINER, because the restrictive '
+  '_hide_deleted policies refuse the soft delete under invoker and then hide '
+  'the deleted rows from the steps keyed on them; it re-imposes administrator '
+  'or owner, is_member() and has_company_access of every live row and line itself. '
+  'The batch is compared as a uuid. 20261125090000, 20261130150000.';
+
+-- ── 8. Checks ─────────────────────────────────────────────────────────────
+
+-- 20261125090000's section C, verbatim: it must still hold.
+do $$
+declare
+  v_src  text;
+  v_cfg  text[];
+  v_fn   text;
+begin
+  if (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'delete_statement_cascade') <> 1 then
+    raise exception 'public.delete_statement_cascade is not exactly one function -- an overload beside it would be called by a client that guessed the other signature -- rolling back';
+  end if;
+
+  select p.prosrc, p.proconfig into v_src, v_cfg
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'delete_statement_cascade' and p.prosecdef;
+  if v_src is null then
+    raise exception
+      'public.delete_statement_cascade is not security definer, so its soft delete meets the restrictive _hide_deleted policies and every caller gets "new row violates row-level security policy" -- rolling back';
+  end if;
+
+  if not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'))) then
+    raise exception
+      'public.delete_statement_cascade is security definer with settings %, not search_path=public, pg_temp -- a definer function must not resolve names through the caller''s path -- rolling back', v_cfg;
+  end if;
+
+  -- What the policies decided, decided in the body. The behaviour of the role
+  -- check is asked of real people in section D; these are the parts that are
+  -- TRUE for every administrator and owner today and so cannot be seen
+  -- failing as anybody.
+  if v_src not like '%v_role := public.get_my_role();%'
+     or v_src not like '%v_role not in (''administrator'', ''owner'')%' then
+    raise exception 'public.delete_statement_cascade does not ask get_my_role() for administrator or owner, so as definer it would let anybody signed in delete -- rolling back';
+  end if;
+  if v_src not like '%or not public.is_member() then%' then
+    raise exception 'public.delete_statement_cascade does not ask is_member(), the RESTRICTIVE members_only it steps past -- rolling back';
+  end if;
+  if (select count(*) from regexp_matches(v_src, 'not public\.has_company_access\([tp]\.company_id\)', 'g')) <> 2 then
+    raise exception 'public.delete_statement_cascade does not ask has_company_access of both its transactions and its pass-throughs, so as definer it would reach rows of companies the caller cannot see -- rolling back';
+  end if;
+
+  if not has_function_privilege('authenticated', 'public.delete_statement_cascade(text, uuid)', 'execute') then
+    raise exception 'authenticated cannot call public.delete_statement_cascade -- "Obriši izvod" would fail -- rolling back';
+  end if;
+  if has_function_privilege('anon', 'public.delete_statement_cascade(text, uuid)', 'execute') then
+    raise exception 'anon can call public.delete_statement_cascade, a definer function that deletes -- rolling back';
+  end if;
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace,
+                    aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+              where n.nspname = 'public' and p.proname = 'delete_statement_cascade'
+                and a.grantee = 0 and a.privilege_type = 'EXECUTE') then
+    raise exception 'PUBLIC holds EXECUTE on public.delete_statement_cascade, a definer function that deletes -- rolling back';
+  end if;
+
+  -- The batch is compared as a uuid. `import_batch_id = p_batch_id` is
+  -- `uuid = text` and fails at call time on every call.
+  if v_src ~ 'import_batch_id\s*=\s*p_batch_id' then
+    raise exception 'public.delete_statement_cascade still compares import_batch_id (uuid) with p_batch_id (text): operator does not exist: uuid = text, on every call -- rolling back';
+  end if;
+
+  -- A deleted statement imports again: both soft deletes clear the hash the
+  -- unique indexes hold.
+  if (select count(*) from regexp_matches(v_src,
+        'set deleted_at = now\(\), deleted_by = auth\.uid\(\), import_hash = null', 'g')) <> 2 then
+    raise exception 'public.delete_statement_cascade does not clear import_hash in both of its soft deletes, so the unique import_hash indexes, which count soft-deleted rows, refuse every line of the same statement imported again and the import screens report them as already imported -- rolling back';
+  end if;
+
+  -- A paid invoice in a locked month is refused before any write, by name.
+  -- Asked of the text, because no row may be written to exercise it: the
+  -- join to the locked month, the refusal that follows it, and that it comes
+  -- before the first update.
+  if v_src !~ 'cp\.company_id = i\.company_id\s+and cp\.period = date_trunc\(''month'', i\.invoice_date\)::date'
+     or v_src !~ 'if v_inv is not null then\s+raise exception\s+''Ništa nije obrisano: ovaj izvod je platio fakturu\(e\)'
+     or v_src not like '%otključajte % u Podešavanjima → Zaključani periodi%'
+     or strpos(v_src, 'if v_inv is not null then') > strpos(v_src, 'update public.transactions') then
+    raise exception 'public.delete_statement_cascade does not ask closed_periods for the invoices it restates before its first write, so an invoice dated in a locked month is refused by period_lock_invoices after the writes, naming a month the statement is not in -- rolling back';
+  end if;
+
+  -- The statement's own rows in a locked month, refused before any write, in
+  -- Serbian: both tables, joined to the month, ahead of the first update.
+  if v_src !~ 'from public\.transactions t\s+where t\.import_batch_id = v_batch and t\.deleted_at is null\s+union all\s+select p\.company_id, p\.transaction_date from public\.passthrough p'
+     or v_src !~ 'cp\.company_id = d\.company_id\s+and cp\.period = date_trunc\(''month'', d\.dt\)::date'
+     or v_src !~ 'if v_months is not null then\s+raise exception\s+''Ništa nije obrisano: izvod ima stavke u zaključanom periodu'
+     or strpos(v_src, 'if v_months is not null then') > strpos(v_src, 'update public.transactions') then
+    raise exception 'public.delete_statement_cascade does not ask closed_periods for its own rows before its first write, so the period-lock trigger refuses it after the writes in English -- rolling back';
+  end if;
+
+  -- A deleted invoice is restated by step 4 (v_invoice_status does not hide
+  -- it) and so meets period_lock_invoices: the check must not skip it.
+  if v_src ~ 'from public\.invoices i\s+join public\.closed_periods[^;]*i\.deleted_at is null' then
+    raise exception 'public.delete_statement_cascade skips soft-deleted invoices in its closed-month check, but step 4 restates them and period_lock_invoices refuses them after the writes -- rolling back';
+  end if;
+
+  -- The caller is who deleted, not what the client sent.
+  if v_src ~ 'deleted_by = p_deleted_by' then
+    raise exception 'public.delete_statement_cascade writes deleted_by from its parameter, not auth.uid() -- rolling back';
+  end if;
+
+  -- A definer function bypasses RLS only if its OWNER does. Live, the owner
+  -- is `postgres`, which carries BYPASSRLS; an owner without it would meet
+  -- `_hide_deleted` exactly as an invoker caller does.
+  for v_fn in
+    select p.proname || ' (owner ' || ro.rolname || ')'
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      join pg_roles ro on ro.oid = p.proowner
+     where n.nspname = 'public'
+       and p.proname in ('delete_statement_cascade', 'delete_transaction_cascade')
+       and not (ro.rolsuper or ro.rolbypassrls)
+  loop
+    raise exception 'public.% neither is a superuser nor carries BYPASSRLS, so as definer it still meets the restrictive _hide_deleted policies and every delete fails as it did -- rolling back', v_fn;
+  end loop;
+
+  -- Both deletes reopen the credit an instalment they reopen had closed, from
+  -- the credit ids that instalment update returned.
+  foreach v_fn in array array['delete_statement_cascade', 'delete_transaction_cascade'] loop
+    select p.prosrc into v_src from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname = v_fn;
+    if v_src !~ 'returning (ci\.)?credit_id\s+\)\s+select count\(\*\), array_agg\(distinct credit_id\) into'
+       or v_src !~ 'update public\.credits\s+set status = ''active'', updated_at = now\(\)\s+where id = any \(coalesce\(v_credits, ''\{\}''\)\)\s+and status = ''closed''' then
+      raise exception 'public.% does not set a credit it reopened an instalment of back to active, so a deleted last payment leaves the credit closed with an unpaid instalment nobody can pick -- rolling back', v_fn;
+    end if;
+  end loop;
+
+  -- The single delete: one function, definer, its first step soft_delete_row
+  -- as the caller, and the grants of a definer that deletes.
+  if (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'delete_transaction_cascade') <> 1 then
+    raise exception 'public.delete_transaction_cascade is not exactly one function -- rolling back';
+  end if;
+  select p.prosrc, p.proconfig into v_src, v_cfg
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'delete_transaction_cascade' and p.prosecdef;
+  if v_src is null or not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'))) then
+    raise exception 'public.delete_transaction_cascade is not security definer with search_path=public, pg_temp -- rolling back';
+  end if;
+  if strpos(v_src, 'if not public.soft_delete_row(''transactions'', p_transaction_id, auth.uid()) then') = 0
+     or strpos(v_src, 'if not public.soft_delete_row(''transactions''') > strpos(v_src, 'delete from public.invoice_transaction_links') then
+    raise exception 'public.delete_transaction_cascade does not start with soft_delete_row as the caller, the one step that checks who may delete -- rolling back';
+  end if;
+  if not has_function_privilege('authenticated', 'public.delete_transaction_cascade(uuid, uuid)', 'execute')
+     or has_function_privilege('anon', 'public.delete_transaction_cascade(uuid, uuid)', 'execute')
+     or exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace,
+                       aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                 where n.nspname = 'public' and p.proname = 'delete_transaction_cascade'
+                   and a.grantee = 0 and a.privilege_type = 'EXECUTE') then
+    raise exception 'public.delete_transaction_cascade: authenticated must call it, anon and PUBLIC must not -- rolling back';
+  end if;
+
+  -- What the definer does NOT step past: the closed-period triggers.
+  foreach v_fn in array array['transactions', 'passthrough', 'invoices'] loop
+    if not exists (select 1 from pg_trigger t
+                    where t.tgrelid = format('public.%I', v_fn)::regclass
+                      and t.tgname = 'period_lock_' || v_fn
+                      and t.tgenabled <> 'D') then
+      raise exception
+        'period_lock_% is not an enabled trigger on public.%, so a closed month would no longer refuse what this function writes -- rolling back', v_fn, v_fn;
+    end if;
+  end loop;
+end $$;
+
+-- What this file adds.
+do $$
+declare
+  v_src  text;
+  v_cfg  text[];
+  v_def  boolean;
+  v_sig  text;
+  v_t    text;
+  v_col  text;
+  v_n    int;
+begin
+  -- The statement delete reaches the lines and the cover, and asks the
+  -- company of every line before its first write.
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.delete_statement_cascade(text, uuid)'::regprocedure;
+  if v_src not like '%delete from public.statement_lines where import_batch_id = v_batch;%'
+     or v_src not like '%delete from public.statement_bank_balances where import_batch_id = v_batch;%' then
+    raise exception 'public.delete_statement_cascade does not delete the statement''s lines and cover, so a deleted statement goes on moving the balance -- rolling back';
+  end if;
+  if strpos(v_src, 'not public.has_company_access(l.company_id)') = 0
+     or strpos(v_src, 'not public.has_company_access(l.company_id)') > strpos(v_src, 'update public.transactions') then
+    raise exception 'public.delete_statement_cascade does not ask has_company_access of the batch''s lines before its first write -- rolling back';
+  end if;
+  if v_src !~ 'union all\s+select l\.company_id, l\.statement_date from public\.statement_lines l\s+where l\.import_batch_id = v_batch' then
+    raise exception 'public.delete_statement_cascade does not ask the months of its lines before its first write, so the period-lock trigger refuses a statement of lines alone in English -- rolling back';
+  end if;
+
+  -- Both tables: RLS, members_only, the policies, and no permissive DELETE on
+  -- the covers.
+  foreach v_t in array array['statement_lines', 'statement_bank_balances'] loop
+    if not (select relrowsecurity from pg_class where oid = format('public.%I', v_t)::regclass) then
+      raise exception 'public.% has no row level security -- rolling back', v_t;
+    end if;
+    if not exists (select 1 from pg_policy where polrelid = format('public.%I', v_t)::regclass
+                     and polname = 'members_only' and not polpermissive
+                     and pg_get_expr(polqual, polrelid) like '%is_member()%'
+                     and pg_get_expr(polwithcheck, polrelid) like '%is_member()%') then
+      raise exception 'public.% has no restrictive members_only policy -- rolling back', v_t;
+    end if;
+    if not exists (select 1 from pg_policy where polrelid = format('public.%I', v_t)::regclass
+                     and polname = v_t || '_select' and polpermissive and polcmd = 'r'
+                     and pg_get_expr(polqual, polrelid) like '%has_company_access(company_id)%') then
+      raise exception 'public.% has no %_select by has_company_access(company_id) -- rolling back', v_t, v_t;
+    end if;
+    if not exists (select 1 from pg_policy where polrelid = format('public.%I', v_t)::regclass
+                     and polname = v_t || '_insert' and polpermissive and polcmd = 'a'
+                     and pg_get_expr(polwithcheck, polrelid) like '%administrative_assistant%'
+                     and pg_get_expr(polwithcheck, polrelid) like '%has_company_access(company_id)%') then
+      raise exception 'public.% has no %_insert by the bookkeeping roles and company -- rolling back', v_t, v_t;
+    end if;
+  end loop;
+  if not exists (select 1 from pg_policy where polrelid = 'public.statement_lines'::regclass
+                   and polname = 'statement_lines_update' and polpermissive and polcmd = 'w'
+                   and pg_get_expr(polqual, polrelid) like '%has_company_access(company_id)%'
+                   and pg_get_expr(polwithcheck, polrelid) like '%has_company_access(company_id)%') then
+    raise exception 'public.statement_lines has no statement_lines_update -- rolling back';
+  end if;
+  if not exists (select 1 from pg_policy where polrelid = 'public.statement_lines'::regclass
+                   and polname = 'statement_lines_delete' and polpermissive and polcmd = 'd'
+                   and pg_get_expr(polqual, polrelid) like '%has_company_access(company_id)%'
+                   and pg_get_expr(polqual, polrelid) not like '%administrative_assistant%') then
+    raise exception 'public.statement_lines has no statement_lines_delete for the administrator and the owner -- rolling back';
+  end if;
+  if exists (select 1 from pg_policy where polrelid = 'public.statement_bank_balances'::regclass
+               and polpermissive and polcmd in ('d', 'w', '*')) then
+    raise exception 'public.statement_bank_balances has a permissive update or delete policy; only delete_statement_cascade removes a cover -- rolling back';
+  end if;
+  foreach v_col in array array['dedup_key', 'company_account_id', 'company_id', 'import_batch_id'] loop
+    if has_column_privilege('authenticated', 'public.statement_lines', v_col, 'UPDATE') then
+      raise exception 'authenticated may update statement_lines.% -- rolling back', v_col;
+    end if;
+  end loop;
+  if has_table_privilege('authenticated', 'public.statement_bank_balances', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.statement_bank_balances', 'DELETE')
+     or has_table_privilege('anon', 'public.statement_lines', 'SELECT')
+     or has_table_privilege('anon', 'public.statement_bank_balances', 'SELECT') then
+    raise exception 'statement_bank_balances is writable beyond insert by authenticated, or anon reads a statement table -- rolling back';
+  end if;
+
+  -- The period lock on both tables, and nothing else moved: 4 + 2.
+  select count(*) into v_n from pg_trigger
+   where tgfoid = 'public.enforce_period_lock()'::regprocedure and not tgisinternal and tgenabled <> 'D';
+  if v_n <> 6 then
+    raise exception 'public.enforce_period_lock() is called by % enabled triggers, and must be by six (invoices, passthrough, payroll_records, transactions, statement_lines, statement_bank_balances) -- rolling back', v_n;
+  end if;
+  foreach v_t in array array['statement_lines', 'statement_bank_balances'] loop
+    if not exists (select 1 from pg_trigger t where t.tgrelid = format('public.%I', v_t)::regclass
+                     and t.tgname = 'period_lock_' || v_t and t.tgenabled <> 'D'
+                     and pg_get_triggerdef(t.oid) like '%BEFORE INSERT OR DELETE OR UPDATE%enforce_period_lock(''statement_date'')%') then
+      raise exception 'period_lock_% is not an enabled trigger on statement_date -- rolling back', v_t;
+    end if;
+  end loop;
+  if not exists (select 1 from pg_trigger t where t.tgrelid = 'public.statement_lines'::regclass
+                   and t.tgname = 'audit_statement_lines' and t.tgenabled <> 'D'
+                   and t.tgfoid = 'public.audit_trigger()'::regprocedure) then
+    raise exception 'audit_statement_lines is missing -- rolling back';
+  end if;
+
+  -- The four new functions: invoker, pinned, closed to public and anon, open
+  -- to authenticated.
+  foreach v_sig in array array['public.record_statement(uuid, uuid, jsonb, jsonb)',
+                               'public.account_balances(uuid[], date)',
+                               'public.account_daily(uuid, date)',
+                               'public.statement_banks_without_accounts(uuid[])'] loop
+    select p.prosecdef, p.proconfig into v_def, v_cfg from pg_proc p where p.oid = v_sig::regprocedure;
+    if v_def then
+      raise exception '% is security definer and must be invoker: RLS decides what it reads and writes -- rolling back', v_sig;
+    end if;
+    if not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'::text[]))) then
+      raise exception '% does not pin search_path to public, pg_temp -- rolling back', v_sig;
+    end if;
+    if (select p.proacl is null from pg_proc p where p.oid = v_sig::regprocedure)
+       or has_function_privilege('public', v_sig, 'EXECUTE')
+       or has_function_privilege('anon', v_sig, 'EXECUTE') then
+      raise exception 'public or anon may execute % -- rolling back', v_sig;
+    end if;
+    if not has_function_privilege('authenticated', v_sig, 'EXECUTE') then
+      raise exception 'authenticated may not execute %, and the screens call it as that role -- rolling back', v_sig;
+    end if;
+  end loop;
+
+  -- record_statement asks can_write_books() before anything else.
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.record_statement(uuid, uuid, jsonb, jsonb)'::regprocedure;
+  if strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') = 0
+     or strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') <> strpos(v_src, 'begin') then
+    raise exception 'public.record_statement does not start with the can_write_books() check -- rolling back';
+  end if;
+end $$;
+
+commit;
