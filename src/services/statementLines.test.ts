@@ -1,4 +1,4 @@
-import { signedBankAmount, coverFromHalcom, recordStatement } from './statementLines'
+import { signedBankAmount, coverFromHalcom, recordStatement, existingImportHashes } from './statementLines'
 
 it('signs the bank amount from the two boxes', () => {
   expect(signedBankAmount(1500, null)).toBe(-1500); expect(signedBankAmount(null, 9000)).toBe(9000)
@@ -42,3 +42,36 @@ it('throws when the database hands back fewer ids than lines', async () =>
 it('throws when the database hands back no ids at all', async () =>
   await expect(recordStatement({ rpc: async () => ({ data: null, error: null }) }, 'a1', 'b', []))
     .rejects.toThrow('baza nije vratila redove izvoda'))
+
+it('finds which hashes are already booked, in chunks of a hundred', async () => {
+  const reads: { table: string; col: string; values: string[] }[] = []
+  // Booked: h5 as a transaction, h120 and h149 as pass-throughs.
+  const booked: Record<string, string[]> = { transactions: ['h5'], passthrough: ['h120', 'h149'] }
+  const client = {
+    from: (table: string) => ({
+      select: (col: string) => ({
+        in: async (_c: string, values: string[]) => {
+          reads.push({ table, col, values })
+          return { data: booked[table].filter(h => values.includes(h)).map(h => ({ import_hash: h })), error: null }
+        },
+      }),
+    }),
+  }
+  const hashes = Array.from({ length: 150 }, (_, i) => `h${i}`)
+  const found = await existingImportHashes(client, hashes)
+  expect(Array.from(found).sort()).toEqual(['h120', 'h149', 'h5'])
+  expect(reads.filter(r => r.table === 'transactions').map(r => r.values.length)).toEqual([100, 50])
+  expect(reads.filter(r => r.table === 'passthrough').map(r => r.values.length)).toEqual([100, 50])
+  expect(reads.every(r => r.col === 'import_hash')).toBe(true)
+})
+
+it('reads nothing for no hashes', async () => {
+  const from = jest.fn()
+  expect((await existingImportHashes({ from }, [])).size).toBe(0)
+  expect(from).not.toHaveBeenCalled()
+})
+
+it('throws when the read fails, rather than calling a booked row new', async () =>
+  await expect(existingImportHashes({
+    from: () => ({ select: () => ({ in: async () => ({ data: null, error: { message: 'Failed to fetch' } }) }) }),
+  }, ['h1'])).rejects.toThrow('Failed to fetch'))

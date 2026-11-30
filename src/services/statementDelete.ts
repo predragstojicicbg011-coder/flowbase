@@ -31,6 +31,13 @@ export interface DeletionCounts {
    */
   unlinkedCreditLines?: number | null
   passthroughs: number
+  /**
+   * The statement's lines on a company account (`statement_lines` of the
+   * batch, 20261130150000): what the delete takes off the account balances.
+   * null when they could not be counted; optional so a count built before
+   * they existed still reads.
+   */
+  statementLines?: number | null
   /** Distinct invoices this statement allocated against. */
   invoiceIds: string[]
   /** Those of them that currently read as paid, by invoice number. */
@@ -57,6 +64,9 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
   if (c.passthroughs > 0) {
     lines.push(`· prolaznih stavki: ${c.passthroughs}`)
   }
+  if ((c.statementLines ?? 0) > 0) {
+    lines.push(`· redova izvoda (stanje računa): ${c.statementLines}`)
+  }
   if (c.invoiceIds.length > 0) {
     lines.push(`· raspodela na fakture: ${c.invoiceIds.length}`)
     if (c.closing.length > 0) {
@@ -75,10 +85,17 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
     lines.push(`Stavki otplate kredita koje nisu vezane za svoju ratu: ${unlinked}.`)
     lines.push(UNLINKED_WARNING)
   }
+  if (c.statementLines === null) {
+    lines.push('')
+    lines.push(LINES_UNKNOWN)
+  }
   lines.push('')
   lines.push('Ovo se ne može poništiti odavde.')
   return lines.join('\n')
 }
+
+/** The statement's lines could not be counted. *(plan wording)* */
+export const LINES_UNKNOWN = 'Nije bilo moguće proveriti redove izvoda; brisanje ih svejedno uklanja.'
 
 /** What an old credit payment leaves behind when its statement is deleted. */
 export const UNLINKED_WARNING =
@@ -112,12 +129,13 @@ export function deletionSummary(r: any, counts?: Pick<DeletionCounts, 'creditLeg
     + ((d.installments_reopened ?? 0) > 0 ? `, ponovo otvoreno rata kredita: ${d.installments_reopened}` : '')
     + ((d.credits_reopened ?? 0) > 0 ? `, ponovo otvoreno kredita: ${d.credits_reopened}` : '')
     + ((d.invoices_restated ?? 0) > 0 ? `, faktura kojima se promenio status: ${d.invoices_restated}` : '')
+    + ((d.statement_lines_removed ?? 0) > 0 ? `, uklonjeno redova izvoda: ${d.statement_lines_removed}` : '')
     + '.'
 }
 
 /** Count what a batch holds, before asking. Soft-deleted rows are excluded. */
 export async function gatherDeletion(supabase: any, batchId: string): Promise<DeletionCounts> {
-  const [{ count: txCount }, { count: legCount, error: legErr }, { count: ptCount }, { data: links }] = await Promise.all([
+  const [{ count: txCount }, { count: legCount, error: legErr }, { count: ptCount }, { data: links }, lineCount] = await Promise.all([
     supabase.from('transactions').select('id', { count: 'exact', head: true })
       .eq('import_batch_id', batchId).is('deleted_at', null),
     // The credit legs among them (see `creditLegs`). A failed read counts
@@ -130,6 +148,11 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
     supabase.from('invoice_transaction_links')
       .select('invoice_id, transactions!inner(import_batch_id)')
       .eq('transactions.import_batch_id', batchId),
+    // The batch's lines on a company account. A failed read is said, not
+    // counted as none: the delete takes them all the same.
+    Promise.resolve(supabase.from('statement_lines').select('id', { count: 'exact', head: true })
+      .eq('import_batch_id', batchId))
+      .then((r: any) => (r?.error ? null : (r?.count ?? 0)), () => null),
   ])
 
   const invoiceIds = Array.from(new Set((links || []).map((l: any) => l.invoice_id))) as string[]
@@ -144,6 +167,7 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
     creditLegs,
     unlinkedCreditLines: await countUnlinkedCreditLines(supabase, batchId),
     passthroughs: ptCount ?? 0,
+    statementLines: lineCount,
     invoiceIds,
     closing: (affected || [])
       .filter((i: any) => i.calculated_status === 'paid')

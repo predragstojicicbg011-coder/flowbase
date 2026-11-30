@@ -79,3 +79,32 @@ export async function recordStatement(
   if (!Array.isArray(ids) || ids.length !== lines.length) throw new Error('baza nije vratila redove izvoda')
   return { ids: ids.map(String), inserted: Number(data?.inserted) || 0 }
 }
+
+/**
+ * Which of these import hashes a booking already carries, in `transactions`
+ * or `passthrough`: the row was booked before, so it has its line (or was
+ * booked before lines existed) and gets no new one. Read in chunks of a
+ * hundred -- a thousand hashes in one `in.()` filter make a URL of over
+ * 100 kB. A failed read throws: taking a booked row for a new one would put
+ * it on the account a second time.
+ */
+export async function existingImportHashes(
+  client: { from: (t: string) => any },
+  hashes: string[],
+): Promise<Set<string>> {
+  const found = new Set<string>()
+  const CHUNK = 100
+  for (let i = 0; i < hashes.length; i += CHUNK) {
+    const chunk = hashes.slice(i, i + CHUNK)
+    const asked = new Set(chunk)
+    const answers = await Promise.all(['transactions', 'passthrough'].map(t =>
+      client.from(t).select('import_hash').in('import_hash', chunk)))
+    for (const { data, error } of answers) {
+      if (error) throw new Error(error.message || String(error))
+      for (const r of (data || []) as { import_hash: string | null }[]) {
+        if (r.import_hash && asked.has(r.import_hash)) found.add(r.import_hash)
+      }
+    }
+  }
+  return found
+}

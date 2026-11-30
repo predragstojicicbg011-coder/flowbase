@@ -28,6 +28,7 @@
 import { settledStatus } from './settleInvoice'
 import { projectIdToInput } from './projects'
 import { isRefundRow, type BankLine } from './refund'
+import { signedBankAmount } from './statementLines'
 
 export type RowSource = 'transactions' | 'passthrough'
 
@@ -68,6 +69,11 @@ export interface RowSeed {
   note: string
   /** An advance received (transactions.is_advance) — only on a direct revenue row. */
   is_advance: boolean
+  /**
+   * The statement line (`statement_lines`, 20261130150000) the booking was
+   * made from, or null: a booking from before lines, or one with no account.
+   */
+  statement_line_id: string | null
 }
 
 /** Empty string rather than null, because every one of these binds to an input. */
@@ -126,6 +132,7 @@ export function txToSeed(tx: any, partnerName = ''): RowSeed {
     cf_next_month_est: money(tx.cf_next_month_est),
     note: '',
     is_advance: !!tx.is_advance,
+    statement_line_id: tx.statement_line_id ?? null,
   }
 }
 
@@ -184,6 +191,7 @@ export function passthroughToSeed(pt: any, partnerName = ''): RowSeed {
     cf_type: '', cf_frequency: 'monthly', cf_next_month_est: '',
     note: '',
     is_advance: false,
+    statement_line_id: pt.statement_line_id ?? null,
   }
 }
 
@@ -288,4 +296,26 @@ export function rowLine(row: { debit?: string; credit?: string }): BankLine {
     return isNaN(n) ? null : n
   }
   return { debit: figure(row.debit), credit: figure(row.credit) }
+}
+
+/**
+ * What a reopened row's statement line has to be rewritten to, or null when
+ * nothing the bank wrote changed.
+ *
+ * The line is the bank's: changing what the row IS -- its type, subtype,
+ * pass-through direction, category or partner -- is reclassifying, and leaves
+ * it alone. Changing the figure, moving it to the other box, or changing the
+ * date is correcting what the bank wrote, and rewrites it (Review Focus 3).
+ * Compared to the cent, so 1500 and 1500.00 are one figure. A row typed in
+ * now (no seed) has no line to correct.
+ */
+export function lineCorrection(
+  row: { date: string; debit: string; credit: string },
+  seed: { date: string; debit: string; credit: string } | null,
+): { statement_date: string; amount: number } | null {
+  if (!seed) return null
+  const cents = (s: string): number => Math.round((parseFloat(s || '') || 0) * 100)
+  if (row.date === seed.date && cents(row.debit) === cents(seed.debit) && cents(row.credit) === cents(seed.credit)) return null
+  const line = rowLine(row)
+  return { statement_date: row.date, amount: signedBankAmount(line.debit, line.credit) }
 }

@@ -1,7 +1,7 @@
 import {
   txToSeed, passthroughToSeed, allowedTypes, isRowEditable,
   statementSpan, statementLabel, invoiceStatus, rowAmount, rowLine,
-  editedStatementName, editedStatementNote, isCreditLeg, statementLines,
+  editedStatementName, editedStatementNote, isCreditLeg, statementLines, lineCorrection,
 } from './statementEdit'
 
 const expenseTx = {
@@ -394,4 +394,34 @@ describe('the credit legs a statement posts are not lines of it', () => {
     expect(statementLines([expense, bankLine, principal, interest, payment]).map(r => r.id))
       .toEqual(['ex', 'bl', 'ip'])
   })
+})
+
+// ── Reclassifying is not correcting (Review Focus 3) ─────────────────────────
+//
+// A booking made from a statement line points at it; the line holds what the
+// bank wrote. Changing what the row IS leaves the line alone; changing the
+// figure, its box or its date rewrites it.
+
+describe('the statement line a row was booked from', () => {
+  const ptOut = { id: 'pt-2', transaction_date: '2026-11-03', direction: 'out', currency: 'RSD', amount: 1500 }
+
+  it('carries the line a booking was made from', () => {
+    expect(txToSeed({ ...expenseTx, statement_line_id: 'l1' }).statement_line_id).toBe('l1')
+    expect(txToSeed(expenseTx).statement_line_id).toBeNull()
+    expect(passthroughToSeed({ ...ptOut, statement_line_id: 'l2' }).statement_line_id).toBe('l2')
+    expect(passthroughToSeed(ptOut).statement_line_id).toBeNull()
+  })
+
+  const seed = { date: '2026-11-03', debit: '1500', credit: '' }
+  it('leaves the line alone when only the classification changed', () => expect(lineCorrection({ ...seed }, seed)).toBeNull())
+  it('treats 1500 and 1500.00 as the same figure', () => expect(lineCorrection({ ...seed, debit: '1500.00' }, seed)).toBeNull())
+  it('rewrites the amount when the figure changed', () =>
+    expect(lineCorrection({ ...seed, debit: '1600' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1600 }))
+  it('turns the sign when the figure moved to the other box', () =>
+    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed)).toEqual({ statement_date: '2026-11-03', amount: 1500 }))
+  it('moves the line with the date', () =>
+    expect(lineCorrection({ ...seed, date: '2026-11-04' }, seed)).toEqual({ statement_date: '2026-11-04', amount: -1500 }))
+  it('a row typed in now has nothing to correct', () => expect(lineCorrection(seed, null)).toBeNull())
+  it('a cent is a correction', () =>
+    expect(lineCorrection({ ...seed, debit: '1500.01' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1500.01 }))
 })

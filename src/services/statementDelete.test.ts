@@ -283,3 +283,35 @@ describe('a credit payment the delete cannot reach', () => {
         + 'uklonjeno raspodela: 0, ponovo otvoreno rata kredita: 1, ponovo otvoreno kredita: 1.')
   })
 })
+
+// ── The statement's lines (the account balances) ──────────────────────────
+//
+// Deleting a statement takes its lines off the account, so the balance moves.
+// The warning says how many before anything is touched.
+
+describe('the statement lines a delete takes off the account', () => {
+  it('names the statement lines in the warning and the summary', () => {
+    expect(deletionWarning('izvod.txt', counts({ transactions: 0, statementLines: 3 }))).toContain('· redova izvoda (stanje računa): 3')
+    expect(deletionWarning('izvod.txt', counts({ statementLines: null }))).toContain('Nije bilo moguće proveriti redove izvoda; brisanje ih svejedno uklanja.')
+    expect(deletionSummary({ transactions_deleted: 0, allocations_removed: 0, statement_lines_removed: 3 }))
+      .toBe('Obrisano transakcija: 0, uklonjeno raspodela: 0, uklonjeno redova izvoda: 3.')
+  })
+
+  it('says nothing of lines when there are none, or when the count predates them', () => {
+    expect(deletionWarning('izvod.txt', counts({ statementLines: 0 }))).not.toMatch(/redova izvoda/)
+    expect(deletionWarning('izvod.txt', counts())).not.toMatch(/redova izvoda/)
+    expect(deletionSummary({ transactions_deleted: 1, allocations_removed: 0, statement_lines_removed: 0 }))
+      .toBe('Obrisano transakcija: 1, uklonjeno raspodela: 0.')
+  })
+
+  const base = {
+    transactions: { count: 0, error: null },
+    'transactions:legs': { count: 0, error: null },
+    passthrough: { count: 0, error: null },
+    invoice_transaction_links: { data: [], error: null },
+  }
+  it('counts the lines of the batch', async () =>
+    expect((await gatherDeletion(client({ ...base, statement_lines: { count: 3, error: null } }), 'batch-1')).statementLines).toBe(3))
+  it('reads a failed count as unknown', async () =>
+    expect((await gatherDeletion(client({ ...base, statement_lines: { count: null, error: { message: 'Failed to fetch' } } }), 'batch-1')).statementLines).toBeNull())
+})

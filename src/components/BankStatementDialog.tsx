@@ -43,8 +43,15 @@ import { creditLegBooker, checkCreditCurrency } from '../services/creditPayment'
 import {
   txToSeed, passthroughToSeed, allowedTypes, statementSpan, statementLabel, statementLines,
   editedStatementName, editedStatementNote,
-  invoiceStatus, rowAmount, rowLine, type RowSeed, type RowSource,
+  invoiceStatus, rowAmount, rowLine, lineCorrection, type RowSeed, type RowSource,
 } from '../services/statementEdit'
+import { loadCompanyAccounts, type CompanyAccount } from '../services/companyAccounts'
+import {
+  accountsOfBank, chooseStatementAccount, preselectAccount, rowCurrencyProblem, STATEMENT_ACCOUNT_TEXT,
+  type StatementTarget,
+} from '../services/statementAccount'
+import { existingImportHashes, recordStatement, signedBankAmount } from '../services/statementLines'
+import { formatAccount } from '../services/bankCodes'
 import {
   isRefundLine, bookedSign, booked, bookedAmounts, refundSplitLines,
   REFUND_TAG, REFUND_LINE_NOTE, REFUND_ONE_TIME_NOTE, REFUND_CASH_FLOW,
@@ -74,6 +81,15 @@ import { countOf } from '../utils/plural'
 
 /** How many posted statements the history list shows before "Load more". */
 const HISTORY_PAGE = 8
+
+const withoutStop = (m: string): string => m.replace(/[.\s]+$/, '')
+/** A database's message as a sentence: one full stop at the end. */
+const withStop = (m: string): string => `${withoutStop(m)}.`
+
+/** Under the edit banner, for a statement posted on no company account. *(plan wording)* */
+const LEGACY_EDIT = 'Ovaj izvod nije vezan za račun firme, pa izmene i dodate stavke ne pomeraju stanje po računima.'
+/** A line written for a row added in this save could not be taken back after the save failed. *(plan wording)* */
+const LINE_LEFT_BEHIND = ' Red izvoda dodate stavke ostao je zapisan na računu; sačuvajte izmenu ponovo i stavka će ga preuzeti.'
 
 interface Props {
   onClose: () => void
@@ -238,6 +254,26 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     if (!showPicker && defaultCompany) setCompany(prev => prev || defaultCompany.id)
   }, [showPicker, defaultCompany])
   const [bank, setBank] = useState('')
+  /**
+   * The company's own accounts (Settings → Profili firmi → Tekući računi), and
+   * the company they were read for: until they are, nothing is posted, so a
+   * statement never misses its account by being posted too early.
+   */
+  const [companyAccounts, setCompanyAccounts] = useState<CompanyAccount[]>([])
+  const [accountsFor, setAccountsFor] = useState('')
+  const [accountsError, setAccountsError] = useState('')
+  /** The account the statement goes on, among the bank's. */
+  const [chosenAccountId, setChosenAccountId] = useState('')
+  /**
+   * The key a row added to a reopened statement gives its line: this dialog's
+   * own, made once when first needed, with the grid row's id. A typed row has
+   * no natural key, and a save tried again (after a failure, or a second
+   * click) must find the line the first try wrote instead of writing a
+   * second one (controller's ruling).
+   */
+  const lineKeySession = React.useRef<string | null>(null)
+  /** A post or a save is running: a second click does not start another. */
+  const busy = React.useRef(false)
   const [statementNumber, setStatementNumber] = useState('')
   /**
    * The date on the statement, carried to every row that still follows it.
@@ -348,6 +384,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     fileName: string | null
     lockedCount: number
     /**
+     * The company account the statement was posted on
+     * (`import_logs.company_account_id`), or null: posted on none, so its
+     * edits and added rows move no balance.
+     */
+    accountId: string | null
+    /**
      * The months the editable rows sat in when the statement was opened.
      *
      * Needed because the period-lock trigger checks the date a row is moving
@@ -365,7 +407,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   const [notice, setNotice] = useState('')
   // Rows dropped while editing. They are soft-deleted on save, not before, so
   // closing the dialog without saving changes nothing.
-  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource }[]>([])
+  // A row of a typed statement takes its statement line with it; a file
+  // statement's row keeps its line, because the bank did move that money.
+  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null }[]>([])
 
   const applyQuickFillRow = (rowId: string, scriptId: string) => {
     const script = quickFillScripts.find(sc => sc.id === scriptId)
@@ -459,6 +503,25 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     if (company) setBanks(allBanks.filter(b => b.company_id === company))
     else setBanks([])
   }, [company, allBanks])
+
+  useEffect(() => {
+    setCompanyAccounts([]); setAccountsFor(''); setAccountsError('')
+    if (!company) return
+    let cancelled = false
+    loadCompanyAccounts(supabase, company)
+      .then(list => { if (!cancelled) { setCompanyAccounts(list); setAccountsFor(company) } })
+      .catch((err: any) => { if (!cancelled) { setAccountsError(err?.message || String(err)); setAccountsFor(company) } })
+    return () => { cancelled = true }
+  }, [company])
+
+  // The only account of the bank in the statement's currency is chosen for
+  // it; a posted statement keeps the account it was posted on.
+  useEffect(() => {
+    if (editing) return
+    setChosenAccountId(preselectAccount(companyAccounts.filter(a => a.company_id === company), bank, defaultCurrency))
+    // `editing` matters only as open or not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyAccounts, company, bank, defaultCurrency, !!editing])
 
   // Changing the account or the currency starts the list again from the top;
   // otherwise "Load more" would carry a page count over to a different list.
@@ -717,7 +780,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     if (row?.tx_id) {
       const txId = row.tx_id
       const src = row.source || 'transactions'
-      setRemovedRows(prev => [...prev, { id: txId, source: src }])
+      const lineId = row.seed?.statement_line_id ?? null
+      setRemovedRows(prev => [...prev, { id: txId, source: src, statement_line_id: lineId }])
     }
     setRows(prev => prev.filter(r => r.id !== id))
   }
@@ -855,6 +919,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         // something typed in by hand.
         fromFile: log.import_type === 'bank_statement',
         fileName: log.file_name || null,
+        accountId: log.company_account_id ?? null,
         label: log.file_name || 'Ručni unos',
         lockedCount: loaded.filter(r => r.locked).length,
         originalMonths: Array.from(new Set(
@@ -1133,7 +1198,43 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     return null
   }
 
+  /**
+   * The company account this statement goes on, or why it cannot be posted
+   * (services/statementAccount.ts): the account chosen among the bank's, in
+   * the statement's currency. A bank with no account in Settings posts as
+   * before, with no statement lines. Only the company's own banks are
+   * offered and its own accounts read, so an account linked to another
+   * company's bank is never taken (controller's ruling).
+   */
+  const statementTarget = (): StatementTarget => {
+    if (!company || !bank) return { account: null, why: null }
+    if (accountsError) return { account: null, why: withStop(accountsError) }
+    // *(plan wording, Task 4)*
+    if (accountsFor !== company) return { account: null, why: 'Računi firme se još učitavaju.' }
+    return chooseStatementAccount({
+      accounts: companyAccounts.filter(a => a.company_id === company),
+      banks: banks.map((b: any) => ({ id: b.id, name: b.name })),
+      bankId: bank,
+      chosenId: chosenAccountId,
+      currencies: [defaultCurrency],
+      halcomOwnAccounts: null,
+    })
+  }
+  /** Where these rows stand in the grid, counted as a person counts them. */
+  const positionsOf = (list: StatementRow[]): number[] => list.map(r => rows.indexOf(r) + 1)
+  /** A row as its statement line holds it: the bank's sign, from the two boxes. */
+  const bankAmountOf = (row: { debit?: string; credit?: string }): number => {
+    const line = rowLine(row)
+    return signedBankAmount(line.debit, line.credit)
+  }
+
   const handlePost = async () => {
+    if (busy.current) return
+    busy.current = true
+    try { await postStatement() } finally { busy.current = false }
+  }
+
+  const postStatement = async () => {
     if (!company || !bank) { setError('Izaberite firmu i banku.'); return }
     {
       const why = advanceProblem(validRows)
@@ -1142,6 +1243,14 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     if (validRows.length === 0) { setError('Dodajte bar jednu stavku sa datumom i iznosom.'); return }
     const preBooks = preBooksPicksOf(validRows)
     if (preBooks.why) { setError(preBooks.why); return }
+    // The account the statement goes on, and every row in its currency,
+    // before anything is written.
+    const target = statementTarget()
+    if (target.why) { setError(`${target.why} Ništa nije sačuvano.`); return }
+    if (target.account) {
+      const why = rowCurrencyProblem(validRows.map(r => ({ currency: r.currency || defaultCurrency })), positionsOf(validRows), target.account)
+      if (why) { setError(`${why} Ništa nije sačuvano.`); return }
+    }
     setPosting(true); setError('')
     // Every write below can succeed while the result is still not what the
     // rows promised. Collected as they go, checked once at the end.
@@ -1191,6 +1300,132 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       return
     }
 
+    // Idempotency: every source row gets a fingerprint. Re-importing the same
+    // statement produces the same fingerprints and the database rejects it
+    // (unique index) instead of creating duplicates. See
+    // 20260826100000_import_idempotency.sql. Taken in a pass of their own,
+    // before anything is written: the statement's lines are keyed by them.
+    const importBatchId = crypto.randomUUID()
+    const hashes: string[] = []
+    for (let rowIndex = 0; rowIndex < validRows.length; rowIndex++) {
+      const row = validRows[rowIndex]
+      hashes.push(await importRowHash([
+        company, bank, statementNumber, rowIndex,
+        row.date, row.debit, row.credit, row.currency || defaultCurrency,
+        row.description, row.reference_number, row.account_number,
+      ]))
+    }
+    let skippedDuplicates = 0
+
+    // ── The statement's lines, before any booking ─────────────────────────
+    //
+    // A line for every row on the account, so each booking below can point
+    // at its line. Its key is the row's fingerprint, unique per account: a
+    // post tried again (after a failure, or a second click) is answered the
+    // line the first try wrote instead of writing a second one. A row
+    // already booked has its line from the post that booked it (or was
+    // booked before lines existed) and gets none. Refused, nothing is booked.
+    const lineIdOf: Record<string, string> = {}
+    if (target.account) {
+      try {
+        const existing = await existingImportHashes(supabase as any, hashes)
+        const lineRows = validRows.map((row, i) => ({ row, hash: hashes[i] }))
+          .filter(({ row, hash }) => !existing.has(hash) && bankAmountOf(row) !== 0)
+        if (lineRows.length > 0) {
+          const { ids } = await recordStatement(supabase as any, target.account.id, importBatchId,
+            lineRows.map(({ row, hash }) => ({
+              key: hash,
+              statementNumber: statementNumber || null,
+              date: row.date,
+              amount: bankAmountOf(row),
+            })))
+          lineRows.forEach(({ hash }, i) => { lineIdOf[hash] = ids[i] })
+        }
+      } catch (err: any) {
+        setError(`${STATEMENT_ACCOUNT_TEXT.linesFailed(withoutStop(err?.message || String(err)))} Ništa nije sačuvano.`)
+        setPosting(false)
+        return
+      }
+    }
+    /** The line a row's booking points at, spread into its insert; nothing when it has none. */
+    const lineLink = (hash: string) => lineIdOf[hash] ? { statement_line_id: lineIdOf[hash] } : {}
+
+    /** Bookings of this post written so far: what a failure has to take back. */
+    let bookingsWritten = 0
+    /** Currency differences written so far: they carry no batch, so a failure cannot take them back. */
+    let fxWritten = 0
+
+    /**
+     * The statement record of this batch (`import_logs`): what the history
+     * lists, "Izmeni" reopens and "Obriši izvod" deletes. The database's
+     * message when it was refused, else null.
+     */
+    const writeRecord = async (rowCount: number, note: string): Promise<string | null> => {
+      const span = statementSpan(validRows)
+      try {
+        const { error: logErr } = await supabase.from('import_logs').insert({
+          company_id: company,
+          bank_id: bank,
+          import_type: 'manual_statement',
+          file_name: statementLabel(statementNumber),
+          date_from: span.date_from,
+          date_to: span.date_to,
+          row_count: rowCount,
+          default_currency: defaultCurrency,
+          note,
+          filing_ref: importBatchId,
+          ...(target.account ? { company_account_id: target.account.id } : {}),
+        })
+        return logErr ? (logErr.message || String(logErr)) : null
+      } catch (err: any) {
+        return err?.message || String(err)
+      }
+    }
+
+    /**
+     * Takes back what this post wrote on an account when it cannot finish
+     * (controller's ruling): its bookings by the statement delete, then its
+     * lines, so no line is left in a batch no statement record names. What
+     * could not be taken back, in the database's words.
+     */
+    const giveUp = async (): Promise<string[]> => {
+      const problems: string[] = []
+      if (bookingsWritten > 0) {
+        try { await deleteStatementBatch(supabase, importBatchId) }
+        catch (err: any) { problems.push(withStop(err?.message || String(err))) }
+      }
+      const { error: abandonErr } = await supabase.rpc('abandon_statement_batch', { p_batch: importBatchId })
+      if (abandonErr) problems.push(withStop(abandonErr.message || String(abandonErr)))
+      return problems
+    }
+    /** Why the post stopped, and what of it is left. *(plan wording, Task 4; this dialog's ending)* */
+    const stopped = (reason: string, problems: string[]): string =>
+      `Knjiženje je prekinuto: ${withoutStop(reason)}. `
+      + (problems.length > 0 ? `Već upisano nije moglo da se ukloni: ${problems.join(' ')}` : '')
+      + (fxWritten > 0 ? `${problems.length > 0 ? ' ' : ''}Upisana kursna razlika (${fxWritten}) nije uklonjena — obrišite je na strani Transakcije.` : '')
+      + (problems.length === 0 && fxWritten === 0 ? 'Ništa nije sačuvano.' : '')
+    /**
+     * A post on an account that stopped. When what it wrote could not all be
+     * taken back (the statement delete is the administrator's and the
+     * owner's; an administrative assistant's post is refused it), the batch
+     * is recorded anyway, so it shows in the history and an administrator or
+     * owner can delete it with "Obriši izvod": a record too many can be
+     * deleted, one too few cannot (controller's ruling).
+     */
+    const failAndRecord = async (say: (problems: string[]) => string): Promise<void> => {
+      const problems = await giveUp()
+      let message = say(problems)
+      if (problems.length > 0) {
+        // *(plan wording, Task 4)*
+        const refused = await writeRecord(bookingsWritten, `Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: ${bookingsWritten})`)
+        message += refused === null
+          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.'
+          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.`
+        if (refused === null) setHistoryRefresh(n => n + 1)
+      }
+      setError(message)
+    }
+
     // Every pre-books invoice the rows close is booked before the first
     // payment is written: a refusal leaves no payment behind, and one booked
     // in an earlier attempt is not booked again (services/sef/preBooksPick.ts).
@@ -1199,18 +1434,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       try {
         preBooksIds = await bookPreBooksPicks(supabase as any, preBooks.picks, preBooksBooked.current, bookRow, booksStart as string)
       } catch (err: any) {
-        setError(err.message)
+        if (target.account) await failAndRecord(problems => [err.message, ...problems].join(' '))
+        else setError(err.message)
         setPosting(false)
         return
       }
     }
-
-    // Idempotency: every source row gets a fingerprint. Re-importing the same
-    // statement produces the same fingerprints and the database rejects it
-    // (unique index) instead of creating duplicates. See
-    // 20260826100000_import_idempotency.sql.
-    const importBatchId = crypto.randomUUID()
-    let skippedDuplicates = 0
 
     try {
       for (let rowIndex = 0; rowIndex < validRows.length; rowIndex++) {
@@ -1219,11 +1448,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         // Booked above; from here on the row closes that invoice like any other.
         const rowPreBooks = preBooksPickOf(row)
         if (rowPreBooks && preBooksIds[row.id]) row = { ...row, linked_invoice_id: preBooksIds[row.id] }
-        const importHash = await importRowHash([
-          company, bank, statementNumber, rowIndex,
-          row.date, row.debit, row.credit, row.currency || defaultCurrency,
-          row.description, row.reference_number, row.account_number,
-        ])
+        const importHash = hashes[rowIndex]
         const isExpense = parseFloat(row.debit) > 0
         const amount = isExpense ? parseFloat(row.debit) : parseFloat(row.credit)
         const cur = row.currency || defaultCurrency
@@ -1242,11 +1467,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             account_number: row.account_number || null,
             model: row.model || null, reference_number: row.reference_number || null,
             status: 'unpaired',
+            ...lineLink(importHash),
           })
           if (ptErr) {
             if (ptErr.code === '23505') { skippedDuplicates++; continue }
             throw ptErr
           }
+          bookingsWritten++
           continue
         }
 
@@ -1315,6 +1542,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           account_number: row.account_number || null,
           model: row.model || null, reference_number: row.reference_number || null,
           note: row.note || row.description || null, status: 'posted',
+          ...lineLink(importHash),
         }).select().single()
 
         if (txErr) {
@@ -1322,6 +1550,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (txErr.code === '23505') { skippedDuplicates++; continue }
           throw txErr
         }
+        bookingsWritten++
 
         // ── The split, once the row has an id to belong to ──────────────
         //
@@ -1582,6 +1811,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                 note: entryNote(inv.invoice_number || null, difference),
               }).select('id').single()
               if (fxErr) throw new Error(`Kursna razlika nije proknjižena: ${fxErr.message}`)
+              fxWritten++
 
               if (difference.linksToInvoice && fxTx?.id) {
                 const { error: fxLinkErr } = await supabase.from('invoice_transaction_links').insert({
@@ -1619,23 +1849,24 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (covErr) throw new Error(`Stavka ${row.date}: uplata je proknjižena, ali avansni račun ${paysAdvance.invoice_number || ''} nije vezan: ${covErr.message}`)
         }
       }
+    } catch (err: any) {
+      if (target.account) {
+        // A booking refused partway: what this post wrote is taken back, and
+        // no statement record is written -- unless the taking back is refused.
+        await failAndRecord(problems => stopped(err?.message || String(err), problems)
+          + preBooksAfterFailure(err, preBooks.picks, preBooksIds))
+      } else {
+        setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}`)
+      }
+      setPosting(false)
+      return
+    }
 
-      // Record the batch, so the statement can be found and reopened later.
-      const span = statementSpan(validRows)
-      await supabase.from('import_logs').insert({
-        company_id: company,
-        bank_id: bank,
-        import_type: 'manual_statement',
-        file_name: statementLabel(statementNumber),
-        date_from: span.date_from,
-        date_to: span.date_to,
-        row_count: validRows.length - skippedDuplicates,
-        default_currency: defaultCurrency,
-        note: skippedDuplicates > 0
-          ? `Proknjiženo stavki: ${validRows.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
-          : `Ručno proknjiženo stavki: ${validRows.length}`,
-        filing_ref: importBatchId,
-      })
+    try {
+      // Record the batch, last, so the statement can be found and reopened later.
+      await writeRecord(validRows.length - skippedDuplicates, skippedDuplicates > 0
+        ? `Proknjiženo stavki: ${validRows.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
+        : `Ručno proknjiženo stavki: ${validRows.length}`)
       if (skippedDuplicates > 0) {
         setError(`Napomena: ${skippedDuplicates} od ${validRows.length} stavki je već bilo uvezeno i preskočeno je.`)
       }
@@ -1676,6 +1907,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    * Credit-payment rows are skipped entirely — see `statementEdit.ts` for why.
    */
   const handleSaveEdit = async () => {
+    if (busy.current) return
+    busy.current = true
+    try { await saveEdit() } finally { busy.current = false }
+  }
+
+  const saveEdit = async () => {
     if (!editing) return
     const editable = rows.filter(r => !r.locked)
     const incomplete = editable.filter(r => !(r.date && (parseFloat(r.debit) > 0 || parseFloat(r.credit) > 0)))
@@ -1689,6 +1926,18 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
     const preBooks = preBooksPicksOf(editable)
     if (preBooks.why) { setError(preBooks.why); return }
+    // A statement posted on an account: every row stays in that account's
+    // currency, a row added to it included.
+    if (editing.accountId) {
+      if (accountsError) { setError(`${withStop(accountsError)} Ništa nije promenjeno.`); return }
+      // *(plan wording, Task 4)*
+      if (accountsFor !== company) { setError('Računi firme se još učitavaju. Ništa nije promenjeno.'); return }
+      const account = companyAccounts.find(a => a.id === editing.accountId)
+      const why = account
+        ? rowCurrencyProblem(editable.map(r => ({ currency: r.currency || defaultCurrency })), positionsOf(editable), account)
+        : null
+      if (why) { setError(`${why} Ništa nije promenjeno.`); return }
+    }
     // The type cards already refuse this, but the check is repeated here
     // because getting it wrong writes a row into the wrong table and leaves
     // the original behind.
@@ -1778,6 +2027,52 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // the end. Doing it per row would leave an invoice wrong in between.
     const touchedInvoices = new Set<string>()
 
+    /**
+     * The line of a row added to the statement, written before its booking
+     * on the statement's account (none when the statement has no account).
+     * Its key is this dialog's, per grid row, so a save tried again is
+     * answered the line the first try wrote; a line answered that way is
+     * brought to what the row says now. `pendingLines`: lines this try wrote
+     * whose booking is not written yet -- taken back if the save fails.
+     */
+    const pendingLines = new Set<string>()
+    const lineForNewRow = async (row: StatementRow): Promise<{ statement_line_id: string } | {}> => {
+      if (!editing.accountId) return {}
+      const amount = bankAmountOf(row)
+      if (amount === 0) return {}
+      if (!lineKeySession.current) lineKeySession.current = crypto.randomUUID()
+      const { ids, inserted } = await recordStatement(supabase as any, editing.accountId, editing.batchId, [{
+        key: `rucno:${lineKeySession.current}:${row.id}`,
+        statementNumber: statementNumber || null,
+        date: row.date,
+        amount,
+      }])
+      const lineId = ids[0]
+      if (inserted > 0) {
+        pendingLines.add(lineId)
+      } else {
+        const { error: lineErr } = await supabase.from('statement_lines')
+          .update({ statement_date: row.date, amount, statement_number: statementNumber || null }).eq('id', lineId)
+        if (lineErr) throw lineErr
+      }
+      return { statement_line_id: lineId }
+    }
+    /**
+     * A stored row's line rewritten when its figure, box or date changed --
+     * not when only what the row IS changed (Review Focus 3). A file
+     * statement's line keeps its own date unless the date was changed: a
+     * Halcom line carries its cover's date, not the row's.
+     */
+    const correctLine = async (row: StatementRow) => {
+      const lineId = row.seed?.statement_line_id
+      if (!row.tx_id || !lineId) return
+      const correction = lineCorrection(row, row.seed)
+      if (!correction) return
+      const patch = editing.fromFile && row.date === row.seed!.date ? { amount: correction.amount } : correction
+      const { error: lineErr } = await supabase.from('statement_lines').update(patch).eq('id', lineId)
+      if (lineErr) throw lineErr
+    }
+
     try {
       // ── Rows dropped from the grid ────────────────────────────────────────
       for (const removed of removedRows) {
@@ -1789,6 +2084,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         }
         const del = await softDeleteRow(supabase, removed.source, removed.id)
         if (!del.ok) throw new Error(del.message)
+        // A typed statement's row takes its line: the bank never moved that
+        // money. A file statement's row keeps it -- the bank did.
+        if (!editing.fromFile && removed.statement_line_id) {
+          const { error: lineErr } = await supabase.from('statement_lines').delete().eq('id', removed.statement_line_id)
+          if (lineErr) throw lineErr
+        }
       }
 
       // ── Rows the statement still holds ────────────────────────────────────
@@ -1814,12 +2115,15 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (row.tx_id) {
             const { error: ptErr } = await supabase.from('passthrough').update(payload).eq('id', row.tx_id)
             if (ptErr) throw ptErr
+            await correctLine(row)
           } else {
             // No import_hash: a row typed into an existing statement has no
             // source file line to be idempotent against.
+            const line = await lineForNewRow(row)
             const { error: ptErr } = await supabase.from('passthrough')
-              .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired' })
+              .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired', ...line })
             if (ptErr) throw ptErr
+            if ('statement_line_id' in line) pendingLines.delete(line.statement_line_id)
           }
           continue
         }
@@ -1871,10 +2175,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (txId) {
           const { error: txErr } = await supabase.from('transactions').update(payload).eq('id', txId)
           if (txErr) throw txErr
+          await correctLine(row)
         } else {
+          const line = await lineForNewRow(row)
           const { data: created, error: txErr } = await supabase.from('transactions')
-            .insert({ ...payload, import_batch_id: editing.batchId }).select().single()
+            .insert({ ...payload, import_batch_id: editing.batchId, ...line }).select().single()
           if (txErr) throw txErr
+          if ('statement_line_id' in line) pendingLines.delete(line.statement_line_id)
           txId = created?.id
         }
         if (!txId) continue
@@ -1943,10 +2250,51 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
-      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}`)
+      // A line this try wrote for an added row whose booking was not written
+      // is taken back, so it does not move the balance with no booking. If
+      // it cannot be (deleting a line is the administrator's and the
+      // owner's), the next save finds it by its key and takes it over.
+      let leftBehind = false
+      for (const lineId of Array.from(pendingLines)) {
+        try {
+          const { data: gone, error: delErr } = await supabase.from('statement_lines').delete().eq('id', lineId).select('id')
+          if (delErr || !(gone || []).length) leftBehind = true
+        } catch {
+          leftBehind = true
+        }
+      }
+      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}${leftBehind ? LINE_LEFT_BEHIND : ''}`)
     }
     setPosting(false)
   }
+
+  const bankAccounts = accountsOfBank(companyAccounts.filter(a => a.company_id === company), bank)
+  /**
+   * Under the bank: the account the statement goes on, or that it goes on
+   * none. A reopened statement shows the account it was posted on, and it
+   * cannot be changed there.
+   */
+  const accountPicker = !company || !bank || accountsFor !== company ? null
+    : accountsError ? (
+      <div style={{ fontSize: '12px', color: DIALOG.amber, marginTop: '8px' }}>{withStop(accountsError)}</div>
+    )
+    : bankAccounts.length > 0 || editing?.accountId ? (
+      <div style={{ ...s.field, marginTop: '8px' }}>
+        <label style={s.lbl} htmlFor="statement-company-account">Račun firme {!editing && <span style={s.req}>*</span>}</label>
+        <select id="statement-company-account" style={s.select}
+          value={editing ? (editing.accountId || '') : chosenAccountId}
+          onChange={e => setChosenAccountId(e.target.value)} disabled={!!editing}>
+          <option value="">Izaberite račun…</option>
+          {bankAccounts.map(a => <option key={a.id} value={a.id}>{formatAccount(a.account_number)} · {a.currency}</option>)}
+          {editing?.accountId && !bankAccounts.some(a => a.id === editing.accountId) && (() => {
+            const a = companyAccounts.find(x => x.id === editing.accountId)
+            return <option value={editing.accountId}>{a ? `${formatAccount(a.account_number)} · ${a.currency}` : editing.accountId}</option>
+          })()}
+        </select>
+      </div>
+    ) : (
+      <div style={{ fontSize: '12px', color: DIALOG.dim, marginTop: '8px' }}>{STATEMENT_ACCOUNT_TEXT.noAccounts}</div>
+    )
 
   if (posted) return (
     <div style={s.overlay}>
@@ -1997,6 +2345,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                   <option value="">Izaberite banku…</option>
                   {banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
+                {accountPicker}
               </div>
               <div style={s.field}>
                 <label style={s.lbl}>Izvod br.</label>
@@ -2162,6 +2511,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                       Izmene se upisuju u transakcije koje je ovaj izvod već proknjižio.
                       {editing.lockedCount > 0 && ` Zaključane stavke kredita: ${editing.lockedCount} — njih rešite na ekranu Krediti.`}
                     </div>
+                    {!editing.accountId && (
+                      <div style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>{LEGACY_EDIT}</div>
+                    )}
                   </div>
                   <button style={{ ...s.btnGhost, fontSize: '12px', padding: '6px 14px', whiteSpace: 'nowrap' as const }} onClick={exitEdit}>
                     ✕ Otkaži izmenu
