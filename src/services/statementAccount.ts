@@ -27,6 +27,8 @@ export const STATEMENT_ACCOUNT_TEXT = {
   halcomForeignBank: (n: string) => `Račun ${n} je u Podešavanjima vezan za banku druge firme. Povežite ga sa bankom ove firme u Podešavanjima → Profili firmi → Tekući računi.`,
   /** The bank chosen in the import is not one of the company's. *(plan wording, Task 4)* */
   otherCompanyBank: 'Banka iz uvoza nije banka ove firme. Izaberite banku ove firme.',
+  /** A Halcom file whose own account could not be read. *(plan wording, Task 4)* */
+  halcomUnreadable: 'Iz Halcom izvoda ne može da se pročita račun firme. Izvezite izvod ponovo iz Hal E-Bank-a i učitajte oba fajla.',
   halcomMany: (list: string) => `Izvod ima stavke sa više računa firme (${list}). Uvezite svaki račun posebno.`,
   mixed: (list: string) => `Izvod ima stavke u više valuta (${list}), a stanje računa se vodi u jednoj.`,
   required: 'Izaberite račun firme na koji ide ovaj izvod.',
@@ -77,7 +79,9 @@ export function chooseStatementAccount(i: {
   // another company (controller's ruling 3).
   if (!i.banks.some(b => b.id === i.bankId)) return refuse(T.otherCompanyBank)
 
-  if (i.halcomOwnAccounts !== null && i.halcomOwnAccounts.length > 0) {
+  if (i.halcomOwnAccounts !== null) {
+    // A Halcom statement is bound by the account it names, never by a choice.
+    if (i.halcomOwnAccounts.filter(Boolean).length === 0) return refuse(T.halcomUnreadable)
     // One account written two ways is one account.
     const own: string[] = []
     for (const n of i.halcomOwnAccounts) {

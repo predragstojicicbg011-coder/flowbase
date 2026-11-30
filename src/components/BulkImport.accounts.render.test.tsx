@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import BulkImport from './BulkImport'
 import {
   SAMPLE_LINES, SAMPLE_COVER, SAMPLE_LINE_FILE_NAME, SAMPLE_COVER_FILE_NAME, win1250,
@@ -29,11 +29,17 @@ const mockState = {
 jest.mock('../supabase', () => {
   const builder = (table: string): any => {
     const b: any = {}
-    for (const m of ['select', 'eq', 'neq', 'in', 'is', 'gt', 'gte', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
+    for (const m of ['select', 'neq', 'in', 'is', 'gt', 'gte', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
+    // Equality filters are honoured, so a query on the wrong column or value
+    // finds nothing (the ownership checks of a post read by batch).
+    const filters: [string, any][] = []
+    b.eq = (column: string, value: any) => { filters.push([column, value]); return b }
+    const found = () => (mockState.tables[table] || []).filter(r => filters.every(([c, v]) => r[c] === v))
     b.insert = (payload: any) => {
       mockState.writes.push({ table, op: 'insert', payload })
       const error = mockState.insertError(table, payload)
-      const rows = error ? null : ([] as any[]).concat(payload).map((_, i) => ({ id: `${table}-new-${mockState.writes.length}-${i}` }))
+      // The row as written, with its new id, as the server hands it back.
+      const rows = error ? null : ([] as any[]).concat(payload).map((p, i) => ({ ...p, id: `${table}-new-${mockState.writes.length}-${i}` }))
       const ins: any = {}
       ins.select = () => ins
       ins.single = async () => ({ data: rows ? rows[0] : null, error })
@@ -42,9 +48,9 @@ jest.mock('../supabase', () => {
     }
     b.update = () => b
     b.delete = () => b
-    b.maybeSingle = async () => ({ data: (mockState.tables[table] || [])[0] ?? null, error: null })
+    b.maybeSingle = async () => ({ data: found()[0] ?? null, error: null })
     b.single = b.maybeSingle
-    b.then = (ok: any, bad: any) => Promise.resolve({ data: mockState.tables[table] || [], error: null }).then(ok, bad)
+    b.then = (ok: any, bad: any) => Promise.resolve({ data: found(), error: null }).then(ok, bad)
     return b
   }
   return {
@@ -328,7 +334,8 @@ describe('posting again what is already on the account (controller ruling 4)', (
     mockState.tables.company_bank_accounts = [account()]
     mockState.rpc.record_statement = (args: any) => ({ data: { ids: args.p_lines.map((_: any, i: number) => 'old-' + i), inserted: 0 }, error: null })
     // Nothing of this batch: every line belongs to the statement posted before.
-    mockState.tables.statement_lines = []
+    mockState.tables.statement_lines = [{ id: 'old-0', import_batch_id: 'batch-earlier' }]
+    mockState.tables.statement_bank_balances = [{ id: 'c-0', import_batch_id: 'batch-earlier' }]
     await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
     await review()
     fireEvent.click(screen.getByText('✕ Odbij sve'))
@@ -343,7 +350,7 @@ describe('posting again what is already on the account (controller ruling 4)', (
     mockState.tables.company_bank_accounts = [account()]
     mockState.rpc.record_statement = (args: any) => ({ data: { ids: args.p_lines.map((_: any, i: number) => 'old-' + i), inserted: 0 }, error: null })
     // record_statement moved them to this batch (adopt_orphan_statement_row).
-    mockState.tables.statement_lines = [{ id: 'old-0' }]
+    mockState.tables.statement_lines = [{ id: 'old-0', import_batch_id: 'batch-1' }]
     await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
     await review()
     fireEvent.click(screen.getByText('✕ Odbij sve'))
@@ -419,7 +426,7 @@ describe('when something fails', () => {
     await post(3)
     expect((await screen.findByRole('alert')).textContent).toBe('⚠️ Knjiženje je prekinuto: veza je prekinuta. Već upisano nije moglo da se ukloni: '
       + 'Samo administrator ili vlasnik može da obriše izvod. Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano. '
-      + 'Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.')
+      + 'Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
     const log = inserts('import_logs')
     expect(log).toHaveLength(1)
     expect(log[0]).toMatchObject({
@@ -444,7 +451,7 @@ describe('when something fails', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('⚠️ Knjiženje je prekinuto: veza je prekinuta. Već upisano nije moglo da se ukloni: '
       + 'Samo administrator ili vlasnik može da obriše izvod. Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano. '
       + 'Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: zapis odbijen. '
-      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.')
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.')
     expect(inserts('import_logs')).toHaveLength(1)
   })
 
@@ -469,5 +476,142 @@ describe('when something fails', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('⚠️ Knjiženje je prekinuto: veza je prekinuta. Ništa nije proknjiženo.')
     expect(rpcs('delete_statement_cascade')).toHaveLength(1)
     expect(rpcs('abandon_statement_batch')).toHaveLength(0)
+  })
+})
+
+describe('fix round 1', () => {
+  /** A record_statement that remembers its lines by key, per account, as the database does. */
+  const linesOnTheAccount = () => {
+    const byKey = new Map<string, string>()
+    mockState.rpc.record_statement = (args: any) => {
+      let inserted = 0
+      const ids = args.p_lines.map((l: any) => {
+        const k = args.p_company_account_id + '|' + l.key
+        if (!byKey.has(k)) { byKey.set(k, 'L' + (byKey.size + 1)); inserted++ }
+        return byKey.get(k)
+      })
+      return { data: { ids, inserted }, error: null }
+    }
+  }
+  const loadBeforeTheBank = async (text: string) => {
+    render(<BulkImport onClose={() => {}} onImported={() => {}} />)
+    const bankSelect = await screen.findByDisplayValue('Izaberite banku…')
+    await screen.findByText('Banka Primer')
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [fileOf(text, 'izvod.txt')] } })
+    await screen.findByText('Spremno stavki: 3')
+    fireEvent.change(bankSelect, { target: { value: 'b1' } })
+  }
+
+  it('a file read before the bank is chosen: each row its own key and line, and posting it again writes no line twice (Important 1)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    linesOnTheAccount()
+    await loadBeforeTheBank(RAIFFEISEN)
+    await review()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(3)
+    await screen.findByText('Uvoz je završen.')
+
+    const first = rpcs('record_statement')[0].p_lines.map((l: any) => l.key)
+    expect(first).toHaveLength(3)
+    expect(new Set(first).size).toBe(3)
+    const tx = inserts('transactions')
+    expect(tx.map(t => t.import_hash)).toEqual(first)
+    expect(first.every((k: string) => k.includes('"b1"'))).toBe(true)
+    expect(tx.map(t => t.statement_line_id)).toEqual(['L1', 'L2', 'L3'])
+
+    // The same file again, its first row now booked: the other two answer
+    // their own lines, nothing new is written.
+    cleanup()
+    mockState.writes.length = 0
+    mockState.tables.transactions = [{ import_hash: first[0] }]
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    await review()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(2)
+    await screen.findByText('Uvoz je završen.')
+    expect(rpcs('record_statement')[0].p_lines.map((l: any) => l.key)).toEqual(first.slice(1))
+    expect(inserts('transactions').map(t => t.statement_line_id)).toEqual(['L2', 'L3'])
+    expect(inserts('import_logs')[0].note).toBe('Proknjiženo stavki: 2 · redova izvoda na računu: 0')
+  })
+
+  it('rows not yet keyed for the chosen bank are not posted', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    await loadBeforeTheBank(RAIFFEISEN)
+    await review()
+    expect(screen.queryByText(/Stavke izvoda se još pripremaju/)).toBeNull()
+  })
+
+  it('a new file that cannot be read takes the Halcom rows with it (Important 2)', async () => {
+    mockState.tables.company_bank_accounts = [HALCOM_ACCOUNT, account({ id: 'a1' })]
+    await choose(HALCOM_FILES(), 3)
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [fileOf('ovo nije izvod', 'beleska.txt')] } })
+    expect(await screen.findByText(/Nepoznat format fajla/)).toBeInTheDocument()
+    expect(screen.getByText('Otpremite fajl da biste počeli')).toBeInTheDocument()
+    expect(screen.getByText('📋 Pregledaj ručno').closest('button')).toBeDisabled()
+  })
+
+  it('a Halcom file whose own account cannot be read is refused, not put on a chosen account (Minor 4)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    const noOwn = SAMPLE_LINES.map(l => l.slice(0, 72) + '0'.repeat(18) + l.slice(90))
+    await choose([fileOf(noOwn.join('\r\n') + '\r\n', SAMPLE_LINE_FILE_NAME)], 3)
+    const why = 'Iz Halcom izvoda ne može da se pročita račun firme. Izvezite izvod ponovo iz Hal E-Bank-a i učitajte oba fajla.'
+    expect(screen.getByText(why)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Račun firme/)).toBeNull()
+    await review()
+    expect(screen.getByText(why + ' Ništa nije proknjiženo.')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    expect(postButton(3)).toBeDisabled()
+  })
+
+  it('a Halcom account shows its own currency (Minor 6)', async () => {
+    mockState.tables.company_bank_accounts = [{ ...HALCOM_ACCOUNT, currency: 'EUR' }]
+    await choose(HALCOM_FILES(), 3)
+    expect(screen.getByText('Račun iz izvoda: 170-0000000123456-11 (EUR)')).toBeInTheDocument()
+  })
+
+  it('an account chosen before the file is kept (Minor 1)', async () => {
+    mockState.tables.company_bank_accounts = [account(), account({ id: 'a2', account_number: '105-0000000000002-22' })]
+    render(<BulkImport onClose={() => {}} onImported={() => {}} />)
+    const bankSelect = await screen.findByDisplayValue('Izaberite banku…')
+    await screen.findByText('Banka Primer')
+    fireEvent.change(bankSelect, { target: { value: 'b1' } })
+    await waitFor(() => expect(screen.getByLabelText(/Račun firme/)).toBeInTheDocument())
+    fireEvent.change(accountSelect(), { target: { value: 'a2' } })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [fileOf(RAIFFEISEN, 'izvod.txt')] } })
+    await screen.findByText('Spremno stavki: 3')
+    await review()
+    expect(accountSelect().value).toBe('a2')
+    expect(screen.queryByText(/Izaberite račun firme/)).toBeNull()
+  })
+
+  it('a refused statement record is said, not called a finished import (Important 3)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    mockState.insertError = (table) => table === 'import_logs' ? { message: 'zapis odbijen' } : null
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    await review()
+    fireEvent.click(rowButton('✓', 0))
+    await post(1)
+    expect(await screen.findByText('Uvoz nije zapisan.')).toBeInTheDocument()
+    expect(screen.queryByText('Uvoz je završen.')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Proknjiženo stavki: 1 i zapisano redova izvoda na računu 105-0000000000001-11: 3, '
+      + 'ali zapis o uvozu nije upisan: zapis odbijen. Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. '
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.')
+  })
+
+  it('a post whose every booking was already there says it booked none (Minor 2)', async () => {
+    mockState.tables.company_bank_accounts = [account()]
+    mockState.rpc.record_statement = (args: any) => ({ data: { ids: args.p_lines.map((_: any, i: number) => 'old-' + i), inserted: 0 }, error: null })
+    mockState.insertError = (table) => table === 'transactions' ? { message: 'duplicate key', code: '23505' } : null
+    await choose([fileOf(RAIFFEISEN, 'izvod.txt')], 3)
+    await review()
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    await post(3)
+    await screen.findByText('Uvoz je završen.')
+    expect(screen.getByText(/Proknjiženo stavki: 0\./)).toBeInTheDocument()
+    expect(screen.getByText(/Preskočeno: 3\./)).toBeInTheDocument()
+    expect(screen.getByText('Svi redovi ovog izvoda već su na računu 105-0000000000001-11, a nijedna stavka nije proknjižena, pa uvoz nije zapisan.')).toBeInTheDocument()
   })
 })

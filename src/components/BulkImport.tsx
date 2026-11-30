@@ -78,7 +78,7 @@ import {
 } from '../services/statementAccount'
 import { coverFromHalcom, recordStatement, signedBankAmount, type BankCover } from '../services/statementLines'
 import { formatAccount } from '../services/bankCodes'
-import { canonicalAccount } from '../services/partnerAccountChoice'
+import { canonicalAccount, sameAccountNumber } from '../services/partnerAccountChoice'
 
 // credit payment P&L logic is inline
 
@@ -454,6 +454,8 @@ const formatDate = (d: string): string => isoDate(d)
 const withoutStop = (m: string): string => m.replace(/[.\s]+$/, '')
 /** A message ending in one full stop, to stand as a sentence of its own. */
 const withStop = (m: string): string => `${withoutStop(m)}.`
+/** What to do when a posted statement has no record to delete it by. *(plan wording, Task 4)* */
+const NOT_RECORDED_REMEDY = 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.'
 
 /**
  * A row's four stored columns, as the analysis step attached them, or null.
@@ -588,6 +590,17 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const [halcomCover, setHalcomCover] = useState<BankCover | null>(null)
   /** Said on the finished screen when this post recorded no statement. */
   const [doneNote, setDoneNote] = useState('')
+  /** The finished screen's own words when the statement record was refused: the import is not "završen". */
+  const [recordRefusal, setRecordRefusal] = useState('')
+  /** What the finished screen counts: bookings written, rows not booked. */
+  const [doneCounts, setDoneCounts] = useState({ booked: 0, skipped: 0 })
+  /**
+   * The company and bank the rows' import keys were computed for
+   * (`company|bank`), '' while they have none. A key carries both, so a file
+   * read before the bank was chosen, or a bank changed afterwards, is keyed
+   * again before anything is posted.
+   */
+  const [hashedFor, setHashedFor] = useState('')
   const [partners, setPartners] = useState<any[]>([])
   const [openInvoices, setOpenInvoices] = useState<any[]>([])
   const [invoiceSearch, setInvoiceSearch] = useState<Record<string, string>>({})
@@ -739,7 +752,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   // The statement's currency, once per file: the rows change on every click.
   const statementCurrency = statementCurrencyOf(rows.map(r => r.parsed.currency)).currency
   useEffect(() => {
-    setChosenAccountId(preselectAccount(companyAccounts, bank, statementCurrency))
+    // An account already chosen stays while it still fits the bank and the
+    // statement's currency; otherwise the only fitting account, or none.
+    setChosenAccountId(prev => {
+      const kept = accountsOfBank(companyAccounts, bank).find(a => a.id === prev)
+      if (kept && (!statementCurrency || kept.currency.trim().toUpperCase() === statementCurrency)) return prev
+      return preselectAccount(companyAccounts, bank, statementCurrency)
+    })
   }, [companyAccounts, bank, statementCurrency])
 
   useEffect(() => {
@@ -959,7 +978,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
    * pa bi ponovni uvoz istog fajla prosao kao nov.
    */
   const markAlreadyImported = async (importRows: ImportRow[]): Promise<ImportRow[]> => {
-    if (!company || !bank || importRows.length === 0) return importRows
+    if (!company || !bank || importRows.length === 0) { setHashedFor(''); return importRows }
 
     const withHash = await Promise.all(importRows.map(async (r, index) => {
       const p = r.parsed
@@ -989,10 +1008,33 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
     }
 
+    setHashedFor(`${company}|${bank}`)
     return withHash.map(r => existing.has(r.import_hash)
       ? { ...r, already_imported: true, status: 'rejected' as RowStatus }
       : r)
   }
+
+  // Rows read before the bank was chosen (or under another bank) are keyed
+  // again for this one: a row's key decides what is already imported and
+  // which statement line is its own. What the person did to a row stays,
+  // except that a row no longer found imported waits again.
+  useEffect(() => {
+    if (!company || !bank || rows.length === 0 || hashedFor === `${company}|${bank}`) return
+    let cancelled = false
+    const fresh = rows.map(r => r.already_imported ? { ...r, already_imported: false, status: 'pending' as RowStatus } : r)
+    markAlreadyImported(fresh).then(next => {
+      if (cancelled) return
+      const byId = new Map(next.map(r => [r.parsed.id, r]))
+      setRows(prev => prev.map(p => {
+        const n = byId.get(p.parsed.id)
+        if (!n) return p
+        const status: RowStatus = n.already_imported ? 'rejected' : p.already_imported ? 'pending' : p.status
+        return { ...p, import_hash: n.import_hash, already_imported: n.already_imported, status }
+      }))
+    }).catch(() => { /* keyed on the next change; posting waits for the keys */ })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company, bank, rows.length, hashedFor])
 
   /**
    * One file, read by its format. `coverText` is the Halcom `_cov` file
@@ -1003,6 +1045,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     setFileName(file.name)
     setDetectedFormat('')
     setStatementNote(null)
+    // The earlier file's rows go with its Halcom binding: a file that then
+    // fails to read leaves nothing that could be posted without it.
+    setRows([])
     setHalcomOwnAccounts(null)
     setHalcomCover(null)
 
@@ -1433,15 +1478,28 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     if (accountsError) return { account: null, why: withStop(accountsError) }
     // *(plan wording, Task 4)*
     if (accountsFor !== company) return { account: null, why: 'Računi firme se još učitavaju.' }
+    // Every row needs its own key for this company and bank before anything
+    // is posted: it decides what is already imported and which line is whose.
+    // *(plan wording, Task 4)*
+    if (rows.length > 0 && (hashedFor !== `${company}|${bank}` || rows.some(r => !r.import_hash))) {
+      return { account: null, why: 'Stavke izvoda se još pripremaju za izabranu banku.' }
+    }
     return chooseStatementAccount({
       accounts: companyAccounts.filter(a => a.company_id === company),
       banks: banks.map((b: any) => ({ id: b.id, name: b.name })),
       bankId: bank,
       chosenId: chosenAccountId,
       currencies: rows.map(r => r.parsed.currency),
-      halcomOwnAccounts,
+      halcomOwnAccounts: statementHalcomAccounts(),
     })
   }
+  /**
+   * The own accounts a Halcom statement names. Halcom rows without them (a
+   * file that named none) are a Halcom statement all the same: refused, never
+   * put on an account chosen by hand.
+   */
+  const statementHalcomAccounts = (): string[] | null =>
+    halcomOwnAccounts ?? (rows.some(r => r.parsed.source_format === 'halcom') ? [] : null)
   /**
    * Every row of the statement that moves the account: accepted, rejected
    * and waiting alike (the owner's decision). An already imported row has
@@ -1459,7 +1517,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const lineDateOf = (r: ImportRow): string => halcomCover ? halcomCover.date : formatDate(r.parsed.date)
 
   const postAccepted = async () => {
-    setStep('posting'); setProgress(0); setAnalyzeError(''); setDoneNote('')
+    setStep('posting'); setProgress(0); setAnalyzeError(''); setDoneNote(''); setRecordRefusal('')
     // Idempotentnost — vidi 20260826100000_import_idempotency.sql. First, so
     // the statement lines and every booking of this post share it.
     const importBatchId = crypto.randomUUID()
@@ -1570,7 +1628,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             date: lineDateOf(r),
             amount: signedBankAmount(r.parsed.debit, r.parsed.credit),
           })), halcomCover)
-        lineRows.forEach((r, i) => { lineIdOf[r.import_hash] = ids[i] })
+        lineRows.forEach((r, i) => { lineIdOf[r.parsed.id] = ids[i] })
         linesInserted = inserted
       } catch (err: any) {
         setAnalyzeError(`${STATEMENT_ACCOUNT_TEXT.linesFailed(withoutStop(err?.message || String(err)))} Ništa nije proknjiženo.`)
@@ -1579,7 +1637,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
     }
     /** The line a row's booking points at, spread into its insert; nothing when it has none. */
-    const lineLink = (row: ImportRow) => lineIdOf[row.import_hash] ? { statement_line_id: lineIdOf[row.import_hash] } : {}
+    const lineLink = (row: ImportRow) => lineIdOf[row.parsed.id] ? { statement_line_id: lineIdOf[row.parsed.id] } : {}
 
     /** Bookings of this post written so far: what a failure has to take back. */
     let bookingsWritten = 0
@@ -1662,8 +1720,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         // *(plan wording, Task 4)*
         const refused = await writeRecord(bookingsWritten, `Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: ${bookingsWritten})`)
         message += refused === null
-          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.'
-          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.`
+          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.'
+          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} ${NOT_RECORDED_REMEDY}`
         if (refused === null) setHistoryRefresh(n => n + 1)
       }
       setAnalyzeError(message)
@@ -2187,8 +2245,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       const booked = skippedDuplicates > 0
         ? `Proknjiženo stavki: ${accepted.length - skippedDuplicates}, preskočeno kao već uvezeno: ${skippedDuplicates}`
         : `Proknjiženo stavki: ${accepted.length}`
-      await writeRecord(accepted.length - skippedDuplicates, booked)
+      const refused = await writeRecord(accepted.length - skippedDuplicates, booked)
+      if (refused !== null) {
+        // The record is what lists the statement and lets "Obriši izvod"
+        // delete it: refused, the import is not finished, and is not called so.
+        // *(plan wording, Task 4)*
+        const written = target.account
+          ? `${booked} i zapisano redova izvoda na računu ${formatAccount(target.account.account_number)}: ${linesInserted}`
+          : booked
+        setRecordRefusal(`${written}, ali zapis o uvozu nije upisan: ${withStop(refused)} Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. ${NOT_RECORDED_REMEDY}`)
+      }
     }
+    setDoneCounts({ booked: accepted.length - skippedDuplicates, skipped: rows.filter(r => r.status === 'rejected').length + skippedDuplicates })
     // Did the invoices end up where the rows said they would? Nothing here
     // can be undone by this point; this exists so nobody walks away from a
     // finished import that did not do what it showed.
@@ -2215,7 +2283,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const lineRowCount = target.account ? statementLineRows(rows).length : 0
   const canPost = !target.why && (accepted > 0 || (!!target.account && lineRowCount > 0))
   const bankAccounts = accountsOfBank(companyAccounts.filter(a => a.company_id === company), bank)
-  const isHalcomFile = halcomOwnAccounts !== null && halcomOwnAccounts.length > 0
+  const halcomAccounts = statementHalcomAccounts()
+  const isHalcomFile = halcomAccounts !== null
+  /** The account a Halcom file names, as Settings keeps it: its currency is the account's. */
+  const halcomFound = halcomAccounts && halcomAccounts.length === 1
+    ? companyAccounts.find(a => a.company_id === company && sameAccountNumber(a.account_number, halcomAccounts[0])) : undefined
   /** Under the bank: the account the statement goes on, or that it goes on none. */
   const accountPicker = !company || !bank || accountsFor !== company ? null
     : accountsError ? (
@@ -2223,7 +2295,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     )
     : isHalcomFile ? (
       <div style={{ fontSize: '12px', color: DIALOG.dim, marginTop: '8px' }}>
-        {STATEMENT_ACCOUNT_TEXT.fromFile(halcomOwnAccounts!.map(formatAccount).join(', '), 'RSD')}
+        {halcomAccounts!.length === 0 ? STATEMENT_ACCOUNT_TEXT.halcomUnreadable
+          : STATEMENT_ACCOUNT_TEXT.fromFile(halcomAccounts!.map(formatAccount).join(', '), halcomFound?.currency || 'RSD')}
       </div>
     ) : bankAccounts.length > 0 ? (
       <div style={{ ...s.field, marginTop: '8px' }}>
@@ -2319,8 +2392,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'rgba(0,212,126,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '22px', color: '#DCE9F6' }}>Uvoz je završen.</div>
-        <div style={{ fontSize: '13px', color: '#7A9BB8', textAlign: 'center' as const }}>Proknjiženo stavki: {accepted}.<br />Preskočeno: {rejected}.</div>
+        {/* *(plan wording, Task 4)* for the refused record */}
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '22px', color: '#DCE9F6' }}>{recordRefusal ? 'Uvoz nije zapisan.' : 'Uvoz je završen.'}</div>
+        <div style={{ fontSize: '13px', color: '#7A9BB8', textAlign: 'center' as const }}>Proknjiženo stavki: {doneCounts.booked}.<br />Preskočeno: {doneCounts.skipped}.</div>
+        {recordRefusal && (
+          <div role="alert" style={{
+            fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
+            border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '10px 14px',
+            maxWidth: '560px', textAlign: 'left' as const,
+          }}>
+            {recordRefusal}
+          </div>
+        )}
         {doneNote && <div style={{ fontSize: '12px', color: DIALOG.dim, maxWidth: '560px', textAlign: 'center' as const }}>{doneNote}</div>}
         {settlementWarning && (
           <div style={{

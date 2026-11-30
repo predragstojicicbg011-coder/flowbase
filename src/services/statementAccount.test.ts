@@ -82,6 +82,9 @@ describe('chooseStatementAccount, Halcom', () => {
   it('Halcom refuses an account linked to a bank of another company (controller ruling 3)', () =>
     expect(chooseStatementAccount({ ...base, accounts: [acc({ account_number: '170-0000000123456-11', bank_id: 'b-other' })], halcomOwnAccounts: ['170-0000000123456-11'] }).why)
       .toBe('Račun 170-0000000123456-11 je u Podešavanjima vezan za banku druge firme. Povežite ga sa bankom ove firme u Podešavanjima → Profili firmi → Tekući računi.'))
+  it('Halcom refuses a file whose own account cannot be read, never taking the chosen one', () =>
+    expect(chooseStatementAccount({ ...base, chosenId: 'a1', accounts: [acc()], halcomOwnAccounts: [] }))
+      .toEqual({ account: null, why: 'Iz Halcom izvoda ne može da se pročita račun firme. Izvezite izvod ponovo iz Hal E-Bank-a i učitajte oba fajla.' }))
   it('Halcom refuses a file of two own accounts', () =>
     expect(chooseStatementAccount({ ...base, accounts: [], halcomOwnAccounts: ['170-0000000123456-11', '160-0000000000000-99'] }).why)
       .toBe('Izvod ima stavke sa više računa firme (170-0000000123456-11, 160-0000000000000-99). Uvezite svaki račun posebno.'))
