@@ -10,9 +10,9 @@ import PayrollSettingsTab from '../components/PayrollSettingsTab'
 import UserManagement from '../components/UserManagement'
 import ClosedPeriodsTab from '../components/ClosedPeriodsTab'
 import BanksTab from '../components/BanksTab'
+import CompanyAccountsPanel from '../components/CompanyAccountsPanel'
 import SystemCategoriesTab from '../components/SystemCategoriesTab'
 import SefSettingsTab from '../components/SefSettingsTab'
-import { DOCUMENT_CURRENCIES } from '../services/bookAmounts'
 import { countOf } from '../utils/plural'
 
 /** The alert for a classification row that records still point at. */
@@ -108,7 +108,6 @@ export default function Settings() {
 function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
   const { companies, defaultCompany, showPicker } = useCompanies()
   const [profiles, setProfiles] = useState<Record<string, any>>({})
-  const [bankAccounts, setBankAccounts] = useState<Record<string, any[]>>({})
   const [selectedCompany, setSelectedCompany] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -123,23 +122,12 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [website, setWebsite] = useState('')
-  const [companyBanks, setCompanyBanks] = useState<any[]>([])
-  const [newBankName, setNewBankName] = useState('')
-  const [newAccountNum, setNewAccountNum] = useState('')
-  const [newCurrency, setNewCurrency] = useState('RSD')
-  const [newSwift, setNewSwift] = useState('')
-  const [newIban, setNewIban] = useState('')
-  const [newIsPrimary, setNewIsPrimary] = useState(false)
 
   useEffect(() => {
     const load = async () => {
       setLoading(true)
-      const [{ data: prof }, { data: banks }] = await Promise.all([
-        supabase.from('company_profiles').select('*'),
-        supabase.from('company_bank_accounts').select('*').order('is_primary', { ascending: false }),
-      ])
+      const { data: prof } = await supabase.from('company_profiles').select('*')
       if (prof) { const m: Record<string, any> = {}; prof.forEach(p => { m[p.company_id] = p }); setProfiles(m) }
-      if (banks) { const m: Record<string, any[]> = {}; banks.forEach(b => { if (!m[b.company_id]) m[b.company_id] = []; m[b.company_id].push(b) }); setBankAccounts(m) }
       setLoading(false)
     }
     load()
@@ -155,8 +143,7 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
     setFullLegalName(p.full_legal_name || ''); setAddress(p.address || ''); setCity(p.city || '')
     setCountry(p.country || 'Srbija'); setPib(p.pib || ''); setMb(p.mb || '')
     setPdvNumber(p.pdv_number || ''); setPhone(p.phone || ''); setEmail(p.email || ''); setWebsite(p.website || '')
-    setCompanyBanks(bankAccounts[selectedCompany.id] || [])
-  }, [selectedCompany, profiles, bankAccounts])
+  }, [selectedCompany, profiles])
 
   const saveProfile = async () => {
     if (!selectedCompany || !canEdit) return
@@ -173,38 +160,6 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
     const { data } = await supabase.from('company_profiles').select('*')
     if (data) { const m: Record<string, any> = {}; data.forEach(p => { m[p.company_id] = p }); setProfiles(m) }
     setSaving(false); setSaved(true); setTimeout(() => setSaved(false), 2000)
-  }
-
-  const addBankAccount = async () => {
-    if (!newBankName.trim() || !newAccountNum.trim() || !selectedCompany || !canEdit) return
-    const payload = { company_id: selectedCompany.id, bank_name: newBankName.trim(), account_number: newAccountNum.trim(), currency: newCurrency, is_primary: newIsPrimary, swift: newSwift || null, iban: newIban || null }
-    if (newIsPrimary) await supabase.from('company_bank_accounts').update({ is_primary: false }).eq('company_id', selectedCompany.id).eq('currency', newCurrency)
-    if (!(await reportWrite('Dodavanje tekućeg računa', supabase.from('company_bank_accounts').insert(payload)))) return
-    const { data } = await supabase.from('company_bank_accounts').select('*').eq('company_id', selectedCompany.id).order('is_primary', { ascending: false })
-    setCompanyBanks(data || []); setBankAccounts(prev => ({ ...prev, [selectedCompany.id]: data || [] }))
-    setNewBankName(''); setNewAccountNum(''); setNewCurrency('RSD'); setNewSwift(''); setNewIban(''); setNewIsPrimary(false)
-  }
-
-  const deleteBankAccount = async (id: string) => {
-    if (!canEdit || !window.confirm('Obrisati ovaj tekući račun?')) return
-    if (!(await reportWrite('Brisanje tekućeg računa', supabase.from('company_bank_accounts').delete().eq('id', id)))) return
-    const updated = companyBanks.filter(b => b.id !== id)
-    setCompanyBanks(updated); setBankAccounts(prev => ({ ...prev, [selectedCompany.id]: updated }))
-  }
-
-  const setPrimaryAccount = async (id: string, currency: string) => {
-    if (!canEdit) return
-    if (!(await reportWrite('Postavljanje glavnog računa', supabase.from('company_bank_accounts').update({ is_primary: false }).eq('company_id', selectedCompany.id).eq('currency', currency)))) return
-    if (!(await reportWrite('Postavljanje glavnog računa', supabase.from('company_bank_accounts').update({ is_primary: true }).eq('id', id)))) return
-    const { data } = await supabase.from('company_bank_accounts').select('*').eq('company_id', selectedCompany.id).order('is_primary', { ascending: false })
-    setCompanyBanks(data || []); setBankAccounts(prev => ({ ...prev, [selectedCompany.id]: data || [] }))
-  }
-
-  const currencyColor = (cur: string) => {
-    if (cur === 'RSD') return { bg: '#FAEEDA', color: '#633806' }
-    if (cur === 'USD') return { bg: '#E6F1FB', color: '#0C447C' }
-    if (cur === 'EUR') return { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' }
-    return { bg: '#FBEAF0', color: '#72243E' }
   }
 
   if (loading) return (
@@ -265,59 +220,7 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
               </div>
             </div>
 
-            <div style={s.colPanel}>
-              <div style={s.colHeader}>
-                <div style={s.colTitle}>🏦 Tekući računi</div>
-                <span style={s.colCount}>{countOf(companyBanks.length, 'račun', 'računa', 'računa')}</span>
-              </div>
-              {companyBanks.length === 0
-                ? <div style={{ padding: '20px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '13px' }}>Još nema tekućih računa. Dodajte prvi ispod.</div>
-                : (
-                  <div style={{ padding: '8px 16px' }}>
-                    {companyBanks.map(bank => {
-                      const cc = currencyColor(bank.currency)
-                      return (
-                        <div key={bank.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 0', borderBottom: '0.5px solid rgba(255,255,255,0.05)' }}>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
-                              <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{bank.bank_name}</span>
-                              <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: cc.bg, color: cc.color }}>{bank.currency}</span>
-                              {bank.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>★ Glavni</span>}
-                            </div>
-                            <div style={{ fontSize: '12px', color: '#7A9BB8', fontFamily: 'monospace' }}>{bank.account_number}</div>
-                            {(bank.swift || bank.iban) && <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.30)', marginTop: '2px' }}>{bank.swift && `SWIFT: ${bank.swift}`}{bank.swift && bank.iban && ' · '}{bank.iban && `IBAN: ${bank.iban}`}</div>}
-                          </div>
-                          {canEdit && (
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              {!bank.is_primary && <button style={{ ...s.iconBtn, fontSize: '11px', padding: '3px 8px', border: '0.5px solid rgba(255,255,255,0.10)', borderRadius: '6px' }} onClick={() => setPrimaryAccount(bank.id, bank.currency)}>Postavi kao glavni</button>}
-                              <button style={s.iconBtn} onClick={() => deleteBankAccount(bank.id)}>Obriši</button>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )
-              }
-              {canEdit && (
-                <div style={{ padding: '14px 16px', borderTop: '0.5px solid rgba(255,255,255,0.075)', background: '#111F30' }}>
-                  <div style={{ fontSize: '11px', fontWeight: '500', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px' }}>Dodaj tekući račun</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 80px', gap: '8px', marginBottom: '8px' }}>
-                    <div style={s.formField}><label style={s.formLabel}>Naziv banke</label><input style={s.formInput} value={newBankName} onChange={e => setNewBankName(e.target.value)} placeholder="npr. Raiffeisen Bank" /></div>
-                    <div style={s.formField}><label style={s.formLabel}>Broj računa</label><input style={s.formInput} value={newAccountNum} onChange={e => setNewAccountNum(e.target.value)} placeholder="npr. 265-1234567890-12" /></div>
-                    <div style={s.formField}><label style={s.formLabel}>Valuta</label><select style={s.formInput} value={newCurrency} onChange={e => setNewCurrency(e.target.value)}>{DOCUMENT_CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', alignItems: 'flex-end' }}>
-                    <div style={s.formField}><label style={s.formLabel}>SWIFT (opciono)</label><input style={s.formInput} value={newSwift} onChange={e => setNewSwift(e.target.value)} placeholder="npr. RZBSRSBG" /></div>
-                    <div style={s.formField}><label style={s.formLabel}>IBAN (opciono)</label><input style={s.formInput} value={newIban} onChange={e => setNewIban(e.target.value)} placeholder="npr. RS35265…" /></div>
-                    <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '6px' }}>
-                      <label style={{ ...s.formLabel, display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}><input type="checkbox" checked={newIsPrimary} onChange={e => setNewIsPrimary(e.target.checked)} />Glavni</label>
-                      <button style={s.addBtn} onClick={addBankAccount}>+ Dodaj račun</button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <CompanyAccountsPanel companyId={selectedCompany.id} canEdit={canEdit} />
           </div>
         )}
       </div>

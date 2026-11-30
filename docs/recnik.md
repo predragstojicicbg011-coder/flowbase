@@ -287,6 +287,20 @@ fajl.
 | Payroll recap | Rekapitulacija obračuna zarade |
 | Print / Save as PDF | Štampaj / Sačuvaj kao PDF |
 
+## Stanje po računima
+
+| EN | SR |
+|---|---|
+| Account balances | Stanje po računima |
+| Balance on (date) | Stanje na dan |
+| Opening balance (account) | Početno stanje |
+| Statement line | Red izvoda |
+| Bank's balance check | Banka kaže / slaže se / razlika |
+| Last statement | Poslednji izvod |
+| Daily view | Dnevni pregled |
+| Bank from the import | Banka iz uvoza |
+| Company account | Račun firme |
+
 ## Opšte
 
 | EN | SR |
