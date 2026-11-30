@@ -210,7 +210,8 @@ begin
   a := pg_temp.ds_call('0d5c0000-0000-4000-8000-0000000000c1', current_setting('ds.s1'));
   assert split_part(a, '|', 1) = '00000', 'S1: ' || a;
   r := split_part(a, '|', 3)::jsonb;
-  assert r = '{"transactions_deleted":4,"passthroughs_deleted":1,"allocations_removed":1,"installments_reopened":1,"credits_reopened":1,"invoices_restated":1,"statement_records_removed":1}'::jsonb,
+  -- `@>`: 20261130150000 adds the statement-line keys to the result.
+  assert r @> '{"transactions_deleted":4,"passthroughs_deleted":1,"allocations_removed":1,"installments_reopened":1,"credits_reopened":1,"invoices_restated":1,"statement_records_removed":1}'::jsonb,
     'S1 result: ' || r::text;
 
   assert (select count(*) from public.transactions where import_batch_id = current_setting('ds.s1')::uuid and deleted_at is null) = 0, 'S1 rows still live';

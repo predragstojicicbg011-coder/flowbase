@@ -21,6 +21,8 @@
 --                                     which line a booking came from.
 --   `import_logs.company_account_id`  which account a posted statement is on.
 --   `record_statement(...)`           writes a statement's lines and cover.
+--   `abandon_statement_batch(uuid)`   removes them again when the bookings
+--                                     that should follow them failed.
 --   `account_balances(...)`, `account_daily(...)`,
 --   `statement_banks_without_accounts(...)`  what the screen reads.
 --   `delete_statement_cascade(text, uuid)`   also removes the lines and the
@@ -44,10 +46,19 @@
 -- A booking needs its line's id to point at, so `record_statement` runs first
 -- and answers the ids in the order of the rows it was given. A rejected row
 -- gets its line and no booking. Every line carries a key (the row's
--- `import_hash`), unique over all lines: the same file imported again gets the
+-- `import_hash`), unique PER ACCOUNT: the same file imported again gets the
 -- id of the line that is already there instead of a second line, so a row
 -- rejected at the first import and accepted at the second moves the balance
--- once, and its booking points at the existing line.
+-- once, and its booking points at the existing line. The same key on another
+-- account is another line (two accounts at one bank can carry identical fee
+-- rows; controller's ruling A). A key already on the account is answered
+-- without an insert, so a statement posted again into a closed month is not
+-- refused by the period lock for writing nothing.
+--
+-- If the bookings fail after the lines are written, the client gives the
+-- batch up with `abandon_statement_batch(batch)` (ruling B): it deletes the
+-- lines and the cover of a batch that has no statement record and no live
+-- booking, and refuses anything already posted.
 --
 -- ── WHO OWNS A LINE WHEN A STATEMENT IS DELETED ──────────────────────────
 --
@@ -145,13 +156,16 @@ comment on table public.statement_lines is
 comment on column public.statement_lines.amount is
   'Signed as the bank writes it: + uplata (credit), - isplata (debit), in the account''s currency. Never zero.';
 comment on column public.statement_lines.dedup_key is
-  'The row''s import key (import_hash); unique over all lines, so the same row imported again finds its line instead of writing a second one. Null for a row without a key.';
+  'The row''s import key (import_hash); unique per account, so the same row imported again finds its line instead of writing a second one. Null for a row without a key.';
 comment on column public.statement_lines.import_batch_id is
   'The statement (batch) that owns the line: the one that first wrote it, or a later one it passed to when the first was deleted while a booking of the later one used it.';
 
 create index if not exists statement_lines_account_date_idx on public.statement_lines (company_account_id, statement_date);
 create index if not exists statement_lines_batch_idx on public.statement_lines (import_batch_id);
-create unique index if not exists statement_lines_dedup_key_uidx on public.statement_lines (dedup_key) where dedup_key is not null;
+-- Per account (ruling A). Dropped and made again so that a database holding an
+-- earlier draft of this file gets this definition.
+drop index if exists public.statement_lines_dedup_key_uidx;
+create unique index statement_lines_dedup_key_uidx on public.statement_lines (company_account_id, dedup_key) where dedup_key is not null;
 
 -- ── 2. The bank's balance from a statement's cover ───────────────────────
 
@@ -295,8 +309,6 @@ declare
   v_number      text;
   v_date        date;
   v_amount      numeric;
-  v_other_acc   uuid;
-  v_other_no    text;
   v_id          uuid;
   v_ids         uuid[] := '{}';
   v_inserted    int := 0;
@@ -357,49 +369,40 @@ begin
       raise exception using errcode = 'invalid_parameter_value',
         message = format('Red izvoda %s nema datum ili iznos. Ništa nije zapisano.', v_n);
     end if;
+    -- numeric(18,2) holds less than 10^16. *(plan wording)*
+    if abs(v_amount) >= 1e16 then
+      raise exception using errcode = 'numeric_value_out_of_range',
+        message = format('Red izvoda %s ima iznos veći nego što baza može da zapiše. Ništa nije zapisano.', v_n);
+    end if;
 
     v_key := nullif(v_el ->> 'key', '');
     v_number := nullif(btrim(v_el ->> 'statement_number'), '');
 
+    -- A key already on this account: its line answers for this row and
+    -- nothing is inserted. (The period lock fires BEFORE INSERT, ahead of any
+    -- conflict test, and would refuse a pure re-post into a closed month.)
+    v_id := null;
     if v_key is not null then
-      v_other_acc := null;
-      select l.company_account_id, a.account_number into v_other_acc, v_other_no
+      select l.id into v_id
         from public.statement_lines l
-        left join public.company_bank_accounts a on a.id = l.company_account_id
-       where l.dedup_key = v_key;
-      if v_other_acc is not null and v_other_acc <> v_acc_id then
-        raise exception using errcode = 'check_violation',
-          message = format('Red izvoda %s je već zapisan na drugom računu (%s). Ništa nije zapisano.', v_n, v_other_no);
-      end if;
+       where l.company_account_id = v_acc_id and l.dedup_key = v_key;
     end if;
 
-    v_id := null;
-    insert into public.statement_lines
-      (company_id, company_account_id, import_batch_id, statement_number, statement_date, amount, dedup_key)
-    values
-      (v_acc_company, v_acc_id, p_import_batch_id, v_number, v_date, v_amount, v_key)
-    on conflict (dedup_key) where dedup_key is not null do nothing
-    returning id into v_id;
+    if v_id is null then
+      insert into public.statement_lines
+        (company_id, company_account_id, import_batch_id, statement_number, statement_date, amount, dedup_key)
+      values
+        (v_acc_company, v_acc_id, p_import_batch_id, v_number, v_date, v_amount, v_key)
+      on conflict (company_account_id, dedup_key) where dedup_key is not null do nothing
+      returning id into v_id;
 
-    if v_id is not null then
-      v_inserted := v_inserted + 1;
-    else
-      -- The key is already written: its line answers for this row.
-      v_other_acc := null;
-      select l.id, l.company_account_id, a.account_number into v_id, v_other_acc, v_other_no
-        from public.statement_lines l
-        left join public.company_bank_accounts a on a.id = l.company_account_id
-       where l.dedup_key = v_key;
-      if v_id is null then
-        -- Held by a line under RLS: an account of a company the caller may
-        -- not see. *(plan wording)*
-        raise exception using errcode = 'check_violation',
-          message = format('Red izvoda %s je već zapisan na računu firme kojoj nemate pristup. Ništa nije zapisano.', v_n);
-      end if;
-      if v_other_acc <> v_acc_id then
-        -- Written on another account between the check above and the insert.
-        raise exception using errcode = 'check_violation',
-          message = format('Red izvoda %s je već zapisan na drugom računu (%s). Ništa nije zapisano.', v_n, v_other_no);
+      if v_id is not null then
+        v_inserted := v_inserted + 1;
+      else
+        -- Written by a concurrent call between the look-up and the insert.
+        select l.id into v_id
+          from public.statement_lines l
+         where l.company_account_id = v_acc_id and l.dedup_key = v_key;
       end if;
     end if;
 
@@ -430,21 +433,33 @@ begin
       raise exception using errcode = 'invalid_parameter_value',
         message = 'Zaglavlje izvoda nema broj, datum, stanja ili zbirove. Ništa nije zapisano.';
     end if;
+    if greatest(abs(c_opening), abs(c_closing), abs(c_debit), abs(c_credit)) >= 1e16 then
+      -- *(plan wording)*
+      raise exception using errcode = 'numeric_value_out_of_range',
+        message = 'Zaglavlje izvoda ima iznos veći nego što baza može da zapiše. Ništa nije zapisano.';
+    end if;
 
-    insert into public.statement_bank_balances
-      (company_id, company_account_id, import_batch_id, statement_number, statement_date,
-       opening_balance, closing_balance, debit_total, credit_total, debit_count, credit_count)
-    values
-      (v_acc_company, v_acc_id, p_import_batch_id, c_number, c_date,
-       c_opening, c_closing, c_debit, c_credit, c_debit_n, c_credit_n)
-    on conflict (company_account_id, statement_date, statement_number) do nothing;
+    -- A cover already written is not inserted again, for the same reason as
+    -- a line.
+    if not exists (select 1 from public.statement_bank_balances c
+                    where c.company_account_id = v_acc_id
+                      and c.statement_date = c_date
+                      and c.statement_number = c_number) then
+      insert into public.statement_bank_balances
+        (company_id, company_account_id, import_batch_id, statement_number, statement_date,
+         opening_balance, closing_balance, debit_total, credit_total, debit_count, credit_count)
+      values
+        (v_acc_company, v_acc_id, p_import_batch_id, c_number, c_date,
+         c_opening, c_closing, c_debit, c_credit, c_debit_n, c_credit_n)
+      on conflict (company_account_id, statement_date, statement_number) do nothing;
+    end if;
   end if;
 
   return jsonb_build_object('ids', to_jsonb(v_ids), 'inserted', v_inserted);
 end $fn$;
 
 comment on function public.record_statement(uuid, uuid, jsonb, jsonb) is
-  'Writes a statement''s lines on a company account (one per element of p_lines, a key already written answers its existing line) and its cover when given. Returns {"ids": [one per element, in order], "inserted": new lines}. All or nothing. Invoker: RLS decides; can_write_books() first. 20261130150000.';
+  'Writes a statement''s lines on a company account (one per element of p_lines; a key already on that account answers its existing line, nothing inserted) and its cover when given. Returns {"ids": [one per element, in order], "inserted": new lines}. All or nothing. Invoker: RLS decides; can_write_books() first. 20261130150000.';
 
 revoke all on function public.record_statement(uuid, uuid, jsonb, jsonb) from public, anon;
 grant execute on function public.record_statement(uuid, uuid, jsonb, jsonb) to authenticated;
@@ -590,18 +605,31 @@ as $fn$
       from public.company_bank_accounts a
      where a.id = p_company_account_id
   ),
-  days as (
+  -- Per day and statement number first, so the numbers of a day can be
+  -- listed in numeric order (as account_balances orders covers: 9 before 10)
+  -- from the same single pass over the lines.
+  per_number as (
     select l.statement_date as day,
-           string_agg(distinct l.statement_number, ', ' order by l.statement_number) as statements,
-           coalesce(sum(l.amount) filter (where l.amount > 0), 0) as inflow,
-           coalesce(sum(-l.amount) filter (where l.amount < 0), 0) as outflow,
+           l.statement_number as number,
+           sum(l.amount) filter (where l.amount > 0) as inflow,
+           sum(-l.amount) filter (where l.amount < 0) as outflow,
            sum(l.amount) as net
       from bs
       cross join acc
       join public.statement_lines l on l.company_account_id = acc.id
      where l.statement_date >= bs.d
        and l.statement_date <= p_to
-     group by l.statement_date
+     group by l.statement_date, l.statement_number
+  ),
+  days as (
+    select n.day,
+           string_agg(n.number, ', '
+                      order by nullif(regexp_replace(n.number, '\D', '', 'g'), '')::numeric nulls last, n.number) as statements,
+           coalesce(sum(n.inflow), 0) as inflow,
+           coalesce(sum(n.outflow), 0) as outflow,
+           sum(n.net) as net
+      from per_number n
+     group by n.day
   )
   select d.day,
          d.statements,
@@ -817,7 +845,9 @@ begin
   --    A line of another batch that a booking of this one used is not
   --    touched. A booking with no batch is not "another statement": the line
   --    it uses goes with this one (and the booking's link is cleared by the
-  --    foreign key).
+  --    foreign key), and neither is a booking of another company: its link
+  --    cannot be checked by RLS (a foreign key reads past it), so it never
+  --    takes a line across companies.
   with passing as (
     select distinct on (l.id) l.id, k.batch
       from public.statement_lines l
@@ -825,6 +855,7 @@ begin
         select t.import_batch_id as batch, t.created_at
           from public.transactions t
          where t.statement_line_id = l.id
+           and t.company_id = l.company_id
            and t.deleted_at is null
            and t.import_batch_id is not null
            and t.import_batch_id is distinct from v_batch
@@ -832,6 +863,7 @@ begin
         select p.import_batch_id, p.created_at
           from public.passthrough p
          where p.statement_line_id = l.id
+           and p.company_id = l.company_id
            and p.deleted_at is null
            and p.import_batch_id is not null
            and p.import_batch_id is distinct from v_batch
@@ -932,6 +964,109 @@ comment on function public.delete_statement_cascade(text, uuid) is
   'the deleted rows from the steps keyed on them; it re-imposes administrator '
   'or owner, is_member() and has_company_access of every live row and line itself. '
   'The batch is compared as a uuid. 20261125090000, 20261130150000.';
+
+-- ── 7b. Giving up a batch whose bookings failed (ruling B) ──────────────
+--
+-- `record_statement` and the bookings are separate calls. When the bookings
+-- fail after the lines are written, the lines stand in a batch with no
+-- statement record, which no screen lists and which moves the balance. The
+-- administrative assistant, who may post, may neither call
+-- `delete_statement_cascade` nor delete a line. So the client gives the batch
+-- up with this function, under the bar of posting (`can_write_books()`), and
+-- only while the batch is not posted: no `import_logs` row names it, and no
+-- live booking belongs to it or points at one of its lines. Anything posted is
+-- refused and is deleted with "Obriši izvod".
+--
+-- Definer, because the assistant has no DELETE on either table; it re-imposes
+-- the posting bar and the company of every line and cover itself, and asks the
+-- closed months before any write, as the statement delete does. The batch's
+-- lines are locked first, so a booking that would point at one of them waits
+-- for this call (its foreign key check needs the row) and then finds it gone.
+
+create or replace function public.abandon_statement_batch(p_batch uuid)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_n      int;
+  v_months text;
+begin
+  if not coalesce(public.can_write_books(), false) then
+    -- *(plan wording)*
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Samo finansijski tim može da poništi nedovršeno knjiženje izvoda. Ništa nije obrisano.';
+  end if;
+
+  if p_batch is null then
+    -- *(plan wording)*
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Izvod nije naveden. Ništa nije obrisano.';
+  end if;
+
+  if exists (select 1 from public.statement_lines l
+              where l.import_batch_id = p_batch
+                and not coalesce(public.has_company_access(l.company_id), false))
+     or exists (select 1 from public.statement_bank_balances c
+              where c.import_batch_id = p_batch
+                and not coalesce(public.has_company_access(c.company_id), false)) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Nemate pristup toj firmi.';
+  end if;
+
+  perform 1 from public.statement_lines l where l.import_batch_id = p_batch for update;
+
+  if exists (select 1 from public.import_logs g where g.filing_ref = p_batch::text)
+     or exists (select 1 from public.transactions t
+                 where t.deleted_at is null
+                   and (t.import_batch_id = p_batch
+                        or t.statement_line_id in (select l.id from public.statement_lines l
+                                                    where l.import_batch_id = p_batch)))
+     or exists (select 1 from public.passthrough p
+                 where p.deleted_at is null
+                   and (p.import_batch_id = p_batch
+                        or p.statement_line_id in (select l.id from public.statement_lines l
+                                                    where l.import_batch_id = p_batch))) then
+    raise exception using errcode = 'check_violation',
+      message = 'Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano.';
+  end if;
+
+  -- The period lock would refuse the deletes below in English, after a first
+  -- write; asked here, in the statement delete's sentence.
+  select string_agg(distinct to_char(d.dt, 'YYYY-MM'), ', ' order by to_char(d.dt, 'YYYY-MM'))
+    into v_months
+    from (select l.company_id, l.statement_date as dt from public.statement_lines l
+           where l.import_batch_id = p_batch
+          union all
+          select c.company_id, c.statement_date from public.statement_bank_balances c
+           where c.import_batch_id = p_batch) d
+    join public.closed_periods cp
+      on cp.company_id = d.company_id
+     and cp.period = date_trunc('month', d.dt)::date
+   where coalesce((select f.enabled from public.feature_flags f
+                    where f.name = 'period_lock'), true);
+  if v_months is not null then
+    raise exception
+      'Ništa nije obrisano: izvod ima stavke u zaključanom periodu % — otključajte % u Podešavanjima → Zaključani periodi, pa ponovo obrišite izvod.',
+      v_months, v_months
+      using errcode = 'check_violation';
+  end if;
+
+  delete from public.statement_lines where import_batch_id = p_batch;
+  get diagnostics v_n = row_count;
+
+  delete from public.statement_bank_balances where import_batch_id = p_batch;
+
+  return v_n;
+end $fn$;
+
+comment on function public.abandon_statement_batch(uuid) is
+  'Deletes the statement lines and cover of a batch that was never posted (no import_logs row, no live booking of it or on its lines), for when the bookings fail after record_statement; returns the lines deleted. Refuses a posted batch ("Obriši izvod" deletes those). can_write_books() and has_company_access first. SECURITY DEFINER. 20261130150000.';
+
+revoke all on function public.abandon_statement_batch(uuid) from public, anon;
+grant execute on function public.abandon_statement_batch(uuid) to authenticated;
 
 -- ── 8. Checks ─────────────────────────────────────────────────────────────
 
@@ -1219,6 +1354,48 @@ begin
   if strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') = 0
      or strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') <> strpos(v_src, 'begin') then
     raise exception 'public.record_statement does not start with the can_write_books() check -- rolling back';
+  end if;
+  -- Its insert still steps aside for a key written by a concurrent call (the
+  -- look-up ahead of it answers every key a single session can see, so no
+  -- test in one session reaches this path).
+  if strpos(v_src, 'on conflict (company_account_id, dedup_key) where dedup_key is not null do nothing') = 0 then
+    raise exception 'public.record_statement inserts a line without on conflict do nothing, so two posts of one file at once fail with a unique violation -- rolling back';
+  end if;
+
+  -- The key is unique per account (ruling A).
+  if not exists (select 1 from pg_indexes
+                  where schemaname = 'public' and indexname = 'statement_lines_dedup_key_uidx'
+                    and indexdef like 'CREATE UNIQUE INDEX%(company_account_id, dedup_key) WHERE (dedup_key IS NOT NULL)') then
+    raise exception 'statement_lines_dedup_key_uidx is not unique on (company_account_id, dedup_key) where dedup_key is not null -- rolling back';
+  end if;
+
+  -- The statement delete never passes a line to another company's booking.
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.delete_statement_cascade(text, uuid)'::regprocedure;
+  if (select count(*) from regexp_matches(v_src, 'and [tp]\.company_id = l\.company_id', 'g')) <> 2 then
+    raise exception 'public.delete_statement_cascade may pass a line to a booking of another company -- rolling back';
+  end if;
+
+  -- Giving up a batch: definer, pinned, closed to public and anon, open to
+  -- authenticated, the posting bar first, and refusing a posted batch.
+  v_sig := 'public.abandon_statement_batch(uuid)';
+  select p.prosecdef, p.proconfig, p.prosrc into v_def, v_cfg, v_src from pg_proc p where p.oid = v_sig::regprocedure;
+  if not v_def or not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'::text[]))) then
+    raise exception '% is not security definer pinned to public, pg_temp -- rolling back', v_sig;
+  end if;
+  if (select p.proacl is null from pg_proc p where p.oid = v_sig::regprocedure)
+     or has_function_privilege('public', v_sig, 'EXECUTE')
+     or has_function_privilege('anon', v_sig, 'EXECUTE')
+     or not has_function_privilege('authenticated', v_sig, 'EXECUTE') then
+    raise exception '% must be executable by authenticated and by neither public nor anon -- rolling back', v_sig;
+  end if;
+  if strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') = 0
+     or strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') <> strpos(v_src, 'begin') then
+    raise exception '% does not start with the can_write_books() check -- rolling back', v_sig;
+  end if;
+  if strpos(v_src, 'from public.import_logs g where g.filing_ref = p_batch::text') = 0
+     or strpos(v_src, 'not coalesce(public.has_company_access(l.company_id), false)') = 0
+     or strpos(v_src, 'Izvod je već proknjižen') > strpos(v_src, 'delete from public.statement_lines') then
+    raise exception '% does not refuse a posted batch, or a batch of a company the caller may not see, before it deletes -- rolling back', v_sig;
   end if;
 end $$;
 
