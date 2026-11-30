@@ -304,7 +304,7 @@ describe('a typed statement goes on the account chosen beside the bank', () => {
     await post()
     expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Već upisano nije moglo da se ukloni: '
       + 'Samo administrator ili vlasnik briše izvod. Izvod ima proknjižene stavke.'
-      + ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.')
+      + ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
     expect(inserts('import_logs')).toEqual([expect.objectContaining({
       company_account_id: 'a1', filing_ref: 'batch-1', row_count: 1, import_type: 'manual_statement',
       note: 'Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: 1)',
@@ -659,5 +659,141 @@ describe('fix round 1: the editor', () => {
     await save()
     expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
     expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_number: '8' }, filters: [['import_batch_id', BATCH]] }])
+  })
+})
+
+// ── Final fix wave ──────────────────────────────────────────────────────────
+
+describe('final fix wave: the post', () => {
+  it('a bank with no account: a booking refused partway is taken back as on an account, and no lines are given up (M4)', async () => {
+    mockState.tables.company_bank_accounts = []
+    mockState.insertError = (table, p) => table === 'transactions' && p.note === 'Uplata kupca' ? { message: 'Baza je odbila red.' } : null
+    await openDialog()
+    await screen.findByText('Ova banka nema račun u Podešavanjima — izvod se knjiži, ali ne ulazi u stanje po računima.')
+    twoRows()
+    await post()
+    expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Ništa nije sačuvano.')
+    expect(rpcs('delete_statement_cascade')).toEqual([{ p_batch_id: 'batch-1', p_deleted_by: null }])
+    expect(rpcs('abandon_statement_batch')).toEqual([])
+    expect(inserts('import_logs')).toEqual([])
+  })
+
+  it('a bank with no account: what cannot be taken back is recorded, for "Obriši izvod" to reach (M4)', async () => {
+    mockState.tables.company_bank_accounts = []
+    mockState.insertError = (table, p) => table === 'transactions' && p.note === 'Uplata kupca' ? { message: 'Baza je odbila red.' } : null
+    mockState.rpc.delete_statement_cascade = () => ({ data: null, error: { message: 'Samo administrator ili vlasnik briše izvod.' } })
+    await openDialog()
+    await screen.findByText('Ova banka nema račun u Podešavanjima — izvod se knjiži, ali ne ulazi u stanje po računima.')
+    twoRows()
+    await post()
+    expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Već upisano nije moglo da se ukloni: Samo administrator ili vlasnik briše izvod.'
+      + ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
+    const logs = inserts('import_logs')
+    expect(logs).toEqual([expect.objectContaining({
+      filing_ref: 'batch-1', row_count: 1, note: 'Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: 1)',
+    })])
+    expect(logs[0]).not.toHaveProperty('company_account_id')
+  })
+
+  it('a partial post whose record is refused too says it in BulkImport\'s words (M3)', async () => {
+    mockState.insertError = (table, p) =>
+      table === 'transactions' && p.note === 'Uplata kupca' ? { message: 'Baza je odbila red.' }
+        : table === 'import_logs' ? { message: 'zapis odbijen' } : null
+    mockState.rpc.delete_statement_cascade = () => ({ data: null, error: { message: 'Samo administrator ili vlasnik briše izvod.' } })
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Već upisano nije moglo da se ukloni: Samo administrator ili vlasnik briše izvod.'
+      + ' Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: zapis odbijen. '
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.')
+  })
+
+  it('a refused record counts the lines already on the account, not "0" (Task 5 d)', async () => {
+    mockState.insertError = (table) => table === 'import_logs' ? { message: 'zapis odbijen' } : null
+    // Both rows' lines were on the account already (taken over from an unfinished post).
+    mockState.rpc.record_statement = () => ({ data: { ids: ['old-0', 'old-1'], inserted: 0 }, error: null })
+    await openDialog()
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+    twoRows()
+    await post()
+    expect(screen.getByText('Izvod nije zapisan.')).toBeInTheDocument()
+    expect(screen.getByRole('alert').textContent).toBe('Ručno proknjiženo stavki: 2 i zapisano redova izvoda na računu 105-0000000000001-11: 0, '
+      + 'već zapisanih ranije: 2, ali zapis o uvozu nije upisan: zapis odbijen. Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. '
+      + 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.')
+  })
+})
+
+describe('final fix wave: the editor', () => {
+  const BATCH = 'batch-old'
+  const stored = (over: Record<string, unknown>): any => ({
+    import_batch_id: BATCH, partner_id: null, statement_number: '7',
+    currency: 'RSD', exchange_rate: 1, eur_rate: 117.2, type: 'direct', status: 'posted',
+    is_advance: false, pl_impact: true, reference_number: null, model: null, account_number: null,
+    revenue_stream: null, pl_subcategory: null, dept_subcategory: null, expense_description: null, project_id: null,
+    cf_type: null, cf_frequency: null, cf_next_month_est: null, ...over,
+  })
+  const COST = stored({
+    id: 'tx-1', note: 'Placanje robe', transaction_date: '2026-11-03', tx_subtype: 'expense',
+    amount: 1500, amount_rsd: 1500, amount_eur: 12.8, pl_category: 'Kancelarija', department: 'Uprava', statement_line_id: 'l1',
+  })
+  const INCOME = stored({
+    id: 'tx-2', note: 'Uplata kupca', transaction_date: '2026-11-04', tx_subtype: 'revenue',
+    amount: 9000, amount_rsd: 9000, amount_eur: 76.79, statement_line_id: 'l2',
+  })
+  const reopen = async (log: Record<string, unknown> = {}) => {
+    mockState.tables.transactions = [COST, INCOME]
+    const editLog = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
+      import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,
+    }
+    mockState.tables.import_logs = [editLog]
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={editLog} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Placanje robe'))
+  }
+  const save = async () => {
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() =>
+      expect(Boolean(screen.queryByText(/Izvod je sačuvan/)) || warning() !== '').toBe(true))
+  }
+  const lineWrites = () => mockState.writes.filter(w => w.table === 'statement_lines')
+  const KEPT = 'Redova izvoda uklonjenih stavki koji nisu obrisani: 1. Oni i dalje ulaze u stanje računa; '
+    + 'administrator ili vlasnik može da ih ukloni brisanjem celog izvoda preko „Obriši izvod“.'
+
+  it('a file statement\'s new number leaves its lines\' numbers alone (Task 5 a)', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(lineWrites()).toEqual([])
+  })
+
+  it('a row added to a file statement takes the bank\'s number for its line (Task 5 a)', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    typeRow(2, { date: '2026-11-05', opis: 'Kamata', uplata: '250' })
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(rpcs('record_statement')[0].p_lines[0].statement_number).toBe('7')
+  })
+
+  it('a line the delete did not reach is still said when a later step fails, and after the save tried again (Task 5 b)', async () => {
+    let refuse = true
+    mockState.insertError = (table) => table === 'transactions' && refuse ? { message: 'Baza je odbila red.' } : null
+    mockState.deleteRemovesNothing = (table) => table === 'statement_lines'
+    await reopen()
+    fireEvent.click(within(header(0)).getByText('×'))
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    typeRow(1, { date: '2026-11-05', opis: 'Kamata', uplata: '250' })
+    await save()
+    expect(warning()).toBe('Greška: Baza je odbila red. Red izvoda dodate stavke ostao je zapisan na računu; sačuvajte izmenu ponovo i stavka će ga preuzeti. ' + KEPT)
+
+    refuse = false
+    await save()
+    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    expect(warning()).toBe(KEPT)
+    // The removed row's line was asked to go once, not again on the retry.
+    expect(writesOf('statement_lines', 'delete').filter(w => w.filters.some(([c, v]) => c === 'id' && v === 'l1'))).toHaveLength(1)
   })
 })

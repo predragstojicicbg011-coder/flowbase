@@ -126,15 +126,21 @@ describe('Stanje po računima', () => {
     expect(within(rowOf('105-0000000000002-22')).getByText('Tekst Banka Primer · nije povezan sa bankom iz uvoza')).toBeInTheDocument()
   })
 
-  it('names the banks with statements and no account', async () => {
+  it('lists the statements posted on no account, per bank, and what to do about them (final review I1)', async () => {
+    answers.statement_banks_without_accounts = [
+      // Banka Primer has accounts now; its statement was posted before them.
+      { bank_id: 'b1', bank_name: 'Banka Primer', statements: 2 },
+      { bank_id: 'b2', bank_name: 'Strana banka Primer', statements: 1 },
+    ]
     await open()
-    expect(screen.getByText('Banke sa proknjiženim izvodima bez računa u Podešavanjima: Strana banka Primer')).toBeInTheDocument()
+    expect(screen.getByText('Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: Banka Primer (izvoda: 2), Strana banka Primer (izvoda: 1). '
+      + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')).toBeInTheDocument()
   })
 
-  it('says nothing of banks when every bank has its account', async () => {
+  it('says nothing of them when every statement is on an account', async () => {
     answers.statement_banks_without_accounts = []
     await open()
-    expect(screen.queryByText(/Banke sa proknjiženim izvodima/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Izvodi proknjiženi bez računa firme/)).not.toBeInTheDocument()
   })
 
   it('asks again for another day', async () => {

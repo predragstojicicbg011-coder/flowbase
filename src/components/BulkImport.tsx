@@ -77,6 +77,9 @@ import {
   type StatementTarget,
 } from '../services/statementAccount'
 import { coverFromHalcom, recordStatement, signedBankAmount, type BankCover } from '../services/statementLines'
+import {
+  notRecorded, PARTIAL_RECORDED, partialNote, partialNotRecorded, withoutStop, withStop, writtenOnAccount,
+} from '../services/statementPostText'
 import { formatAccount } from '../services/bankCodes'
 import { canonicalAccount, sameAccountNumber } from '../services/partnerAccountChoice'
 
@@ -450,12 +453,6 @@ function parseWio(content: string): ParsedRow[] {
 // One rule for both the booking and the box the owner types in, so a date
 // cannot be shown one way and stored another.
 const formatDate = (d: string): string => isoDate(d)
-/** A message without its closing full stop, to be put inside a sentence. */
-const withoutStop = (m: string): string => m.replace(/[.\s]+$/, '')
-/** A message ending in one full stop, to stand as a sentence of its own. */
-const withStop = (m: string): string => `${withoutStop(m)}.`
-/** What to do when a posted statement has no record to delete it by. *(plan wording, Task 4)* */
-const NOT_RECORDED_REMEDY = 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.'
 
 /**
  * A row's four stored columns, as the analysis step attached them, or null.
@@ -1740,10 +1737,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       let message = say(problems)
       if (problems.length > 0) {
         // *(plan wording, Task 4)*
-        const refused = await writeRecord(bookingsWritten, `Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: ${bookingsWritten})`)
-        message += refused === null
-          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.'
-          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} ${NOT_RECORDED_REMEDY}`
+        const refused = await writeRecord(bookingsWritten, partialNote(bookingsWritten))
+        message += refused === null ? PARTIAL_RECORDED : partialNotRecorded(refused)
         if (refused === null) setHistoryRefresh(n => n + 1)
       }
       setAnalyzeError(message)
@@ -2273,9 +2268,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         // delete it: refused, the import is not finished, and is not called so.
         // *(plan wording, Task 4)*
         const written = target.account
-          ? `${booked} i zapisano redova izvoda na računu ${formatAccount(target.account.account_number)}: ${linesInserted}`
+          ? writtenOnAccount(booked, formatAccount(target.account.account_number), linesInserted, lineRows.length - linesInserted)
           : booked
-        setRecordRefusal(`${written}, ali zapis o uvozu nije upisan: ${withStop(refused)} Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. ${NOT_RECORDED_REMEDY}`)
+        setRecordRefusal(notRecorded(written, refused))
       }
     }
     setDoneCounts({ booked: accepted.length - skippedDuplicates, skipped: rows.filter(r => r.status === 'rejected').length + skippedDuplicates })

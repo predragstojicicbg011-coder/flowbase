@@ -300,6 +300,7 @@ fajl.
 | Daily view | Dnevni pregled |
 | Bank from the import | Banka iz uvoza |
 | Company account | Račun firme |
+| Statement posted on no account | Izvod proknjižen bez računa firme (ne ulazi ni u jedno stanje) |
 
 ## Opšte
 

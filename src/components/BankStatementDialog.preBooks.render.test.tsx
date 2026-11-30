@@ -28,6 +28,10 @@ const mockState = {
   rateFails: [] as string[],
   /** Refuse the n-th insert into transactions (1-based), 0 for none. */
   txFailAt: 0,
+  /** Refuse the statement record (import_logs). */
+  logError: null as null | { message: string },
+  /** An invoice's status as the view reads it once the statement record was tried. */
+  statusAfterRecord: {} as Record<string, string>,
 }
 
 jest.mock('../supabase', () => {
@@ -39,7 +43,9 @@ jest.mock('../supabase', () => {
       const links = mockState.tables.invoice_transaction_links || []
       return [...(mockState.tables.v_invoice_status || []), ...(mockState.tables.invoices || [])].map(r => {
         const paid = links.filter(l => l.invoice_id === r.id).reduce((s, l) => s + (l.allocated_amount || 0), 0)
-        const calculated_status = paid <= 0 ? (r.calculated_status || 'unpaid') : paid >= r.amount - 0.01 ? 'paid' : 'partial'
+        const settled = paid <= 0 ? (r.calculated_status || 'unpaid') : paid >= r.amount - 0.01 ? 'paid' : 'partial'
+        const recordTried = mockState.log.some(l => l.table === 'import_logs')
+        const calculated_status = (recordTried && mockState.statusAfterRecord[r.id]) || settled
         return { ...r, calculated_status, paid_amount: paid > 0 ? paid : (r.paid_amount ?? 0) }
       })
     }
@@ -50,6 +56,10 @@ jest.mock('../supabase', () => {
           && mockState.log.filter(l => l.table === 'transactions' && l.kind.startsWith('insert')).length + 1 === mockState.txFailAt) {
           mockState.log.push({ kind: 'insert-refused', table, payload: st.payload })
           return { data: null, error: { message: 'Baza je odbila red.' } }
+        }
+        if (table === 'import_logs' && mockState.logError) {
+          mockState.log.push({ kind: 'insert-refused', table, payload: st.payload })
+          return { data: null, error: mockState.logError }
         }
         if (table === 'invoice_transaction_links' && mockState.linkError) {
           mockState.log.push({ kind: 'insert-refused', table, payload: st.payload })
@@ -147,6 +157,8 @@ beforeEach(() => {
   mockState.scripts = []
   mockState.rateFails = []
   mockState.txFailAt = 0
+  mockState.logError = null
+  mockState.statusAfterRecord = {}
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   mockState.tables = {
@@ -298,8 +310,11 @@ describe('closing one from the statement', () => {
     fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
     postIt()
     await waitFor(() => expect(warning()).not.toBe(''))
-    expect(warning()).toBe('Greška: Stavka 2026-11-12: Faktura UF-77/2026 iz perioda pre 01.11.2026 je dodata u početno stanje kao otvorena faktura, '
-      + 'ali plaćanje nije povezano sa njom: veza nije upisana. Faktura se ne dodaje ponovo; povežite plaćanje sa njom kao sa svakom otvorenom fakturom.')
+    // The post is taken back as on an account (final review M4): its payment by
+    // the statement delete; the booked invoice stays, and is not booked again.
+    expect(warning()).toBe('Knjiženje je prekinuto: Stavka 2026-11-12: Faktura UF-77/2026 iz perioda pre 01.11.2026 je dodata u početno stanje kao otvorena faktura, '
+      + 'ali plaćanje nije povezano sa njom: veza nije upisana. Faktura se ne dodaje ponovo; povežite plaćanje sa njom kao sa svakom otvorenom fakturom. Ništa nije sačuvano.')
+    expect(rpcs('delete_statement_cascade')).toHaveLength(1)
     expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
 
     mockState.linkError = null
@@ -423,7 +438,7 @@ describe('fix round 1', () => {
     fireEvent.change(cell('Isplata', 1), { target: { value: '500' } })
     postIt()
     await waitFor(() => expect(warning()).not.toBe(''))
-    expect(warning()).toBe('Greška: Baza je odbila red. Već dodate u početno stanje kao otvorene fakture: UF-77/2026. '
+    expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Ništa nije sačuvano. Već dodate u početno stanje kao otvorene fakture: UF-77/2026. '
       + 'Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.')
     expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
 
@@ -431,5 +446,24 @@ describe('fix round 1', () => {
     postIt()
     await screen.findByText('Izvod je proknjižen.')
     expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
+  })
+})
+
+describe('final fix wave', () => {
+  it('a refused record does not hide an invoice that did not end up where the row said (Task 5 c)', async () => {
+    mockState.tables.invoices = [{
+      id: 'f1', invoice_number: 'F-1', type: 'expense', amount: 5000, amount_rsd: 5000, amount_eur: 42.66,
+      currency: 'RSD', exchange_rate: 1, eur_rate: 117.2, is_indexed: false, project_id: null, advance_deducted: 0,
+    }]
+    mockState.logError = { message: 'zapis odbijen' }
+    mockState.statusAfterRecord = { f1: 'unpaid' }
+    await payingRow()
+    await screen.findByText(TITLE)
+    fireEvent.click(screen.getByText('F-1'))
+    postIt()
+    await screen.findByText('Izvod nije zapisan.')
+    const said = screen.getByRole('alert').textContent || ''
+    expect(said).toMatch(/ali zapis o uvozu nije upisan: zapis odbijen\./)
+    expect(said).toMatch(/Sve je upisano, ali rezultat nije ono što je ovaj dijalog najavio: F-1: očekivan status/)
   })
 })

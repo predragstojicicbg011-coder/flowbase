@@ -51,6 +51,9 @@ import {
   type StatementTarget,
 } from '../services/statementAccount'
 import { existingImportHashes, recordStatement, signedBankAmount } from '../services/statementLines'
+import {
+  notRecorded, PARTIAL_RECORDED, partialNote, partialNotRecorded, withoutStop, withStop, writtenOnAccount,
+} from '../services/statementPostText'
 import { formatAccount } from '../services/bankCodes'
 import {
   isRefundLine, bookedSign, booked, bookedAmounts, refundSplitLines,
@@ -82,14 +85,8 @@ import { countOf } from '../utils/plural'
 /** How many posted statements the history list shows before "Load more". */
 const HISTORY_PAGE = 8
 
-const withoutStop = (m: string): string => m.replace(/[.\s]+$/, '')
-/** A database's message as a sentence: one full stop at the end. */
-const withStop = (m: string): string => `${withoutStop(m)}.`
-
 /** Under the edit banner, for a statement posted on no company account. *(plan wording)* */
 const LEGACY_EDIT = 'Ovaj izvod nije vezan za račun firme, pa izmene i dodate stavke ne pomeraju stanje po računima.'
-/** What to do about a statement whose record was refused: as BulkImport says it. *(plan wording, Task 4)* */
-const NOT_RECORDED_REMEDY = 'Administrator ili vlasnik treba da ukloni već proknjižene stavke, a zatim da se izvod ponovo proknjiži.'
 /** Lines of removed rows that the delete did not reach (RLS: deleting a line is the administrator's and the owner's). *(plan wording)* */
 const linesKeptText = (n: number) =>
   `Redova izvoda uklonjenih stavki koji nisu obrisani: ${n}. Oni i dalje ulaze u stanje računa; administrator ili vlasnik može da ih ukloni brisanjem celog izvoda preko „Obriši izvod“.`
@@ -397,6 +394,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     /** The statement number as the editor showed it when the statement was opened. */
     statementNumber: string
     /**
+     * The bank's statement number a FILE statement's lines carry (its
+     * bookings' number; the editor's box shows none for a file), for the line
+     * of a row added to it; null when no booking carries one.
+     */
+    fileNumber: string | null
+    /**
      * The months the editable rows sat in when the statement was opened.
      *
      * Needed because the period-lock trigger checks the date a row is moving
@@ -418,7 +421,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   // statement's row keeps its line, because the bank did move that money.
   // `soft_deleted`: a save that failed afterwards already soft-deleted it, so
   // the next save does not try again (it would be refused as already gone).
-  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null; soft_deleted?: boolean }[]>([])
+  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null; soft_deleted?: boolean; line_kept?: boolean }[]>([])
 
   const applyQuickFillRow = (rowId: string, scriptId: string) => {
     const script = quickFillScripts.find(sc => sc.id === scriptId)
@@ -937,6 +940,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         fileName: log.file_name || null,
         accountId: log.company_account_id ?? null,
         statementNumber: openedNumber,
+        fileNumber: txRows.map(t => t.statement_number).find(n => !!n) ?? null,
         label: log.file_name || 'Ručni unos',
         lockedCount: loaded.filter(r => r.locked).length,
         originalMonths: Array.from(new Set(
@@ -1344,6 +1348,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // booked before lines existed) and gets none. Refused, nothing is booked.
     const lineIdOf: Record<string, string> = {}
     let linesInserted = 0
+    /** Lines this post sent that were already on the account (answered, perhaps taken over). */
+    let linesAnswered = 0
     if (target.account) {
       try {
         const existing = await existingImportHashes(supabase as any, hashes)
@@ -1359,6 +1365,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             })))
           lineRows.forEach(({ hash }, i) => { lineIdOf[hash] = ids[i] })
           linesInserted = inserted
+          linesAnswered = lineRows.length - inserted
         }
       } catch (err: any) {
         setError(`${STATEMENT_ACCOUNT_TEXT.linesFailed(withoutStop(err?.message || String(err)))} Ništa nije sačuvano.`)
@@ -1413,8 +1420,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         try { await deleteStatementBatch(supabase, importBatchId) }
         catch (err: any) { problems.push(withStop(err?.message || String(err))) }
       }
-      const { error: abandonErr } = await supabase.rpc('abandon_statement_batch', { p_batch: importBatchId })
-      if (abandonErr) problems.push(withStop(abandonErr.message || String(abandonErr)))
+      // A post on no account wrote no line: nothing to give up (as BulkImport).
+      if (target.account) {
+        const { error: abandonErr } = await supabase.rpc('abandon_statement_batch', { p_batch: importBatchId })
+        if (abandonErr) problems.push(withStop(abandonErr.message || String(abandonErr)))
+      }
       return problems
     }
     /** Why the post stopped, and what of it is left. *(plan wording, Task 4; this dialog's ending)* */
@@ -1424,7 +1434,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       + (fxWritten > 0 ? `${problems.length > 0 ? ' ' : ''}Upisana kursna razlika (${fxWritten}) nije uklonjena — obrišite je na strani Transakcije.` : '')
       + (problems.length === 0 && fxWritten === 0 ? 'Ništa nije sačuvano.' : '')
     /**
-     * A post on an account that stopped. When what it wrote could not all be
+     * A post that stopped, on an account or not (as BulkImport: final review
+     * M4). When what it wrote could not all be
      * taken back (the statement delete is the administrator's and the
      * owner's; an administrative assistant's post is refused it), the batch
      * is recorded anyway, so it shows in the history and an administrator or
@@ -1436,10 +1447,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       let message = say(problems)
       if (problems.length > 0) {
         // *(plan wording, Task 4)*
-        const refused = await writeRecord(bookingsWritten, `Knjiženje prekinuto, izvod je proknjižen samo delimično (stavki: ${bookingsWritten})`)
-        message += refused === null
-          ? ' Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a zatim izvod proknjižite ponovo.'
-          : ` Izvod je zato proknjižen samo delimično, a ni zapis o uvozu nije upisan: ${withStop(refused)} Administrator ili vlasnik treba da ukloni već proknjižene stavke pre ponovnog knjiženja.`
+        const refused = await writeRecord(bookingsWritten, partialNote(bookingsWritten))
+        message += refused === null ? PARTIAL_RECORDED : partialNotRecorded(refused)
         if (refused === null) setHistoryRefresh(n => n + 1)
       }
       setError(message)
@@ -1453,8 +1462,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       try {
         preBooksIds = await bookPreBooksPicks(supabase as any, preBooks.picks, preBooksBooked.current, bookRow, booksStart as string)
       } catch (err: any) {
-        if (target.account) await failAndRecord(problems => [err.message, ...problems].join(' '))
-        else setError(err.message)
+        await failAndRecord(problems => [err.message, ...problems].join(' '))
         setPosting(false)
         return
       }
@@ -1869,14 +1877,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         }
       }
     } catch (err: any) {
-      if (target.account) {
-        // A booking refused partway: what this post wrote is taken back, and
-        // no statement record is written -- unless the taking back is refused.
-        await failAndRecord(problems => stopped(err?.message || String(err), problems)
-          + preBooksAfterFailure(err, preBooks.picks, preBooksIds))
-      } else {
-        setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}`)
-      }
+      // A booking refused partway: what this post wrote is taken back, and
+      // no statement record is written -- unless the taking back is refused.
+      // On an account or not (final review M4): a post on no account that
+      // stopped partway is taken back, or recorded so "Obriši izvod" reaches it.
+      await failAndRecord(problems => stopped(err?.message || String(err), problems)
+        + preBooksAfterFailure(err, preBooks.picks, preBooksIds))
       setPosting(false)
       return
     }
@@ -1916,37 +1922,44 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           // delete it: refused, the post is not finished, and is not called
           // so. *(plan wording, Task 4)*
           const written = target.account
-            ? `${booked} i zapisano redova izvoda na računu ${formatAccount(target.account.account_number)}: ${linesInserted}`
+            ? writtenOnAccount(booked, formatAccount(target.account.account_number), linesInserted, linesAnswered)
             : booked
-          refusal = `${written}, ali zapis o uvozu nije upisan: ${withStop(refused)} Izvod se zato ne vidi među prethodnim uvozima i ne može da se obriše preko „Obriši izvod“. ${NOT_RECORDED_REMEDY}`
+          refusal = notRecorded(written, refused)
           setHistoryRefresh(n => n + 1)
         }
       }
-      setDone({ booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates, refusal, note: doneNote })
-      if (refusal || doneNote) {
-        // Said on the finished screen, which stays until it is closed.
-        setPosted(true)
-        setPosting(false)
-        return
-      }
-      if (skippedDuplicates > 0) {
-        setError(`Napomena: ${skippedDuplicates} od ${validRows.length} stavki je već bilo uvezeno i preskočeno je.`)
-      }
       // Did the invoices end up where the rows said they would? Nothing here
       // can be undone by this point; this exists so nobody walks away from a
-      // green tick that was not earned.
+      // green tick that was not earned. Asked before anything is said, so a
+      // refused record does not hide it (final fix wave).
+      let bad = ''
       if (settlementExpectations.length > 0) {
         const { data: after } = await supabase.from('v_invoice_status')
           .select('id, calculated_status')
           .in('id', settlementExpectations.map(e => e.invoiceId))
         const actual: Record<string, Settlement | undefined> = {}
         for (const r of after || []) actual[r.id] = r.calculated_status as Settlement
-        const bad = describeMismatches(mismatches(settlementExpectations, actual))
-        if (bad) {
-          setError(bad)
-          setPosting(false)
-          return
-        }
+        bad = describeMismatches(mismatches(settlementExpectations, actual))
+      }
+      if (refusal || doneNote) {
+        // Said on the finished screen, which stays until it is closed.
+        setDone({
+          booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates,
+          refusal: refusal && bad ? `${refusal} ${bad}` : refusal,
+          note: !refusal && bad ? `${doneNote} ${bad}` : doneNote,
+        })
+        setPosted(true)
+        setPosting(false)
+        return
+      }
+      setDone({ booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates, refusal, note: doneNote })
+      if (skippedDuplicates > 0) {
+        setError(`Napomena: ${skippedDuplicates} od ${validRows.length} stavki je već bilo uvezeno i preskočeno je.`)
+      }
+      if (bad) {
+        setError(bad)
+        setPosting(false)
+        return
       }
 
       setPosted(true)
@@ -2103,9 +2116,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const amount = bankAmountOf(row)
       if (amount === 0) return {}
       if (!lineKeySession.current) lineKeySession.current = crypto.randomUUID()
+      // A file statement's lines keep the bank's number (see below).
+      const lineNumber = (editing.fromFile ? editing.fileNumber : statementNumber) || null
       const { ids, inserted } = await recordStatement(supabase as any, editing.accountId, editing.batchId, [{
         key: `rucno:${lineKeySession.current}:${row.id}`,
-        statementNumber: statementNumber || null,
+        statementNumber: lineNumber,
         date: row.date,
         amount,
       }])
@@ -2114,7 +2129,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         pendingLines.add(lineId)
       } else {
         const { error: lineErr } = await supabase.from('statement_lines')
-          .update({ statement_date: row.date, amount, statement_number: statementNumber || null }).eq('id', lineId)
+          .update({ statement_date: row.date, amount, statement_number: lineNumber }).eq('id', lineId)
         if (lineErr) throw lineErr
       }
       return { statement_line_id: lineId }
@@ -2161,8 +2176,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }
       setRows(prev => prev.map(r => r.id === original.id ? { ...r, tx_id: txId, source, seed, subtype_chosen: true } : r))
     }
-    /** Lines of removed rows the delete did not reach. */
-    let linesKept = 0
+    /**
+     * Lines of removed rows the delete did not reach -- counted from the
+     * removed rows' flag, so a save tried again after a later failure still
+     * says so (by then the row no longer points at its line).
+     */
+    let linesKept = removedRows.filter(r => r.line_kept).length
 
     try {
       // ── Rows dropped from the grid ────────────────────────────────────────
@@ -2186,8 +2205,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           const { data: gone, error: lineErr } = await supabase.from('statement_lines')
             .delete().eq('id', removed.statement_line_id).select('id')
           if (lineErr) throw lineErr
-          if ((gone || []).length === 0) linesKept++
-          setRemovedRows(prev => prev.map(r => r.id === removed.id ? { ...r, statement_line_id: null } : r))
+          const kept = (gone || []).length === 0
+          if (kept) linesKept++
+          setRemovedRows(prev => prev.map(r => r.id === removed.id ? { ...r, statement_line_id: null, line_kept: kept || r.line_kept } : r))
         }
       }
 
@@ -2331,8 +2351,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       for (const invoiceId of Array.from(touchedInvoices)) await refreshInvoiceStatus(invoiceId)
 
       // A new statement number reaches the statement's lines too, so one
-      // statement's lines never carry two numbers (controller's ruling).
-      if (statementNumber !== editing.statementNumber) {
+      // statement's lines never carry two numbers (controller's ruling). Not
+      // a file statement's: its lines keep the bank's number, the one its
+      // cover carries and the bank's check orders them by (final fix wave).
+      if (statementNumber !== editing.statementNumber && !editing.fromFile) {
         const { error: numberErr } = await supabase.from('statement_lines')
           .update({ statement_number: statementNumber || null }).eq('import_batch_id', editing.batchId)
         if (numberErr) throw numberErr
@@ -2375,7 +2397,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           leftBehind = true
         }
       }
-      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}${leftBehind ? LINE_LEFT_BEHIND : ''}`)
+      setError(`Greška: ${err.message}${preBooksAfterFailure(err, preBooks.picks, preBooksIds)}${leftBehind ? LINE_LEFT_BEHIND : ''}`
+        + (linesKept > 0 ? ` ${linesKeptText(linesKept)}` : ''))
     }
     setPosting(false)
   }

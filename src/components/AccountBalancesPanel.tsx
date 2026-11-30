@@ -6,6 +6,7 @@ import { isIsoDate, loadBooksStart, srDate } from '../services/sef/archiveClient
 import { belgradeToday } from '../utils/today'
 import {
   bankSays, currencyTotals, dayBefore, lastStatementText, loadAccountBalances, loadAccountDaily, openingCheck,
+  statementsWithoutAccountText,
   type AccountBalanceRow, type AccountDay, type BankWithoutAccount,
 } from '../services/accountBalances'
 
@@ -256,8 +257,8 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
       )}
 
       {banksWithoutAccounts.length > 0 && (
-        <div style={{ ...s.note, marginTop: '10px' }}>
-          {`Banke sa proknjiženim izvodima bez računa u Podešavanjima: ${banksWithoutAccounts.map(b => b.bank_name).join(', ')}`}
+        <div style={{ ...s.note, marginTop: '10px', color: '#F5A623' }}>
+          {statementsWithoutAccountText(banksWithoutAccounts)}
         </div>
       )}
     </div>

@@ -4,8 +4,10 @@
 // database functions of 20261130150000, which read `statement_lines` only:
 //   * `account_balances(company_ids, on)` — one row per company account;
 //   * `account_daily(account, to)` — the days with lines of one account;
-//   * `statement_banks_without_accounts(company_ids)` — banks with posted
-//     statements and no account in Settings.
+//   * `statement_banks_without_accounts(company_ids)` — per bank, the posted
+//     statements that are in no balance: posted on no company account, so
+//     they carry no statement line (whether or not the bank has an account
+//     now).
 // Nothing here reads `transactions`: the balance is what the statement says,
 // never what the bookkeeping classification says. The browser never loads the
 // statement history; the database sums it.
@@ -39,6 +41,7 @@ export interface AccountBalanceRow {
 
 export interface AccountDay { day: string; statements: string | null; inflow: number; outflow: number; balance: number | null }
 
+/** A bank and how many of its posted statements are in no balance (posted on no account). */
 export interface BankWithoutAccount { bank_id: string; bank_name: string; statements: number }
 
 export interface CurrencyTotal { currency: string; opening: number; inflow: number; outflow: number; balance: number; excluded: number }
@@ -157,4 +160,16 @@ export function lastStatementText(r: AccountBalanceRow): string {
   if (!r.last_statement_date) return '—'
   const d = srDate(r.last_statement_date)
   return r.last_statement_number ? `${r.last_statement_number} · ${d}` : d
+}
+
+/**
+ * The note under the table: the statements posted on no account, per bank,
+ * are in no balance, and what to do about them -- also once the bank has an
+ * account, since posting the file again finds every row already booked and
+ * writes no line (final review I1). *(plan wording)*
+ */
+export function statementsWithoutAccountText(banks: BankWithoutAccount[]): string {
+  const list = banks.map(b => `${b.bank_name} (izvoda: ${b.statements})`).join(', ')
+  return `Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: ${list}. `
+    + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.'
 }

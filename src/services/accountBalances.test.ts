@@ -1,5 +1,6 @@
 import {
   bankSays, currencyTotals, dayBefore, lastStatementText, loadAccountBalances, loadAccountDaily, openingCheck,
+  statementsWithoutAccountText,
   type AccountBalanceRow,
 } from './accountBalances'
 
@@ -106,5 +107,25 @@ describe('reading the functions', () => {
     expect(c.rpc).toHaveBeenCalledWith('account_daily', { p_company_account_id: 'r1', p_to: '2026-11-30' })
     const e = client({ account_daily: { data: null, error: { message: 'permission denied' } } })
     await expect(loadAccountDaily(e, 'r1', '2026-11-30')).rejects.toThrow('permission denied')
+  })
+})
+
+describe('the final review', () => {
+  it('two statements on one date, the earlier without a cover, books right: agrees, no opening difference (M1)', () => {
+    // As account_balances answers it: ours before the first cover counts
+    // statement 1 (−100) and not the cover's own statement 2.
+    const r = row({
+      opening_balance: 100000, balance: 99850,
+      first_cover_opening: 99900, ours_before_first_cover: 99900,
+      last_cover_closing: 99800, ours_at_last_cover: 99800,
+    })
+    expect(bankSays(r)).toBe('✓ slaže se')
+    expect(openingCheck(r)).toBeNull()
+  })
+
+  it('names each bank\'s statements posted on no account (I1)', () => {
+    expect(statementsWithoutAccountText([{ bank_id: 'b2', bank_name: 'Strana banka Primer', statements: 3 }]))
+      .toBe('Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: Strana banka Primer (izvoda: 3). '
+        + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')
   })
 })
