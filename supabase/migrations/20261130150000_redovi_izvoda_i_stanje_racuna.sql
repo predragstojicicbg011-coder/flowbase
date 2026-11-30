@@ -25,6 +25,8 @@
 --                                     that should follow them failed.
 --   `adopt_orphan_statement_row(...)` hands such rows, when the same file is
 --                                     posted again, to the new post.
+--   `check_statement_batch_company(...)` refuses a batch id that already
+--                                     belongs to another company.
 --   `account_balances(...)`, `account_daily(...)`,
 --   `statement_banks_without_accounts(...)`  what the screen reads.
 --   `delete_statement_cascade(text, uuid)`   also removes the lines and the
@@ -79,11 +81,13 @@
 --
 -- The bank's closing balance on the cover is the balance at the end of the
 -- statement's date. Halcom rows carry their own value dates, which may fall
--- before or after it. The check "ours at the end of that date = the bank's
--- closing" (`ours_at_last_cover`) is a sum of lines up to the cover's date, so
--- every line of a Halcom statement is dated with its cover's date -- otherwise
--- a row valued a day later would make a correct statement disagree. Other
--- formats carry no cover and keep each row's own date.
+-- before or after it. The check "ours after that statement = the bank's
+-- closing" (`ours_at_last_cover`) is a sum of lines up to the cover's date and
+-- statement number (another statement of the same date counts when it is
+-- numbered before the cover's, not after -- final fix wave), so every line of
+-- a Halcom statement is dated with its cover's date and carries its number --
+-- otherwise a row valued a day later would make a correct statement disagree.
+-- Other formats carry no cover and keep each row's own date.
 --
 -- ── WHO MAY ───────────────────────────────────────────────────────────────
 --
@@ -286,6 +290,65 @@ create trigger audit_statement_lines
   after insert or delete or update on public.statement_lines
   for each row execute function public.audit_trigger();
 
+-- ── 5a'. A batch belongs to one company (final fix wave) ────────────────
+--
+-- A batch id is chosen by the client. Without this, a poster could write
+-- lines into -- or move an orphan line into -- a batch of another company,
+-- and that company's "Obriši izvod" would then meet a line it cannot see.
+-- Refused when the batch already has a statement record, a line, a cover or
+-- a booking of another company. Definer, because RLS hides another company's
+-- rows from the caller; it answers nothing about them but this refusal.
+-- `record_statement` (invoker) calls it as the caller, so authenticated
+-- holds EXECUTE; it asks the posting bar and the company first.
+
+create or replace function public.check_statement_batch_company(
+  p_batch   uuid,
+  p_company uuid
+)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $fn$
+begin
+  if not coalesce(public.can_write_books(), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Samo finansijski tim može da knjiži izvode. Ništa nije zapisano.';
+  end if;
+
+  if p_batch is null or p_company is null then
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Izvod nije naveden. Ništa nije zapisano.';
+  end if;
+
+  if not coalesce(public.has_company_access(p_company), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Nemate pristup toj firmi.';
+  end if;
+
+  if exists (select 1 from public.import_logs g
+              where g.filing_ref = p_batch::text and g.company_id <> p_company)
+     or exists (select 1 from public.statement_lines l
+                 where l.import_batch_id = p_batch and l.company_id <> p_company)
+     or exists (select 1 from public.statement_bank_balances c
+                 where c.import_batch_id = p_batch and c.company_id <> p_company)
+     or exists (select 1 from public.transactions t
+                 where t.import_batch_id = p_batch and t.company_id <> p_company)
+     or exists (select 1 from public.passthrough p
+                 where p.import_batch_id = p_batch and p.company_id <> p_company) then
+    -- *(plan wording)*
+    raise exception using errcode = 'check_violation',
+      message = 'Ovaj izvod pripada drugoj firmi. Ništa nije zapisano.';
+  end if;
+end $fn$;
+
+comment on function public.check_statement_batch_company(uuid, uuid) is
+  'Refuses (check_violation) a statement batch that already has an import_logs row, statement line, cover or booking of a company other than p_company. Called by record_statement and adopt_orphan_statement_row before they write into a batch. can_write_books() and has_company_access first. SECURITY DEFINER. 20261130150000.';
+
+revoke all on function public.check_statement_batch_company(uuid, uuid) from public, anon;
+grant execute on function public.check_statement_batch_company(uuid, uuid) to authenticated;
+
 -- ── 5a. Taking over the rows of an unfinished post (fix round 2) ────────
 --
 -- A post whose bookings failed and that was never given up
@@ -308,6 +371,14 @@ create trigger audit_statement_lines
 --
 -- A line in a closed month is not moved: the period lock would refuse the
 -- update in English, so the refusal is asked first, in Serbian.
+--
+-- Final fix wave: a row written in the last 15 minutes is never taken over --
+-- its post may still be writing its bookings in another session, and its
+-- batch only looks unfinished. A row deleted between the caller's look-up and
+-- this call is refused as a serialization failure (try again), not answered 0:
+-- the caller would otherwise hand a booking the id of a line that is gone. And
+-- a batch that already belongs to another company is refused
+-- (`check_statement_batch_company`).
 
 create or replace function public.adopt_orphan_statement_row(
   p_kind            text,
@@ -327,6 +398,7 @@ declare
   v_number  text;
   v_date    date;
   v_months  text;
+  v_created timestamptz;
   v_n       int := 0;
   v_more    int := 0;
 begin
@@ -341,13 +413,13 @@ begin
   end if;
 
   if p_kind = 'line' then
-    select l.import_batch_id, l.company_id, l.company_account_id, l.statement_number, l.statement_date
-      into v_old, v_company, v_account, v_number, v_date
+    select l.import_batch_id, l.company_id, l.company_account_id, l.statement_number, l.statement_date, l.created_at
+      into v_old, v_company, v_account, v_number, v_date, v_created
       from public.statement_lines l where l.id = p_id
        for update;
   elsif p_kind = 'cover' then
-    select c.import_batch_id, c.company_id, c.company_account_id, c.statement_number, c.statement_date
-      into v_old, v_company, v_account, v_number, v_date
+    select c.import_batch_id, c.company_id, c.company_account_id, c.statement_number, c.statement_date, c.created_at
+      into v_old, v_company, v_account, v_number, v_date, v_created
       from public.statement_bank_balances c where c.id = p_id
        for update;
   else
@@ -355,13 +427,31 @@ begin
       message = 'Izvod nije naveden. Ništa nije zapisano.';
   end if;
 
-  if v_old is null or v_old = p_import_batch_id then
+  -- Gone since the caller found it: its id must not be handed to a booking.
+  -- *(plan wording)*
+  if v_old is null then
+    raise exception using errcode = 'serialization_failure',
+      message = case when p_kind = 'line'
+                     then 'Red izvoda je istovremeno obrisan; pokušajte ponovo. Ništa nije zapisano.'
+                     else 'Zaglavlje izvoda je istovremeno obrisano; pokušajte ponovo. Ništa nije zapisano.' end;
+  end if;
+
+  if v_old = p_import_batch_id then
     return 0;
   end if;
 
   if not coalesce(public.has_company_access(v_company), false) then
     raise exception using errcode = 'insufficient_privilege',
       message = 'Nemate pristup toj firmi.';
+  end if;
+
+  -- The batch it would pass to is this company's (or nobody's yet).
+  perform public.check_statement_batch_company(p_import_batch_id, v_company);
+
+  -- Written in the last 15 minutes: its post may still be booking in another
+  -- session. Answered where it is.
+  if v_created >= now() - interval '15 minutes' then
+    return 0;
   end if;
 
   -- Recorded or booked: answered where it is.
@@ -423,7 +513,7 @@ begin
 end $fn$;
 
 comment on function public.adopt_orphan_statement_row(text, uuid, uuid) is
-  'Moves a statement line (with its batch''s cover of the same statement) or a cover to p_import_batch_id when its own batch is unfinished: no import_logs row, no live booking of the same company on it. Called by record_statement when a re-post answers an existing row; returns the rows moved. can_write_books() and has_company_access first. SECURITY DEFINER. 20261130150000.';
+  'Moves a statement line (with its batch''s cover of the same statement) or a cover to p_import_batch_id when its own batch is unfinished: no import_logs row, no live booking of the same company on it, and the row is older than 15 minutes (an in-flight post is never taken over). Called by record_statement when a re-post answers an existing row; returns the rows moved. A row gone since the caller found it is a serialization_failure; a target batch of another company is refused. can_write_books() and has_company_access first. SECURITY DEFINER. 20261130150000.';
 
 revoke all on function public.adopt_orphan_statement_row(text, uuid, uuid) from public, anon;
 grant execute on function public.adopt_orphan_statement_row(text, uuid, uuid) to authenticated;
@@ -483,6 +573,9 @@ begin
     raise exception using errcode = 'no_data_found',
       message = 'Račun firme nije pronađen ili nemate pristup toj firmi. Ništa nije zapisano.';
   end if;
+
+  -- A batch that already belongs to another company is refused (final fix wave).
+  perform public.check_statement_batch_company(p_import_batch_id, v_acc_company);
 
   if jsonb_typeof(v_lines) <> 'array' then
     raise exception using errcode = 'invalid_parameter_value',
@@ -696,11 +789,15 @@ as $fn$
        where l.company_account_id = a.id
          and l.statement_date >= bs.d
          and l.statement_date <= p_on
-       order by l.statement_date desc, l.created_at desc, l.id desc
+       order by l.statement_date desc,
+                nullif(regexp_replace(l.statement_number, '\D', '', 'g'), '')::numeric desc nulls last,
+                l.statement_number desc nulls last,
+                l.created_at desc, l.id desc
        limit 1
     ) ls on true
     left join lateral (
-      select c.id, c.statement_number, c.statement_date, c.closing_balance
+      select c.id, c.statement_number, c.statement_date, c.closing_balance,
+             nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric as num
         from public.statement_bank_balances c
        where c.company_account_id = a.id
          and c.statement_date >= bs.d
@@ -711,27 +808,41 @@ as $fn$
        limit 1
     ) lc on true
     left join lateral (
-      select c.id, c.statement_number, c.statement_date, c.opening_balance
+      select c.id, c.statement_number, c.statement_date, c.opening_balance,
+             nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric as num
         from public.statement_bank_balances c
        where c.company_account_id = a.id
          and c.statement_date >= bs.d
          and c.statement_date <= p_on
        order by c.statement_date asc,
-                nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric asc nulls last,
+                nullif(regexp_replace(c.statement_number, '\D', '', 'g'), '')::numeric asc nulls first,
                 c.statement_number asc
        limit 1
     ) fc on true
     -- One pass over the account's lines of the period gives every sum: both
-    -- covers lie inside it.
+    -- covers lie inside it. A cover is compared at its STATEMENT, not at its
+    -- date (final fix wave): our balance at the last cover counts every line
+    -- up to and including that statement, in the order the covers are taken
+    -- (date, then the number's digits, a number without digits first, then
+    -- its text), so a statement posted without a cover on the same date counts
+    -- when it comes before the cover and not when it comes after; our balance
+    -- before the first cover counts the lines strictly before its statement.
     cross join lateral (
-      select coalesce(sum(l.amount) filter (where l.amount > 0), 0) as inflow,
-             coalesce(sum(-l.amount) filter (where l.amount < 0), 0) as outflow,
-             coalesce(sum(l.amount) filter (where l.statement_date <= lc.statement_date), 0) as to_last_cover,
-             coalesce(sum(l.amount) filter (where l.statement_date <= fc.statement_date - 1), 0) as before_first_cover
-        from public.statement_lines l
-       where l.company_account_id = a.id
-         and l.statement_date >= bs.d
-         and l.statement_date <= p_on
+      select coalesce(sum(x.amount) filter (where x.amount > 0), 0) as inflow,
+             coalesce(sum(-x.amount) filter (where x.amount < 0), 0) as outflow,
+             coalesce(sum(x.amount) filter (
+               where (x.statement_date, x.num is not null, coalesce(x.num, 0), x.txt)
+                  <= (lc.statement_date, lc.num is not null, coalesce(lc.num, 0), lc.statement_number)), 0) as to_last_cover,
+             coalesce(sum(x.amount) filter (
+               where (x.statement_date, x.num is not null, coalesce(x.num, 0), x.txt)
+                   < (fc.statement_date, fc.num is not null, coalesce(fc.num, 0), fc.statement_number)), 0) as before_first_cover
+        from (select l.amount, l.statement_date,
+                     nullif(regexp_replace(l.statement_number, '\D', '', 'g'), '')::numeric as num,
+                     coalesce(l.statement_number, '') as txt
+                from public.statement_lines l
+               where l.company_account_id = a.id
+                 and l.statement_date >= bs.d
+                 and l.statement_date <= p_on) x
     ) t
    where bs.d is not null
      and p_on is not null
@@ -739,7 +850,7 @@ as $fn$
 $fn$;
 
 comment on function public.account_balances(uuid[], date) is
-  'One row per visible company account of the given companies (null = every visible company): opening balance, inflow and outflow from books start to p_on, the balance at the end of p_on, the last statement, and the last/first bank cover with our balance at it. From statement_lines only. Empty without books_start() or p_on. Invoker. 20261130150000.';
+  'One row per visible company account of the given companies (null = every visible company): opening balance, inflow and outflow from books start to p_on, the balance at the end of p_on, the last statement, and the last/first bank cover with our balance after / before its statement (statements ordered by date, the number''s digits, then its text). From statement_lines only. Empty without books_start() or p_on. Invoker. 20261130150000.';
 
 revoke all on function public.account_balances(uuid[], date) from public, anon;
 grant execute on function public.account_balances(uuid[], date) to authenticated;
@@ -823,6 +934,14 @@ as $fn$
   )
   -- `import_logs` is readable by every member (baseline), so the company
   -- scope is asked here.
+  --
+  -- Statements, not banks (final fix wave): a statement posted while its bank
+  -- had no account carries no line and stays out of every balance even after
+  -- the account is added (posting the file again finds every row already
+  -- booked and writes no line). So every such statement is counted, whether
+  -- or not its bank has an account now: a record on no account whose batch
+  -- holds no line. A record on an account whose rows were all answered by
+  -- lines of an earlier statement is in the balance and is not counted.
   select b.id, b.name, count(*)::bigint
     from bs
     join public.import_logs g on true
@@ -834,14 +953,17 @@ as $fn$
      and (p_company_ids is null or g.company_id = any (p_company_ids))
      and public.has_company_access(g.company_id)
      and (g.date_to is null or g.date_to >= bs.d)
-     and not exists (select 1 from public.company_bank_accounts a
-                      where a.company_id = g.company_id and a.bank_id = g.bank_id)
+     and g.company_account_id is null
+     and not exists (select 1 from public.statement_lines l
+                      where l.import_batch_id =
+                            case when g.filing_ref ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                                 then g.filing_ref::uuid end)
    group by b.id, b.name
    order by b.name;
 $fn$;
 
 comment on function public.statement_banks_without_accounts(uuid[]) is
-  'Banks with statements posted since books start (import_logs bank_statement/manual_statement) that have no company account in Settings, with how many statements; for the note under "Stanje po računima". Empty without books_start(). Invoker. 20261130150000.';
+  'Per bank, the statements posted since books start (import_logs bank_statement/manual_statement) that are in no balance: posted on no company account and holding no statement line -- whether or not the bank has an account now; for the note under "Stanje po računima". Empty without books_start(). Invoker. 20261130150000.';
 
 revoke all on function public.statement_banks_without_accounts(uuid[]) from public, anon;
 grant execute on function public.statement_banks_without_accounts(uuid[]) to authenticated;
@@ -1565,6 +1687,38 @@ begin
   if (select count(*) from regexp_matches(v_src, 'perform public\.adopt_orphan_statement_row\(''line'', v_id, p_import_batch_id\)', 'g')) <> 2
      or strpos(v_src, 'perform public.adopt_orphan_statement_row(''cover'', v_id, p_import_batch_id)') = 0 then
     raise exception 'public.record_statement does not take over the rows of an unfinished post it answers -- rolling back';
+  end if;
+
+  -- A batch belongs to one company (final fix wave): the check is a definer,
+  -- pinned, closed to public and anon, open to authenticated, the posting bar
+  -- first; record_statement asks it before its first write, and the take-over
+  -- asks it before it moves a row.
+  v_sig := 'public.check_statement_batch_company(uuid, uuid)';
+  select p.prosecdef, p.proconfig, p.prosrc into v_def, v_cfg, v_src from pg_proc p where p.oid = v_sig::regprocedure;
+  if not v_def or not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'::text[]))) then
+    raise exception '% is not security definer pinned to public, pg_temp -- rolling back', v_sig;
+  end if;
+  if (select p.proacl is null from pg_proc p where p.oid = v_sig::regprocedure)
+     or has_function_privilege('public', v_sig, 'EXECUTE')
+     or has_function_privilege('anon', v_sig, 'EXECUTE')
+     or not has_function_privilege('authenticated', v_sig, 'EXECUTE') then
+    raise exception '% must be executable by authenticated and by neither public nor anon -- rolling back', v_sig;
+  end if;
+  if strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') = 0
+     or strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') <> strpos(v_src, 'begin') then
+    raise exception '% does not start with the can_write_books() check -- rolling back', v_sig;
+  end if;
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.record_statement(uuid, uuid, jsonb, jsonb)'::regprocedure;
+  if strpos(v_src, 'perform public.check_statement_batch_company(p_import_batch_id, v_acc_company);') = 0
+     or strpos(v_src, 'perform public.check_statement_batch_company(p_import_batch_id, v_acc_company);')
+        > strpos(v_src, 'insert into public.statement_lines') then
+    raise exception 'public.record_statement does not refuse a batch of another company before it writes -- rolling back';
+  end if;
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.adopt_orphan_statement_row(text, uuid, uuid)'::regprocedure;
+  if strpos(v_src, 'perform public.check_statement_batch_company(p_import_batch_id, v_company);') = 0
+     or strpos(v_src, 'perform public.check_statement_batch_company(p_import_batch_id, v_company);')
+        > strpos(v_src, 'update public.statement_lines') then
+    raise exception 'public.adopt_orphan_statement_row does not refuse a batch of another company before it moves a row -- rolling back';
   end if;
 
   -- Giving up a batch: definer, pinned, closed to public and anon, open to
