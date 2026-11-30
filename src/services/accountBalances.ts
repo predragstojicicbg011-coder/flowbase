@@ -171,5 +171,5 @@ export function lastStatementText(r: AccountBalanceRow): string {
 export function statementsWithoutAccountText(banks: BankWithoutAccount[]): string {
   const list = banks.map(b => `${b.bank_name} (izvoda: ${b.statements})`).join(', ')
   return `Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: ${list}. `
-    + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.'
+    + 'Administrator ili vlasnik ih briše preko „Obriši izvod“, pa se proknjižavaju ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.'
 }

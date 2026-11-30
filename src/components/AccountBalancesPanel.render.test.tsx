@@ -134,7 +134,7 @@ describe('Stanje po računima', () => {
     ]
     await open()
     expect(screen.getByText('Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: Banka Primer (izvoda: 2), Strana banka Primer (izvoda: 1). '
-      + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')).toBeInTheDocument()
+      + 'Administrator ili vlasnik ih briše preko „Obriši izvod“, pa se proknjižavaju ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')).toBeInTheDocument()
   })
 
   it('says nothing of them when every statement is on an account', async () => {

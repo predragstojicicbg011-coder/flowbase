@@ -126,6 +126,6 @@ describe('the final review', () => {
   it('names each bank\'s statements posted on no account (I1)', () => {
     expect(statementsWithoutAccountText([{ bank_id: 'b2', bank_name: 'Strana banka Primer', statements: 3 }]))
       .toBe('Izvodi proknjiženi bez računa firme ne ulaze ni u jedno stanje: Strana banka Primer (izvoda: 3). '
-        + 'Obrišite ih preko „Obriši izvod“ i proknjižite ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')
+        + 'Administrator ili vlasnik ih briše preko „Obriši izvod“, pa se proknjižavaju ponovo kada račun bude u Podešavanjima → Profili firmi → Tekući računi.')
   })
 })

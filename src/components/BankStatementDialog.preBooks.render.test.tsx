@@ -313,7 +313,7 @@ describe('closing one from the statement', () => {
     // The post is taken back as on an account (final review M4): its payment by
     // the statement delete; the booked invoice stays, and is not booked again.
     expect(warning()).toBe('Knjiženje je prekinuto: Stavka 2026-11-12: Faktura UF-77/2026 iz perioda pre 01.11.2026 je dodata u početno stanje kao otvorena faktura, '
-      + 'ali plaćanje nije povezano sa njom: veza nije upisana. Faktura se ne dodaje ponovo; povežite plaćanje sa njom kao sa svakom otvorenom fakturom. Ništa nije sačuvano.')
+      + 'ali plaćanje nije povezano sa njom: veza nije upisana. Faktura ostaje u početnom stanju i ne dodaje se ponovo; kada se izvod ponovo proknjiži, plaćanje povežite sa njom kao sa svakom otvorenom fakturom. Ništa nije sačuvano.')
     expect(rpcs('delete_statement_cascade')).toHaveLength(1)
     expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
 
@@ -439,7 +439,7 @@ describe('fix round 1', () => {
     postIt()
     await waitFor(() => expect(warning()).not.toBe(''))
     expect(warning()).toBe('Knjiženje je prekinuto: Baza je odbila red. Ništa nije sačuvano. Već dodate u početno stanje kao otvorene fakture: UF-77/2026. '
-      + 'Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.')
+      + 'One ostaju i ne dodaju se ponovo; kada se izvod ponovo proknjiži, plaćanja povežite sa njima kao sa svakom otvorenom fakturom.')
     expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
 
     mockState.txFailAt = 0

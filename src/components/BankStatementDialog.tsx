@@ -677,11 +677,16 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
   /** A refusal of linking a pre-books invoice: its own sentence already says it is booked. */
   const preBooksLinkError = (message: string) => Object.assign(new Error(message), { preBooks: true })
-  /** After a later failure: which pre-books invoices this attempt booked, and that a retry reuses them. */
-  const preBooksAfterFailure = (err: any, picks: PreBooksPick[], ids: Record<string, string>): string => {
+  /**
+   * After a later failure: which pre-books invoices this attempt booked, and
+   * that a retry reuses them. `takenBack`: the post took its payments back
+   * (the post path), so they are linked when the statement is posted again.
+   */
+  const preBooksAfterFailure = (err: any, picks: PreBooksPick[], ids: Record<string, string>, takenBack = false): string => {
     if (err?.preBooks) return ''
-    const booked = picks.filter(p => ids[p.rowId]).map(p => p.candidate)
-    return booked.length > 0 ? ` ${PRE_BOOKS_PICK_TEXT.bookedBeforeFailure(preBooksNumbers(booked))}` : ''
+    const booked = preBooksNumbers(picks.filter(p => ids[p.rowId]).map(p => p.candidate))
+    if (booked.length === 0) return ''
+    return ` ${takenBack ? PRE_BOOKS_PICK_TEXT.bookedBeforeTakenBack(booked) : PRE_BOOKS_PICK_TEXT.bookedBeforeFailure(booked)}`
   }
 
   /** The pre-books invoice a row closes, if it closes one. */
@@ -1771,7 +1776,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
               invoice_id: row.linked_invoice_id, transaction_id: newTx.id,
               ...linkAmountsFromOwn(allocOrig, inv),
             })
-            if (linkErr && rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
+            if (linkErr && rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailedTakenBack(rowPreBooks, booksStart as string, linkErr.message)}`)
             if (linkErr) throw new Error(`Stavka ${row.date}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${linkErr.message}`)
 
             // ── The currency difference ──────────────────────────────────
@@ -1882,7 +1887,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       // On an account or not (final review M4): a post on no account that
       // stopped partway is taken back, or recorded so "Obriši izvod" reaches it.
       await failAndRecord(problems => stopped(err?.message || String(err), problems)
-        + preBooksAfterFailure(err, preBooks.picks, preBooksIds))
+        + preBooksAfterFailure(err, preBooks.picks, preBooksIds, true))
       setPosting(false)
       return
     }

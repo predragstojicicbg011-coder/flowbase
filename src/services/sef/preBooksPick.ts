@@ -67,12 +67,25 @@ export const PRE_BOOKS_PICK_TEXT = {
   /** Bookings of this attempt, when a later step of the save failed. */
   bookedBeforeFailure: (numbers: string[]) =>
     `Već dodate u početno stanje kao otvorene fakture: ${numbers.join(', ')}. Ponovnim čuvanjem ne dodaju se ponovo; plaćanje koje je proknjiženo, a nije povezano sa njima, povežite kao sa svakom otvorenom fakturom.`,
+  /**
+   * The statement dialog's post, when its payments were taken back after a
+   * later failure: the invoices stay, the payments come with the statement
+   * posted again. *(plan wording, final fix wave)*
+   */
+  bookedBeforeTakenBack: (numbers: string[]) =>
+    `Već dodate u početno stanje kao otvorene fakture: ${numbers.join(', ')}. One ostaju i ne dodaju se ponovo; kada se izvod ponovo proknjiži, plaćanja povežite sa njima kao sa svakom otvorenom fakturom.`,
   /** A foreign-currency invoice whose own date's rate could not be read: no currency difference is offered. */
   fxUnavailable: (c: Pick<PreBooksCandidate, 'currency'>) =>
     `Faktura je u ${c.currency}, a kurs na dan fakture nije učitan, pa kursna razlika nije predložena: faktura posle čuvanja može ostati delimično plaćena.`,
   /** Booked, but the payment could not be linked to it. */
   linkFailed: (c: Pick<PreBooksCandidate, 'documentNumber'>, booksStart: string, reason: string) =>
     `Faktura ${numberOf(c)} iz perioda pre ${srDate(booksStart)} je dodata u početno stanje kao otvorena faktura, ali plaćanje nije povezano sa njom: ${closed(reason)} Faktura se ne dodaje ponovo; povežite plaćanje sa njom kao sa svakom otvorenom fakturom.`,
+  /**
+   * The statement dialog's post, when the payment was taken back with the
+   * rest of the post after the link failed. *(plan wording, final fix wave)*
+   */
+  linkFailedTakenBack: (c: Pick<PreBooksCandidate, 'documentNumber'>, booksStart: string, reason: string) =>
+    `Faktura ${numberOf(c)} iz perioda pre ${srDate(booksStart)} je dodata u početno stanje kao otvorena faktura, ali plaćanje nije povezano sa njom: ${closed(reason)} Faktura ostaje u početnom stanju i ne dodaje se ponovo; kada se izvod ponovo proknjiži, plaćanje povežite sa njom kao sa svakom otvorenom fakturom.`,
 } as const
 
 /** The numbers of the candidates, each once, for a sentence. */
