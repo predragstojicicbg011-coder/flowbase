@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../supabase'
 import { settingsStyles as s } from '../pages/Settings'
 import { SkeletonRows } from './motion'
@@ -11,7 +11,7 @@ import { fmtNum } from '../utils/formatters'
 import { CompanyAccount, loadCompanyAccounts } from '../services/companyAccounts'
 import {
   parseOpeningInput, openingText, openingLine, saveOpeningBalance, loadOpeningChanges,
-  openingChangeText, accountInUseText, OpeningChange, OPENING_INVALID_TEXT,
+  openingChangeText, accountInUseText, accountCheckFailedText, OpeningChange, OPENING_INVALID_TEXT,
 } from '../services/accountOpening'
 
 // ── 🏦 Tekući računi (Settings → Profili firmi) ─────────────────────────────
@@ -57,6 +57,10 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
   const [changes, setChanges] = useState<Record<string, OpeningChange>>({})
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  /** The last reading of the accounts (or their opening changes) that failed; '' once one succeeds. */
+  const [accountsError, setAccountsError] = useState('')
+  /** Each reading of the accounts takes a number; only the latest one is shown. */
+  const readSeq = useRef(0)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -71,29 +75,43 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
   const [newIsPrimary, setNewIsPrimary] = useState(false)
   const [newBankId, setNewBankId] = useState('')
 
-  /** The accounts, and — for the administrator — the last change of each opening balance. */
+  /**
+   * The accounts, and — for the administrator — the last change of each
+   * opening balance. A reading that fails keeps the rows already on screen and
+   * says why; a reading overtaken by a later one (another company chosen, a
+   * second write) is dropped, so a slow answer never shows the wrong rows.
+   */
   const reloadAccounts = useCallback(async () => {
-    const errors: string[] = []
-    let rows: CompanyAccount[] = []
-    try { rows = await loadCompanyAccounts(supabase, companyId) } catch (e: any) { errors.push(e.message) }
-    setAccounts(rows)
+    const mine = ++readSeq.current
+    const stale = () => readSeq.current !== mine
+    let rows: CompanyAccount[]
+    try { rows = await loadCompanyAccounts(supabase, companyId) } catch (e: any) {
+      if (!stale()) setAccountsError(e.message)
+      return
+    }
+    let latest: Record<string, OpeningChange> | null = {}
+    let error = ''
     if (canEdit) {
-      try { setChanges(await loadOpeningChanges(supabase, rows.map(a => a.id))) } catch (e: any) { errors.push(e.message) }
-    } else setChanges({})
-    return errors
+      try { latest = await loadOpeningChanges(supabase, rows.map(a => a.id)) } catch (e: any) { latest = null; error = e.message }
+    }
+    if (stale()) return
+    setAccounts(rows)
+    if (latest) setChanges(latest)
+    setAccountsError(error)
   }, [companyId, canEdit])
 
   useEffect(() => {
     let live = true
     const load = async () => {
-      setLoading(true); setLoadError(''); setEditingId(null)
-      const [accountErrors, bankRes, startRes] = await Promise.all([
+      setLoading(true); setLoadError(''); setAccountsError(''); setEditingId(null)
+      setAccounts([]); setChanges({})
+      const [, bankRes, startRes] = await Promise.all([
         reloadAccounts(),
         supabase.from('banks').select('id,name').eq('company_id', companyId).order('name'),
         loadBooksStart(supabase as any).then(v => ({ v, e: '' }), (e: any) => ({ v: null, e: e.message as string })),
       ])
       if (!live) return
-      const errors = [...accountErrors]
+      const errors: string[] = []
       if (bankRes.error) errors.push(`Banke nisu učitane: ${bankRes.error.message}`)
       setBanks(bankRes.data || [])
       if (startRes.e) errors.push(startRes.e)
@@ -102,7 +120,9 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
       setLoading(false)
     }
     load()
-    return () => { live = false }
+    // A reading still under way belongs to the company being left.
+    const seq = readSeq
+    return () => { live = false; seq.current++ }
   }, [companyId, reloadAccounts])
 
   const linkBank = async (a: CompanyAccount, bankId: string) => {
@@ -114,7 +134,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
   const addBankAccount = async () => {
     if (!newBankName.trim() || !newAccountNum.trim() || !canEdit) return
     const payload = { company_id: companyId, bank_name: newBankName.trim(), account_number: newAccountNum.trim(), currency: newCurrency, is_primary: newIsPrimary, swift: newSwift || null, iban: newIban || null, bank_id: newBankId || null }
-    if (newIsPrimary) await supabase.from('company_bank_accounts').update({ is_primary: false }).eq('company_id', companyId).eq('currency', newCurrency)
+    if (newIsPrimary && !(await reportWrite('Dodavanje tekućeg računa', supabase.from('company_bank_accounts').update({ is_primary: false }).eq('company_id', companyId).eq('currency', newCurrency)))) return
     if (!(await reportWrite('Dodavanje tekućeg računa', supabase.from('company_bank_accounts').insert(payload)))) return
     await reloadAccounts()
     setNewBankName(''); setNewAccountNum(''); setNewCurrency('RSD'); setNewSwift(''); setNewIban(''); setNewIsPrimary(false); setNewBankId('')
@@ -123,15 +143,19 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
   const deleteBankAccount = async (a: CompanyAccount) => {
     if (!canEdit) return
     // The foreign key of statement_lines is the guard; this asks first so the
-    // refusal comes as a sentence before the question, not after it.
-    const { count } = await supabase.from('statement_lines').select('id', { count: 'exact', head: true }).eq('company_account_id', a.id)
+    // refusal comes as a sentence before the question, not after it. An
+    // account whose lines could not be counted is not deleted at all.
+    const { count, error: countError } = await supabase.from('statement_lines').select('id', { count: 'exact', head: true }).eq('company_account_id', a.id)
+    if (countError) { window.alert(accountCheckFailedText(a.account_number)); return }
     if (count && count > 0) { window.alert(accountInUseText(a.account_number)); return }
     if (!window.confirm('Obrisati ovaj tekući račun?')) return
-    const { error } = await supabase.from('company_bank_accounts').delete().eq('id', a.id)
-    if (error) {
-      window.alert(FK_REFUSAL.has(String(error.code ?? '')) ? accountInUseText(a.account_number) : `Brisanje tekućeg računa nije uspelo: ${error.message}`)
-      return
-    }
+    // runWrite says the failure; the code is kept on the way to tell the
+    // foreign key's refusal from any other.
+    let code = ''
+    const del = supabase.from('company_bank_accounts').delete().eq('id', a.id)
+      .then((r: any) => { code = String(r?.error?.code ?? ''); return r })
+    const { ok, message } = await runWrite('Brisanje tekućeg računa', del)
+    if (!ok) { window.alert(FK_REFUSAL.has(code) ? accountInUseText(a.account_number) : message); return }
     setAccounts(prev => prev.filter(x => x.id !== a.id))
   }
 
@@ -189,7 +213,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
         <div style={s.colTitle}>🏦 Tekući računi</div>
         <span style={s.colCount}>{countOf(accounts.length, 'račun', 'računa', 'računa')}</span>
       </div>
-      {loadError && <div style={{ ...errorText, padding: '10px 16px 0' }}>{loadError}</div>}
+      {(loadError || accountsError) && <div style={{ ...errorText, padding: '10px 16px 0' }}>{[loadError, accountsError].filter(Boolean).join(' ')}</div>}
       {loading
         ? <div style={{ padding: '16px' }}><SkeletonRows rows={3} height={14} gap={12} widths={[80, 60, 70]} /></div>
         : accounts.length === 0

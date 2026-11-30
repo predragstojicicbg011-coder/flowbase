@@ -16,6 +16,14 @@ const mockState = {
   reads: [] as string[],
   writes: [] as { table: string; op: string; payload?: any }[],
   deleteError: null as any,
+  /** A select of this table answers this error message. */
+  failSelect: {} as Record<string, string>,
+  /** An update of this table answers this error message. */
+  failUpdate: {} as Record<string, string>,
+  /** Accounts by company, where a test needs more than one company. */
+  accountsFor: null as Record<string, any[]> | null,
+  /** A company whose accounts answer only once this promise settles. */
+  gate: {} as Record<string, Promise<void>>,
   rpc: jest.fn(),
 }
 
@@ -23,18 +31,28 @@ jest.mock('../supabase', () => {
   const builder = (table: string): any => {
     let op = 'select'
     let payload: any
+    let companyId: string | null = null
     const b: any = {}
-    for (const m of ['select', 'eq', 'neq', 'in', 'is', 'order', 'limit']) b[m] = () => b
+    for (const m of ['select', 'neq', 'in', 'is', 'order', 'limit']) b[m] = () => b
+    b.eq = (col: string, v: any) => { if (col === 'company_id') companyId = v; return b }
     b.insert = (p: any) => { op = 'insert'; payload = p; mockState.writes.push({ table, op, payload: p }); return b }
     b.update = (p: any) => { op = 'update'; payload = p; mockState.writes.push({ table, op, payload: p }); return b }
     b.delete = () => { op = 'delete'; mockState.writes.push({ table, op }); return b }
     b.then = (ok: any, bad: any) => {
+      const rows = table === 'company_bank_accounts' && mockState.accountsFor && companyId
+        ? mockState.accountsFor[companyId] || []
+        : mockState.tables[table] || []
       const result = op === 'delete'
         ? { data: null, error: mockState.deleteError }
         : op === 'select'
-          ? { data: mockState.tables[table] || [], error: null, count: mockState.counts[table] ?? 0 }
-          : { data: null, error: null }
-      return Promise.resolve(result).then(ok, bad)
+          ? (mockState.failSelect[table]
+            ? { data: null, error: { message: mockState.failSelect[table] }, count: null }
+            : { data: rows, error: null, count: mockState.counts[table] ?? 0 })
+          : op === 'update' && mockState.failUpdate[table]
+            ? { data: null, error: { message: mockState.failUpdate[table] } }
+            : { data: null, error: null }
+      const gate = op === 'select' && table === 'company_bank_accounts' && companyId ? mockState.gate[companyId] : undefined
+      return (gate ? gate.then(() => result) : Promise.resolve(result)).then(ok, bad)
     }
     void payload
     return b
@@ -65,6 +83,10 @@ beforeEach(() => {
   mockState.writes.length = 0
   mockState.deleteError = null
   mockState.counts = {}
+  mockState.failSelect = {}
+  mockState.failUpdate = {}
+  mockState.accountsFor = null
+  mockState.gate = {}
   mockState.tables = {
     company_bank_accounts: [A1, A2],
     banks: [{ id: 'b1', name: 'Banka Primer RSD' }, { id: 'b2', name: 'Druga Banka Primer' }],
@@ -224,5 +246,63 @@ describe('the company accounts panel', () => {
       company_id: 'co', bank_name: 'Druga Banka Primer', account_number: '105-0000000000003-33', currency: 'RSD',
       is_primary: false, swift: null, iban: null, bank_id: 'b2',
     } }))
+  })
+  it('keeps the rows on screen and says why when the reading after a write fails', async () => {
+    await showPanel()
+    mockState.failSelect.company_bank_accounts = 'connection reset'
+    fireEvent.change(row('105-0000000000002-22').getByLabelText('Banka iz uvoza'), { target: { value: 'b1' } })
+    expect(await screen.findByText('Računi firme nisu učitani: connection reset')).toBeInTheDocument()
+    expect(screen.getByText('Početno stanje na kraju 31.10.2026: 125.000,50 RSD')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '105-0000000000002-22' })).toBeInTheDocument()
+    expect(screen.queryByText('Još nema tekućih računa. Dodajte prvi ispod.')).not.toBeInTheDocument()
+  })
+
+  it('says why when the accounts cannot be read at all', async () => {
+    mockState.failSelect.company_bank_accounts = 'permission denied'
+    render(<CompanyAccountsPanel companyId="co" canEdit />)
+    expect(await screen.findByText('Računi firme nisu učitani: permission denied')).toBeInTheDocument()
+  })
+
+  it('does not delete an account whose statement lines could not be counted', async () => {
+    await showPanel()
+    mockState.failSelect.statement_lines = 'timeout'
+    fireEvent.click(row('105-0000000000002-22').getByText('Obriši'))
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Nije moguće proveriti da li račun 105-0000000000002-22 ima zapisane redove izvoda, pa nije obrisan. Pokušajte ponovo.'))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(mockState.writes.filter(w => w.op === 'delete')).toEqual([])
+  })
+
+  it('says any other refusal of the delete in the usual words', async () => {
+    mockState.deleteError = { code: '42501', message: 'permission denied for table company_bank_accounts' }
+    await showPanel()
+    fireEvent.click(row('105-0000000000002-22').getByText('Obriši'))
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Brisanje tekućeg računa nije uspelo: permission denied for table company_bank_accounts'))
+    expect(screen.getByRole('group', { name: '105-0000000000002-22' })).toBeInTheDocument()
+  })
+
+  it('adds no primary account when the old primary could not be cleared', async () => {
+    await showPanel()
+    mockState.failUpdate.company_bank_accounts = 'permission denied'
+    const form = within(screen.getByRole('group', { name: 'Dodaj tekući račun' }))
+    fireEvent.change(form.getByLabelText('Naziv banke'), { target: { value: 'Druga Banka Primer' } })
+    fireEvent.change(form.getByLabelText('Broj računa'), { target: { value: '105-0000000000003-33' } })
+    fireEvent.click(form.getByLabelText('Glavni'))
+    fireEvent.click(form.getByText('+ Dodaj račun'))
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Dodavanje tekućeg računa nije uspelo: permission denied'))
+    expect(mockState.writes.filter(w => w.op === 'insert')).toEqual([])
+  })
+
+  it('never shows a slow answer for the company already left', async () => {
+    const A3 = { ...A2, id: 'a3', company_id: 'co2', account_number: '105-0000000000003-33', bank_name: 'Treća Banka Primer' }
+    mockState.accountsFor = { co: [A1, A2], co2: [A3] }
+    let release: () => void = () => {}
+    mockState.gate.co = new Promise<void>(r => { release = r })
+    const { rerender } = render(<CompanyAccountsPanel companyId="co" canEdit />)
+    rerender(<CompanyAccountsPanel companyId="co2" canEdit />)
+    expect(await screen.findByRole('group', { name: '105-0000000000003-33' })).toBeInTheDocument()
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(screen.queryByRole('group', { name: '105-0000000000001-11' })).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '105-0000000000003-33' })).toBeInTheDocument()
   })
 })

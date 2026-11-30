@@ -130,3 +130,8 @@ export function openingChangeText(c: OpeningChange): string {
 export function accountInUseText(accountNumber: string): string {
   return `Račun ${formatAccount(accountNumber)} ima zapisane redove izvoda i ne može da se obriše.`
 }
+
+/** The statement lines of an account could not be counted, so it is not deleted (plan wording). */
+export function accountCheckFailedText(accountNumber: string): string {
+  return `Nije moguće proveriti da li račun ${formatAccount(accountNumber)} ima zapisane redove izvoda, pa nije obrisan. Pokušajte ponovo.`
+}

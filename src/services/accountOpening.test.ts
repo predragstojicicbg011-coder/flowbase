@@ -1,6 +1,6 @@
 import {
   parseOpeningInput, openingText, openingLine, saveOpeningBalance, loadOpeningChanges,
-  openingChangeText, accountInUseText,
+  openingChangeText, accountInUseText, accountCheckFailedText,
 } from './accountOpening'
 import { loadCompanyAccounts, CompanyAccount } from './companyAccounts'
 
@@ -125,5 +125,12 @@ describe('loading', () => {
   it('says when the accounts could not be read', async () => {
     const { client } = recordingClient({ data: null, error: { message: 'permission denied' } })
     await expect(loadCompanyAccounts(client, 'co')).rejects.toThrow('Računi firme nisu učitani: permission denied')
+  })
+})
+
+describe('the account that could not be checked', () => {
+  it('says it was not deleted and what to do', () => {
+    expect(accountCheckFailedText('105-0000000000001-11'))
+      .toBe('Nije moguće proveriti da li račun 105-0000000000001-11 ima zapisane redove izvoda, pa nije obrisan. Pokušajte ponovo.')
   })
 })
