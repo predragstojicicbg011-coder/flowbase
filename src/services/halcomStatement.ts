@@ -12,7 +12,8 @@
 //
 // THE LINE FILE (0-based character offsets, end exclusive):
 //
-//   [0:18]    counterparty account, 18 digits; all zeros on a card payment
+//   [0:18]    counterparty account, 18 digits; all zeros on a card payment,
+//             blank on a fee the bank charges itself (NAKNADA)
 //   [18]      direction: '1' debit (isplata), '2' credit (uplata)
 //   [20:28]   date, dd.mm.yy — the line's own date, which on a card payment
 //             can be earlier than the statement's
@@ -101,7 +102,7 @@ export interface HalcomRow {
   natural_key?: string
 }
 
-const LINE = /^\d{18}[12]\d\d\d\.\d\d\.\d\d/
+const LINE = /^(?:\d{18}| {18})[12]\d\d\d\.\d\d\.\d\d/
 const COVER = /^\d{147}$/
 
 /** The non-empty lines of a text, CRLF or LF, without their line ends. */

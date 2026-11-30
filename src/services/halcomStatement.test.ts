@@ -260,3 +260,40 @@ describe('describeWithoutCover', () => {
     })
   })
 })
+
+// A fee the bank charges itself (NAKNADA) names no counterparty: the export
+// leaves [0:18] blank, not zeros as on a card payment.
+describe('a bank fee line', () => {
+  const fee = halcomLine({
+    account: ' '.repeat(18), direction: '1', date: '26.11.26', paras: 12345,
+    purpose: 'NAKNADA 12345678 AUTO', id: '20261126000001//',
+  })
+
+  it('is a line record, and a file of it alone is a line file', () => {
+    expect(fee).toHaveLength(280)
+    expect(isHalcomLines(fee + '\r\n')).toBe(true)
+  })
+
+  it('is read as a debit with no counterparty account', () => {
+    const [l] = parseHalcomLines(fee)
+    expect(l.direction).toBe('debit')
+    expect(l.paras).toBe(12345)
+    expect(l.date).toBe('26.11.2026')
+    expect(l.counterpartyAccount).toBe('')
+    expect(l.purpose).toBe('NAKNADA 12345678 AUTO')
+  })
+
+  it('agrees with a cover of one debit', () => {
+    const lines = parseHalcomLines(fee)
+    const cover = parseHalcomCover(halcomCover({
+      date: '26112026', opening: 100000, debitCount: 1, debitParas: 12345,
+      creditCount: 0, creditParas: 0, statement: 38,
+    }))!
+    expect(checkHalcomCover(lines, cover).agrees).toBe(true)
+  })
+
+  it('still refuses an account field that is neither 18 digits nor blank', () => {
+    const half = halcomLine({ account: '170000000' + ' '.repeat(9), direction: '1', date: '26.11.26', paras: 1, id: 'x' })
+    expect(isHalcomLines(half)).toBe(false)
+  })
+})
