@@ -633,7 +633,110 @@ begin
   -- Its key is free again on R2: posting the file once more writes a line.
   a := pg_temp.rs_as(G4, format(q, R2, BA, '"a1"', ''));
   assert (split_part(a, '|', 3)::jsonb ->> 'inserted')::int = 2, 'BA posted again: ' || a;
+
+  -- A booking of ANOTHER company on its line does not make a batch posted.
+  a := pg_temp.rs_as(G4, format(q, R2, '5a7f0000-0000-4000-8000-0000000002c7', '"y1"', ''));
+  assert split_part(a, '|', 1) = '00000', 'BY: ' || a;
+  insert into public.transactions (company_id, transaction_date, type, currency, amount, amount_rsd, pl_impact, status, import_batch_id, statement_line_id)
+  values (CO2, '2026-11-12', 'direct', 'RSD', 40, 40, true, 'posted', '5a7f0000-0000-4000-8000-0000000002cf',
+          (select id from public.statement_lines where dedup_key = 'y1'));
+  a := pg_temp.rs_as(G4, format('select public.abandon_statement_batch(%L)::text', '5a7f0000-0000-4000-8000-0000000002c7'));
+  assert a = '00000||2', 'BY with another company''s booking: ' || a;
   raise notice '10 ok';
+end $$;
+
+-- ══ 11. A post again takes over an unfinished post's rows (fix round 2) ════
+
+do $$
+declare
+  G1 constant text := '5a7f0000-0000-4000-8000-0000000002a1';
+  G4 constant text := '5a7f0000-0000-4000-8000-0000000002a4';
+  OA constant uuid := '5a7f0000-0000-4000-8000-0000000002d1';   -- unfinished: lines and cover, no record, no booking
+  OB constant uuid := '5a7f0000-0000-4000-8000-0000000002d2';   -- the same file posted again
+  PA constant uuid := '5a7f0000-0000-4000-8000-0000000002d3';   -- recorded
+  PB constant uuid := '5a7f0000-0000-4000-8000-0000000002d4';
+  QA constant uuid := '5a7f0000-0000-4000-8000-0000000002d5';   -- no record, but a live booking on its line
+  QB constant uuid := '5a7f0000-0000-4000-8000-0000000002d6';
+  OC constant uuid := '5a7f0000-0000-4000-8000-0000000002d7';   -- unfinished, in a month closed since
+  OD constant uuid := '5a7f0000-0000-4000-8000-0000000002d8';
+  CO uuid := current_setting('rs.co')::uuid;
+  BK uuid := current_setting('rs.b1')::uuid;
+  E1 uuid := current_setting('rs.e1')::uuid;
+  q  text;
+  a  text;
+  r  jsonb;
+  r2 jsonb;
+  v_before numeric;
+begin
+  perform pg_temp.rs_claims(G1);
+  select balance into v_before from public.account_balances(array[CO], '2026-11-30') where company_account_id = E1;
+  perform pg_temp.rs_claims(null);
+
+  q := $q$select public.record_statement(%L, %L,
+         '[{"key":"o1","statement_number":"30","date":"2026-11-15","amount":100},
+           {"key":"o2","statement_number":"30","date":"2026-11-15","amount":-40}]',
+         '{"statement_number":"30","date":"2026-11-15","opening":1120,"closing":1180,"debit_total":40,"credit_total":100,"debit_count":1,"credit_count":1}')::text$q$;
+  a := pg_temp.rs_as(G4, format(q, E1, OA));
+  assert split_part(a, '|', 1) = '00000', 'OA: ' || a;
+  r := split_part(a, '|', 3)::jsonb;
+  -- OA's bookings failed and it was never given up; the file is posted again.
+  a := pg_temp.rs_as(G4, format(q, E1, OB));
+  r2 := split_part(a, '|', 3)::jsonb;
+  assert (r2 ->> 'inserted')::int = 0 and r2 -> 'ids' = r -> 'ids', 'OB did not answer OA''s lines: ' || a;
+  assert (select count(*) from public.statement_lines where import_batch_id = OB) = 2
+     and (select count(*) from public.statement_bank_balances where import_batch_id = OB) = 1
+     and not exists (select 1 from public.statement_lines where import_batch_id = OA)
+     and not exists (select 1 from public.statement_bank_balances where import_batch_id = OA),
+    'OB did not take over OA''s lines and cover';
+  insert into public.import_logs (company_id, bank_id, import_type, file_name, row_count, filing_ref)
+  values (CO, BK, 'bank_statement', 'izvod-30.txt', 2, OB::text);
+  -- "Obriši izvod" on OB removes them, and the balance is what it was.
+  a := pg_temp.rs_as(G1, format('select public.delete_statement_cascade(%L)::text', OB));
+  assert split_part(a, '|', 3)::jsonb
+         @> '{"statement_lines_removed":2,"bank_balances_removed":1,"statement_records_removed":1}', 'OB: ' || a;
+  perform pg_temp.rs_claims(G1);
+  assert (select balance from public.account_balances(array[CO], '2026-11-30') where company_account_id = E1) = v_before,
+    'the balance of E1 is not what it was before OA';
+  perform pg_temp.rs_claims(null);
+
+  -- A recorded batch keeps its line.
+  q := $q$select public.record_statement(%L, %L, '[{"key":%s,"statement_number":"31","date":"2026-11-16","amount":7}]')::text$q$;
+  a := pg_temp.rs_as(G4, format(q, E1, PA, '"p1"'));
+  assert split_part(a, '|', 1) = '00000', 'PA: ' || a;
+  insert into public.import_logs (company_id, bank_id, import_type, file_name, row_count, filing_ref)
+  values (CO, BK, 'bank_statement', 'izvod-31.txt', 1, PA::text);
+  a := pg_temp.rs_as(G4, format(q, E1, PB, '"p1"'));
+  assert (split_part(a, '|', 3)::jsonb ->> 'inserted')::int = 0, 'PB: ' || a;
+  assert (select import_batch_id from public.statement_lines where dedup_key = 'p1') = PA, 'PB took over a recorded batch''s line';
+
+  -- A batch with a live booking on its line keeps it.
+  a := pg_temp.rs_as(G4, format(q, E1, QA, '"q1"'));
+  assert split_part(a, '|', 1) = '00000', 'QA: ' || a;
+  insert into public.transactions (company_id, bank_id, transaction_date, type, currency, amount, amount_rsd, pl_impact, status, import_batch_id, statement_line_id)
+  values (CO, BK, '2026-11-16', 'direct', 'EUR', 7, 820, true, 'posted', '5a7f0000-0000-4000-8000-0000000002df',
+          (select id from public.statement_lines where dedup_key = 'q1'));
+  a := pg_temp.rs_as(G4, format(q, E1, QB, '"q1"'));
+  assert (split_part(a, '|', 3)::jsonb ->> 'inserted')::int = 0, 'QB: ' || a;
+  assert (select import_batch_id from public.statement_lines where dedup_key = 'q1') = QA, 'QB took over a booked batch''s line';
+
+  -- An unfinished post in a month closed since: refused in Serbian, nothing moves.
+  q := $q$select public.record_statement(%L, %L, '[{"key":"c9","statement_number":"32","date":"2026-11-17","amount":3}]')::text$q$;
+  a := pg_temp.rs_as(G4, format(q, E1, OC));
+  assert split_part(a, '|', 1) = '00000', 'OC: ' || a;
+  insert into public.closed_periods (company_id, period) values (CO, '2026-11-01');
+  a := pg_temp.rs_as(G4, format(q, E1, OD));
+  assert a = '23514|Ništa nije zapisano: izvod ponovo knjiži redove nedovršenog knjiženja iz zaključanog perioda 2026-11 — '
+          || 'otključajte 2026-11 u Podešavanjima → Zaključani periodi, pa ponovo proknjižite izvod.|', 'OD closed: ' || a;
+  assert (select import_batch_id from public.statement_lines where dedup_key = 'c9') = OC, 'OD moved a line of a closed month';
+  delete from public.closed_periods where company_id = CO and period = '2026-11-01';
+
+  -- Called directly: the posting bar.
+  assert pg_temp.rs_as('5a7f0000-0000-4000-8000-0000000002a3',
+           format('select public.adopt_orphan_statement_row(''line'', %L, %L)::text',
+                  (select id from public.statement_lines where dedup_key = 'c9'), OD))
+       = '42501|Samo finansijski tim može da knjiži izvode. Ništa nije zapisano.|', 'the manager moved a line';
+  assert not has_function_privilege('anon', 'public.adopt_orphan_statement_row(text, uuid, uuid)', 'execute'), 'anon may move a line';
+  raise notice '11 ok';
 end $$;
 
 do $$ begin raise notice 'ALL TESTS PASSED'; end $$;

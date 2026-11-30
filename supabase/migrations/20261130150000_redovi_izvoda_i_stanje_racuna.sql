@@ -23,6 +23,8 @@
 --   `record_statement(...)`           writes a statement's lines and cover.
 --   `abandon_statement_batch(uuid)`   removes them again when the bookings
 --                                     that should follow them failed.
+--   `adopt_orphan_statement_row(...)` hands such rows, when the same file is
+--                                     posted again, to the new post.
 --   `account_balances(...)`, `account_daily(...)`,
 --   `statement_banks_without_accounts(...)`  what the screen reads.
 --   `delete_statement_cascade(text, uuid)`   also removes the lines and the
@@ -284,6 +286,148 @@ create trigger audit_statement_lines
   after insert or delete or update on public.statement_lines
   for each row execute function public.audit_trigger();
 
+-- ── 5a. Taking over the rows of an unfinished post (fix round 2) ────────
+--
+-- A post whose bookings failed and that was never given up
+-- (`abandon_statement_batch`) leaves lines in a batch that has no statement
+-- record. When the same file is posted again, `record_statement` answers
+-- those lines by key -- and if they stayed in the old batch, "Obriši izvod" on
+-- the new statement would not remove them and nothing could. So a line (or a
+-- cover) that a new post answers passes to the new batch when its own batch
+-- is unfinished: no `import_logs` row names it and no live booking of the same
+-- company belongs to it or points at one of its lines. A line of a recorded
+-- or booked batch is answered where it is, as before.
+--
+-- Definer, because moving a row's batch is a write no caller holds (no UPDATE
+-- on `statement_lines.import_batch_id`, none at all on the covers).
+-- `record_statement` stays invoker and calls this AS THE CALLER, so the caller
+-- needs EXECUTE: it is granted to authenticated. That opens nothing a poster
+-- could not do anyway: it asks `can_write_books()` and the row's company
+-- first, and moves only a row of an unfinished batch to a batch the caller
+-- names -- which is what posting the file again does.
+--
+-- A line in a closed month is not moved: the period lock would refuse the
+-- update in English, so the refusal is asked first, in Serbian.
+
+create or replace function public.adopt_orphan_statement_row(
+  p_kind            text,
+  p_id              uuid,
+  p_import_batch_id uuid
+)
+returns int
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_old     uuid;
+  v_company uuid;
+  v_account uuid;
+  v_number  text;
+  v_date    date;
+  v_months  text;
+  v_n       int := 0;
+  v_more    int := 0;
+begin
+  if not coalesce(public.can_write_books(), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Samo finansijski tim može da knjiži izvode. Ništa nije zapisano.';
+  end if;
+
+  if p_import_batch_id is null or p_id is null then
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Izvod nije naveden. Ništa nije zapisano.';
+  end if;
+
+  if p_kind = 'line' then
+    select l.import_batch_id, l.company_id, l.company_account_id, l.statement_number, l.statement_date
+      into v_old, v_company, v_account, v_number, v_date
+      from public.statement_lines l where l.id = p_id
+       for update;
+  elsif p_kind = 'cover' then
+    select c.import_batch_id, c.company_id, c.company_account_id, c.statement_number, c.statement_date
+      into v_old, v_company, v_account, v_number, v_date
+      from public.statement_bank_balances c where c.id = p_id
+       for update;
+  else
+    raise exception using errcode = 'invalid_parameter_value',
+      message = 'Izvod nije naveden. Ništa nije zapisano.';
+  end if;
+
+  if v_old is null or v_old = p_import_batch_id then
+    return 0;
+  end if;
+
+  if not coalesce(public.has_company_access(v_company), false) then
+    raise exception using errcode = 'insufficient_privilege',
+      message = 'Nemate pristup toj firmi.';
+  end if;
+
+  -- Recorded or booked: answered where it is.
+  if exists (select 1 from public.import_logs g where g.filing_ref = v_old::text)
+     or exists (select 1 from public.transactions t
+                 where t.deleted_at is null
+                   and t.company_id = v_company
+                   and (t.import_batch_id = v_old
+                        or t.statement_line_id in (select l.id from public.statement_lines l
+                                                    where l.import_batch_id = v_old)))
+     or exists (select 1 from public.passthrough p
+                 where p.deleted_at is null
+                   and p.company_id = v_company
+                   and (p.import_batch_id = v_old
+                        or p.statement_line_id in (select l.id from public.statement_lines l
+                                                    where l.import_batch_id = v_old))) then
+    return 0;
+  end if;
+
+  -- The month of what moves: the row, and for a line, its batch's cover of
+  -- the same statement.
+  select string_agg(distinct to_char(d.dt, 'YYYY-MM'), ', ' order by to_char(d.dt, 'YYYY-MM'))
+    into v_months
+    from (select v_date as dt
+          union all
+          select c.statement_date from public.statement_bank_balances c
+           where p_kind = 'line' and v_number is not null
+             and c.import_batch_id = v_old and c.company_account_id = v_account
+             and c.statement_number = v_number) d
+    join public.closed_periods cp
+      on cp.company_id = v_company
+     and cp.period = date_trunc('month', d.dt)::date
+   where coalesce((select f.enabled from public.feature_flags f
+                    where f.name = 'period_lock'), true);
+  if v_months is not null then
+    -- *(plan wording)*
+    raise exception
+      'Ništa nije zapisano: izvod ponovo knjiži redove nedovršenog knjiženja iz zaključanog perioda % — otključajte % u Podešavanjima → Zaključani periodi, pa ponovo proknjižite izvod.',
+      v_months, v_months
+      using errcode = 'check_violation';
+  end if;
+
+  if p_kind = 'line' then
+    update public.statement_lines set import_batch_id = p_import_batch_id where id = p_id;
+    get diagnostics v_n = row_count;
+    if v_number is not null then
+      update public.statement_bank_balances c
+         set import_batch_id = p_import_batch_id
+       where c.import_batch_id = v_old and c.company_account_id = v_account
+         and c.statement_number = v_number;
+      get diagnostics v_more = row_count;
+    end if;
+  else
+    update public.statement_bank_balances set import_batch_id = p_import_batch_id where id = p_id;
+    get diagnostics v_n = row_count;
+  end if;
+
+  return v_n + v_more;
+end $fn$;
+
+comment on function public.adopt_orphan_statement_row(text, uuid, uuid) is
+  'Moves a statement line (with its batch''s cover of the same statement) or a cover to p_import_batch_id when its own batch is unfinished: no import_logs row, no live booking of the same company on it. Called by record_statement when a re-post answers an existing row; returns the rows moved. can_write_books() and has_company_access first. SECURITY DEFINER. 20261130150000.';
+
+revoke all on function public.adopt_orphan_statement_row(text, uuid, uuid) from public, anon;
+grant execute on function public.adopt_orphan_statement_row(text, uuid, uuid) to authenticated;
+
 -- ── 5. Writing a statement's lines and cover ─────────────────────────────
 
 create or replace function public.record_statement(
@@ -403,7 +547,19 @@ begin
         select l.id into v_id
           from public.statement_lines l
          where l.company_account_id = v_acc_id and l.dedup_key = v_key;
+        if v_id is null then
+          -- Written and gone again before this call could read it.
+          -- *(plan wording)*
+          raise exception using errcode = 'serialization_failure',
+            message = format('Red izvoda %s je istovremeno upisan i obrisan; pokušajte ponovo. Ništa nije zapisano.', v_n);
+        end if;
+        perform public.adopt_orphan_statement_row('line', v_id, p_import_batch_id);
       end if;
+    else
+      -- The line of an unfinished post (its batch has no statement record and
+      -- no booking) is taken over by this one, so "Obriši izvod" on this
+      -- statement removes it (ruling of fix round 2).
+      perform public.adopt_orphan_statement_row('line', v_id, p_import_batch_id);
     end if;
 
     v_ids := v_ids || v_id;
@@ -440,11 +596,15 @@ begin
     end if;
 
     -- A cover already written is not inserted again, for the same reason as
-    -- a line.
-    if not exists (select 1 from public.statement_bank_balances c
-                    where c.company_account_id = v_acc_id
-                      and c.statement_date = c_date
-                      and c.statement_number = c_number) then
+    -- a line, and is taken over from an unfinished post as a line is.
+    select c.id into v_id
+      from public.statement_bank_balances c
+     where c.company_account_id = v_acc_id
+       and c.statement_date = c_date
+       and c.statement_number = c_number;
+    if v_id is not null then
+      perform public.adopt_orphan_statement_row('cover', v_id, p_import_batch_id);
+    else
       insert into public.statement_bank_balances
         (company_id, company_account_id, import_batch_id, statement_number, statement_date,
          opening_balance, closing_balance, debit_total, credit_total, debit_count, credit_count)
@@ -1018,17 +1178,21 @@ begin
 
   perform 1 from public.statement_lines l where l.import_batch_id = p_batch for update;
 
+  -- A booking of another company on one of its lines (a foreign key reads past
+  -- RLS) does not make the batch posted.
   if exists (select 1 from public.import_logs g where g.filing_ref = p_batch::text)
      or exists (select 1 from public.transactions t
                  where t.deleted_at is null
                    and (t.import_batch_id = p_batch
                         or t.statement_line_id in (select l.id from public.statement_lines l
-                                                    where l.import_batch_id = p_batch)))
+                                                    where l.import_batch_id = p_batch
+                                                      and l.company_id = t.company_id)))
      or exists (select 1 from public.passthrough p
                  where p.deleted_at is null
                    and (p.import_batch_id = p_batch
                         or p.statement_line_id in (select l.id from public.statement_lines l
-                                                    where l.import_batch_id = p_batch))) then
+                                                    where l.import_batch_id = p_batch
+                                                      and l.company_id = p.company_id))) then
     raise exception using errcode = 'check_violation',
       message = 'Izvod je već proknjižen; briše se preko „Obriši izvod“. Ništa nije obrisano.';
   end if;
@@ -1373,6 +1537,34 @@ begin
   select p.prosrc into v_src from pg_proc p where p.oid = 'public.delete_statement_cascade(text, uuid)'::regprocedure;
   if (select count(*) from regexp_matches(v_src, 'and [tp]\.company_id = l\.company_id', 'g')) <> 2 then
     raise exception 'public.delete_statement_cascade may pass a line to a booking of another company -- rolling back';
+  end if;
+
+  -- Taking over an unfinished post's rows: definer, pinned, closed to public
+  -- and anon, open to authenticated (record_statement calls it as the
+  -- caller), the posting bar first; and record_statement calls it for a line
+  -- it answers and for a cover it answers.
+  v_sig := 'public.adopt_orphan_statement_row(text, uuid, uuid)';
+  select p.prosecdef, p.proconfig, p.prosrc into v_def, v_cfg, v_src from pg_proc p where p.oid = v_sig::regprocedure;
+  if not v_def or not ('search_path=public, pg_temp' = any (coalesce(v_cfg, '{}'::text[]))) then
+    raise exception '% is not security definer pinned to public, pg_temp -- rolling back', v_sig;
+  end if;
+  if (select p.proacl is null from pg_proc p where p.oid = v_sig::regprocedure)
+     or has_function_privilege('public', v_sig, 'EXECUTE')
+     or has_function_privilege('anon', v_sig, 'EXECUTE')
+     or not has_function_privilege('authenticated', v_sig, 'EXECUTE') then
+    raise exception '% must be executable by authenticated and by neither public nor anon -- rolling back', v_sig;
+  end if;
+  if strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') = 0
+     or strpos(v_src, E'begin\n  if not coalesce(public.can_write_books(), false) then') <> strpos(v_src, 'begin') then
+    raise exception '% does not start with the can_write_books() check -- rolling back', v_sig;
+  end if;
+  if strpos(v_src, 'from public.import_logs g where g.filing_ref = v_old::text') = 0 then
+    raise exception '% does not leave a recorded batch''s rows where they are -- rolling back', v_sig;
+  end if;
+  select p.prosrc into v_src from pg_proc p where p.oid = 'public.record_statement(uuid, uuid, jsonb, jsonb)'::regprocedure;
+  if (select count(*) from regexp_matches(v_src, 'perform public\.adopt_orphan_statement_row\(''line'', v_id, p_import_batch_id\)', 'g')) <> 2
+     or strpos(v_src, 'perform public.adopt_orphan_statement_row(''cover'', v_id, p_import_batch_id)') = 0 then
+    raise exception 'public.record_statement does not take over the rows of an unfinished post it answers -- rolling back';
   end if;
 
   -- Giving up a batch: definer, pinned, closed to public and anon, open to
