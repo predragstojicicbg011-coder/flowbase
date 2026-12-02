@@ -297,3 +297,35 @@ describe('a bank fee line', () => {
     expect(isHalcomLines(half)).toBe(false)
   })
 })
+
+// The bank's id is NOT always unique per line: the month-end fees (e-banking
+// commission and account maintenance) came on one statement as two lines
+// under the same id. One key for both made the second "already imported"
+// the moment the first was booked, and it was never posted.
+describe('two lines under one bank id', () => {
+  const feeLine = (paras: number, purpose: string) => halcomLine({
+    account: ' '.repeat(18), direction: '1', date: '30.11.26', paras, purpose, id: '20261130000001//',
+  })
+  const text = [feeLine(90000, 'PROVIZIJA'), feeLine(45000, 'ODRZAVANJE RACUNA')].join('\r\n')
+  const rows = halcomRows(parseHalcomLines(text), '39')
+
+  it('gives each its own key', () => {
+    expect(rows).toHaveLength(2)
+    expect(new Set(rows.map(r => r.natural_key)).size).toBe(2)
+  })
+
+  it('keeps the plain key on the first, so a line already booked under it is still found', () => {
+    expect(rows[0].natural_key).toBe('halcom:20261130000001//')
+    expect(rows[1].natural_key).toBe('halcom:20261130000001//#2')
+  })
+
+  it('gives the same keys when the same file is read again', () => {
+    expect(halcomRows(parseHalcomLines(text), '39').map(r => r.natural_key))
+      .toEqual(rows.map(r => r.natural_key))
+  })
+
+  it('leaves an id that appears once as it was', () => {
+    expect(halcomRows(parseHalcomLines(CRLF), '41').map(r => r.natural_key))
+      .toEqual(['halcom:9100000000000001', 'halcom:9100000000000002', 'halcom:9100000000000003'])
+  })
+})

@@ -26,7 +26,8 @@
 //   [135:137] credit-side model, [137:159] credit-side reference
 //   [159:195] purpose
 //   [205:240] counterparty name
-//   [240:]    the bank's transaction id, unique per line
+//   [240:]    the bank's transaction id; nearly always one per line, but the
+//             month-end fees came as two lines under one (see halcomRows)
 //
 // THE COVER FILE (one line of 147 digits):
 //
@@ -66,7 +67,7 @@ export interface HalcomLine {
   model: string
   reference: string
   ownAccount: string
-  /** The bank's own id of the line, unique: what makes a re-import a duplicate. */
+  /** The bank's own id of the line: what makes a re-import a duplicate. Not always unique (see halcomRows). */
   transactionId: string
 }
 
@@ -219,8 +220,22 @@ export function halcomStatementNumber(lineFileName: string, cover: HalcomCover |
   return statementNumberFromFileName(lineFileName) || cover?.statementNumber || ''
 }
 
-/** The lines as the import's rows. */
+/**
+ * The lines as the import's rows.
+ *
+ * A line's key is the bank's id of it — but the bank does not always give
+ * each line its own: the month-end fees came as two lines under one id. The
+ * first line with an id keeps the plain key, so a line already booked under
+ * it is still recognised; the second gets `#2`, the third `#3`. The file's
+ * order is the bank's, so the same file always gets the same keys.
+ */
 export function halcomRows(lines: HalcomLine[], statementNumber: string): HalcomRow[] {
+  const seen = new Map<string, number>()
+  const keyOf = (id: string): string => {
+    const n = (seen.get(id) ?? 0) + 1
+    seen.set(id, n)
+    return n === 1 ? `halcom:${id}` : `halcom:${id}#${n}`
+  }
   return lines.map((l, index) => ({
     id: `row_${index}`,
     source_format: 'halcom',
@@ -234,7 +249,7 @@ export function halcomRows(lines: HalcomLine[], statementNumber: string): Halcom
     reference_number: l.reference,
     model: l.model,
     account_number: l.counterpartyAccount,
-    ...(l.transactionId ? { natural_key: `halcom:${l.transactionId}` } : {}),
+    ...(l.transactionId ? { natural_key: keyOf(l.transactionId) } : {}),
   }))
 }
 
