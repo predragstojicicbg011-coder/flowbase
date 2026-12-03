@@ -76,10 +76,43 @@ describe('nov partner sa reda izvoda', () => {
     await waitFor(() => expect(mockState.inserted.filter(i => i.table === 'partner_accounts')).toHaveLength(2))
     expect(mockState.inserted[0]).toMatchObject({ table: 'partners', payload: { name: 'PRIMER TRGOVINA DOO NOVI SAD', tax_id: '100000001', registration_number: '12345678' } })
     expect(mockState.inserted.filter(i => i.table === 'partner_accounts').map(i => i.payload)).toEqual([
-      { partner_id: 'p-new', account_number: A1, bank_name: 'Primer banka A', currency: 'RSD', is_primary: true },
-      { partner_id: 'p-new', account_number: A2, bank_name: 'Primer banka B', currency: 'RSD', is_primary: false },
+      { partner_id: 'p-new', account_number: A1, bank_name: 'Primer banka A', currency: 'RSD', is_dedicated: false, is_primary: true },
+      { partner_id: 'p-new', account_number: A2, bank_name: 'Primer banka B', currency: 'RSD', is_dedicated: false, is_primary: false },
     ])
     await waitFor(() => expect(onSaved).toHaveBeenCalled(), { timeout: 2500 })
+  })
+
+  it('pri čuvanju novog partnera namenski račun iz registra, ma gde bio, nije glavni; glavni je prvi običan', async () => {
+    mockState.answer = { data: { ...FOUND.data, accounts: [
+      { account: A2, bankName: 'Primer banka B', opened: '2026-02-03', dedicated: true },
+      { account: A1, bankName: 'Primer banka A', opened: '2003-07-29', dedicated: false },
+    ] }, error: null }
+    render(<PartnerDialog initialName="PRIMER TRG" initialAccountNumber="" lookupByAccount={false} onClose={() => {}} onSaved={() => {}} />)
+    // bez računa sa reda registar se traži po matičnom broju
+    fireEvent.change(screen.getByPlaceholderText('Matični broj (8 cifara)…'), { target: { value: '12345678' } })
+    fireEvent.click(screen.getByText(/Pretraži NBS/))
+    await screen.findByText('Računi iz NBS (2) — dodaju se pri čuvanju')
+    fireEvent.click(screen.getByText(/Sačuvaj partnera/))
+    await waitFor(() => expect(mockState.inserted.filter(i => i.table === 'partner_accounts')).toHaveLength(2))
+    expect(mockState.inserted.filter(i => i.table === 'partner_accounts').map(i => [i.payload.account_number, i.payload.is_dedicated, i.payload.is_primary])).toEqual([
+      [A2, true, false],
+      [A1, false, true],
+    ])
+  })
+
+  it('račun sa reda koji registar vodi kao namenski nije glavni; glavni je prvi običan iz registra', async () => {
+    mockState.answer = { data: { ...FOUND.data, accounts: [
+      { account: A1, bankName: 'Primer banka A', opened: '2003-07-29', dedicated: true },
+      { account: A2, bankName: 'Primer banka B', opened: '2026-02-03', dedicated: false },
+    ] }, error: null }
+    render(<PartnerDialog initialName="PRIMER TRG" initialAccountNumber="160-123401-25" lookupByAccount onClose={() => {}} onSaved={() => {}} />)
+    await screen.findByDisplayValue('PRIMER TRGOVINA DOO NOVI SAD')
+    fireEvent.click(screen.getByText(/Sačuvaj partnera/))
+    await waitFor(() => expect(mockState.inserted.filter(i => i.table === 'partner_accounts')).toHaveLength(2))
+    expect(mockState.inserted.filter(i => i.table === 'partner_accounts').map(i => [i.payload.account_number, i.payload.is_dedicated, i.payload.is_primary])).toEqual([
+      [A1, true, false],
+      [A2, false, true],
+    ])
   })
 
   it('račun koga registar nema ostavlja formu kakva je, sa obaveštenjem', async () => {

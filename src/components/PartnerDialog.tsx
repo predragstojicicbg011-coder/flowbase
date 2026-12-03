@@ -4,8 +4,11 @@ import { DIALOG } from './dialogTheme'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { DOCUMENT_CURRENCIES } from '../services/bookAmounts'
 import { formatAccount } from '../services/bankCodes'
-import { sameAccountNumber } from '../services/partnerAccountChoice'
-import { functionErrorMessage } from '../services/registerAccounts'
+import { sameAccountNumber, isDedicated, becomesPrimary } from '../services/partnerAccountChoice'
+import { functionErrorMessage, accountsToMarkDedicated } from '../services/registerAccounts'
+
+const DEDICATED_LABEL = 'Namenski'
+const DEDICATED_EXPLANATION = 'Namenski račun (ne podleže blokadi) ne nudi se za plaćanje i ne može biti glavni.'
 
 interface Props {
   partner?: any
@@ -127,7 +130,10 @@ function NbsMergeDialog({ existingPartner, existingAccounts, nbsResult, onConfir
                           {selectedAccounts[acc.account] && <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="#060E1A" strokeWidth="1.5" strokeLinecap="round"/></svg>}
                         </div>
                         <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6', fontFamily: 'monospace' }}>{acc.account}</div>
+                          <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6', fontFamily: 'monospace' }}>
+                            {acc.account}
+                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ marginLeft: '8px', fontSize: '10px', fontFamily: 'inherit', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.08)', color: '#7A9BB8' }}>namenski</span>}
+                          </div>
                           {acc.bankName && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>{acc.bankName}</div>}
                         </div>
                         <div style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>Novi</div>
@@ -166,6 +172,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
   const [success, setSuccess] = useState(false)
   const [activeTab, setActiveTab] = useState<'info' | 'accounts'>('info')
   const [saveError, setSaveError] = useState('')
+  const [accountError, setAccountError] = useState('')
 
   const [name, setName] = useState(partner?.name || initialName)
   const [type, setType] = useState(partner?.type || 'vendor')
@@ -262,6 +269,20 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
     return null
   }
 
+  // The register calls an account dedicated: the card follows. Only ever adds
+  // the mark (accountsToMarkDedicated), and says so when the database refuses.
+  const markDedicatedFromRegister = async (fromRegister: any) => {
+    const pid = savedPartnerId || partner?.id
+    if (!pid || !Array.isArray(fromRegister)) return
+    const ids = accountsToMarkDedicated(accounts, fromRegister)
+    if (ids.length === 0) return
+    for (const id of ids) {
+      const { error } = await supabase.from('partner_accounts').update({ is_dedicated: true }).eq('id', id)
+      if (error) { setAccountError(error.message); return }
+    }
+    fetchAccounts(pid)
+  }
+
   const runLookup = async (body: { mb: string } | { account: string }) => {
     setNbsLoading(true); setNbsError(''); setNbsInfo(''); setNbsResult(null)
     try {
@@ -275,6 +296,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
         // If editing existing partner — show merge dialog instead of auto-applying
         if (partner?.id || savedPartnerId) {
           setShowNbsMerge(true)
+          await markDedicatedFromRegister(data.accounts)
         } else {
           // New partner — auto-apply all fields
           if (data.name) setName(data.name)
@@ -332,27 +354,31 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
 
     // Add selected new accounts immediately if we have a partner ID
     if (pid && accountsToAdd.length > 0) {
+      let ordinary = accounts.filter(a => !isDedicated(a)).length
       for (const accNum of accountsToAdd) {
         const nbsAcc = nbsResult.accounts?.find((a: any) => a.account === accNum)
-        const isPrimary = accounts.length === 0
+        const dedicated = nbsAcc?.dedicated === true
+        const isPrimary = becomesPrimary(ordinary, dedicated)
+        if (!dedicated) ordinary++
         await supabase.from('partner_accounts').insert({
           partner_id: pid, account_number: accNum,
-          bank_name: nbsAcc?.bankName || null, currency: 'RSD', is_primary: isPrimary,
+          bank_name: nbsAcc?.bankName || null, currency: 'RSD',
+          is_dedicated: dedicated, is_primary: isPrimary,
         })
       }
       fetchAccounts(pid)
     }
   }
 
-  const applyNbsAccount = async (accNumber: string, bankName?: string) => {
+  const applyNbsAccount = async (accNumber: string, bankName?: string, dedicated: boolean = false) => {
     const pid = savedPartnerId || partner?.id
     if (!pid || !accNumber) return
     const exists = accounts.find(a => a.account_number === accNumber)
     if (exists) return
-    const isPrimary = accounts.length === 0
+    const isPrimary = becomesPrimary(accounts.filter(a => !isDedicated(a)).length, dedicated)
     await supabase.from('partner_accounts').insert({
       partner_id: pid, account_number: accNumber, currency: 'RSD',
-      is_primary: isPrimary, bank_name: bankName || null,
+      is_dedicated: dedicated, is_primary: isPrimary, bank_name: bankName || null,
     })
     fetchAccounts(pid)
   }
@@ -360,8 +386,22 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
   const setPrimary = async (accountId: string) => {
     const pid = savedPartnerId || partner?.id
     if (!pid) return
-    await supabase.from('partner_accounts').update({ is_primary: false }).eq('partner_id', pid)
-    await supabase.from('partner_accounts').update({ is_primary: true }).eq('id', accountId)
+    setAccountError('')
+    // The target first: the database refuses a dedicated account, and then the
+    // partner's present primary must still be the primary.
+    const { error } = await supabase.from('partner_accounts').update({ is_primary: true }).eq('id', accountId)
+    if (error) { setAccountError(error.message); return }
+    const { error: clearError } = await supabase.from('partner_accounts').update({ is_primary: false }).eq('partner_id', pid).neq('id', accountId)
+    if (clearError) setAccountError(clearError.message)
+    fetchAccounts(pid)
+  }
+
+  const toggleDedicated = async (acc: any) => {
+    const pid = savedPartnerId || partner?.id
+    if (!pid) return
+    setAccountError('')
+    const { error } = await supabase.from('partner_accounts').update({ is_dedicated: !isDedicated(acc) }).eq('id', acc.id)
+    if (error) setAccountError(error.message)
     fetchAccounts(pid)
   }
 
@@ -375,11 +415,11 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
     const pid = savedPartnerId || partner?.id
     if (!newAccNum.trim() || !pid) return
     setAddingAccount(true)
-    const isPrimary = accounts.length === 0
+    const isPrimary = becomesPrimary(accounts.filter(a => !isDedicated(a)).length, false)
     const { data: newAcc, error } = await supabase.from('partner_accounts').insert({
       partner_id: pid, account_number: newAccNum.trim(),
       bank_name: newBankName.trim() || null, currency: newCurrency,
-      model: newModel.trim() || null, is_primary: isPrimary,
+      model: newModel.trim() || null, is_dedicated: false, is_primary: isPrimary,
     }).select().single()
     if (newAcc) {
       setNewAccNum(''); setNewBankName(''); setNewModel(''); setNewCurrency('RSD')
@@ -422,25 +462,29 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
       setSavedPartnerId(newP.id)
 
       // Save all accounts: initialAccountNumber + NBS accounts
-      const accountsToSave: { account_number: string; bank_name: string | null; is_primary: boolean }[] = []
+      const accountsToSave: { account_number: string; bank_name: string | null; is_dedicated: boolean; is_primary: boolean }[] = []
+      const ordinarySaved = () => accountsToSave.filter(a => !a.is_dedicated).length
 
       if (initialAccountNumber.trim()) {
         // The same account in the register is written 3-13-2 and names its
         // bank: saved in that form, still the primary, and not twice.
         const inRegister = (nbsResult?.accounts || []).find((acc: { account: string }) => sameAccountNumber(acc.account, initialAccountNumber))
+        const initialDedicated = inRegister?.dedicated === true
         accountsToSave.push(inRegister
-          ? { account_number: inRegister.account, bank_name: inRegister.bankName || null, is_primary: true }
-          : { account_number: initialAccountNumber.trim(), bank_name: null, is_primary: true })
+          ? { account_number: inRegister.account, bank_name: inRegister.bankName || null, is_dedicated: initialDedicated, is_primary: becomesPrimary(0, initialDedicated) }
+          : { account_number: initialAccountNumber.trim(), bank_name: null, is_dedicated: false, is_primary: true })
       }
 
       if (nbsResult?.accounts?.length > 0) {
-        nbsResult.accounts.forEach((acc: { account: string; bankName?: string }, idx: number) => {
+        nbsResult.accounts.forEach((acc: { account: string; bankName?: string; dedicated?: boolean }) => {
           const alreadyAdded = accountsToSave.some(a => sameAccountNumber(a.account_number, acc.account))
           if (!alreadyAdded) {
+            const dedicated = acc.dedicated === true
             accountsToSave.push({
               account_number: acc.account,
               bank_name: acc.bankName || null,
-              is_primary: accountsToSave.length === 0, // primary only if no other
+              is_dedicated: dedicated,
+              is_primary: becomesPrimary(ordinarySaved(), dedicated), // the first ordinary one only
             })
           }
         })
@@ -453,6 +497,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
             account_number: acc.account_number,
             bank_name: acc.bank_name,
             currency: 'RSD',
+            is_dedicated: acc.is_dedicated,
             is_primary: acc.is_primary,
           })
         }
@@ -606,10 +651,11 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                         <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '6px', fontWeight: '500' }}>
                           Računi iz NBS ({nbsResult.accounts.length}) — dodaju se pri čuvanju
                         </div>
-                        {nbsResult.accounts.map((acc: { account: string; bankName: string }) => (
+                        {nbsResult.accounts.map((acc: { account: string; bankName: string; dedicated?: boolean }) => (
                           <div key={acc.account} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0' }}>
                             <span style={{ fontFamily: 'monospace', fontSize: '12px', color: '#DCE9F6' }}>{acc.account}</span>
                             {acc.bankName && <span style={{ fontSize: '11px', color: '#7A9BB8' }}>{acc.bankName}</span>}
+                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', color: '#7A9BB8' }}>namenski</span>}
                           </div>
                         ))}
                       </div>
@@ -620,7 +666,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                         <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '6px', fontWeight: '500' }}>
                           Računi iz NBS ({nbsResult.accounts.length})
                         </div>
-                        {nbsResult.accounts.map((acc: { account: string; bankName: string }) => {
+                        {nbsResult.accounts.map((acc: { account: string; bankName: string; dedicated?: boolean }) => {
                           const exists = accounts.find(a => a.account_number === acc.account)
                           return (
                             <div key={acc.account} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
@@ -630,7 +676,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                               </div>
                               {exists
                                 ? <span style={{ fontSize: '10px', color: '#5DCAA5' }}>✓ već dodat</span>
-                                : <button style={{ ...ds.accountBtn, color: '#00D47E', borderColor: 'rgba(0,212,126,0.3)' }} onClick={() => applyNbsAccount(acc.account, acc.bankName)}>+ Dodaj</button>
+                                : <button style={{ ...ds.accountBtn, color: '#00D47E', borderColor: 'rgba(0,212,126,0.3)' }} onClick={() => applyNbsAccount(acc.account, acc.bankName, acc.dedicated === true)}>+ Dodaj</button>
                               }
                             </div>
                           )
@@ -728,12 +774,23 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                   ⚠️ {saveError}
                 </div>
               )}
+
+              {accountError && (
+                <div style={{ padding: '10px 14px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A', marginTop: '10px' }}>
+                  ⚠️ {accountError}
+                </div>
+              )}
             </>
           )}
 
           {activeTab === 'accounts' && (
             <div style={ds.section}>
               <div style={ds.sectionTitle}>Tekući računi</div>
+              {accountError && (
+                <div style={{ padding: '10px 14px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A', marginBottom: '10px' }}>
+                  ⚠️ {accountError}
+                </div>
+              )}
               {loadingAccounts ? (
                 <div style={{ padding: '20px', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '13px' }}>Učitavanje…</div>
               ) : accounts.length === 0 ? (
@@ -745,17 +802,20 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6', fontFamily: 'monospace' }}>{acc.account_number}</span>
+                          {isDedicated(acc) && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.08)', color: '#DCE9F6' }}>{DEDICATED_LABEL}</span>}
                           {acc.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>★ Glavni</span>}
                           <span style={{ fontSize: '10px', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.06)', color: '#7A9BB8' }}>{acc.currency || 'RSD'}</span>
                         </div>
                         {acc.bank_name && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>{acc.bank_name}</div>}
                       </div>
                       <div style={{ display: 'flex', gap: '6px' }}>
-                        {!acc.is_primary && <button style={ds.accountBtn} onClick={() => setPrimary(acc.id)}>★ Postavi kao glavni</button>}
+                        {!acc.is_primary && !isDedicated(acc) && <button style={ds.accountBtn} onClick={() => setPrimary(acc.id)}>★ Postavi kao glavni</button>}
+                        <button style={ds.accountBtn} onClick={() => toggleDedicated(acc)}>{isDedicated(acc) ? 'Nije namenski' : 'Označi kao namenski'}</button>
                         <button style={{ ...ds.accountBtn, color: '#FF5B5A', borderColor: '#F5A9A9' }} onClick={() => deleteAccount(acc.id)}>Obriši</button>
                       </div>
                     </div>
                   ))}
+                  {accounts.some(a => isDedicated(a)) && <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{DEDICATED_EXPLANATION}</div>}
                 </div>
               )}
               <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: '10px', padding: '14px', border: '0.5px solid rgba(255,255,255,0.10)' }}>
