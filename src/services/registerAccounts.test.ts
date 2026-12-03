@@ -147,9 +147,10 @@ const partners = [
   { id: 'p4', name: 'Četvrti doo', registration_number: '87654321' },
 ]
 
-function fakes(over: Partial<RunDeps> = {}, register: Record<string, LookupResult | Error> = {}, saved: Record<string, string[]> = {}) {
+function fakes(over: Partial<RunDeps> = {}, register: Record<string, LookupResult | Error> = {}, saved: Record<string, (string | { id: string; account_number: string; is_dedicated: boolean })[]> = {}) {
   const log: string[] = []
   const inserted: AccountInsert[][] = []
+  const marked: string[][] = []
   const progress: RegisterRunSummary[] = []
   const deps: RunDeps = {
     lookup: async (key: RegisterKey) => {
@@ -159,14 +160,15 @@ function fakes(over: Partial<RunDeps> = {}, register: Record<string, LookupResul
       if (r instanceof Error) throw r
       return r
     },
-    loadAccounts: async id => { log.push(`load ${id}`); return saved[id] ?? [] },
+    loadAccounts: async id => { log.push(`load ${id}`); return (saved[id] ?? []).map((a, i) => typeof a === 'string' ? { id: `${id}-a${i}`, account_number: a, is_dedicated: false } : a) },
     insertAccounts: async rows => { log.push(`insert ${rows[0].partner_id}`); inserted.push(rows) },
+    markDedicated: async ids => { log.push(`mark ${ids.join(',')}`); marked.push(ids) },
     sleep: async ms => { log.push(`sleep ${ms}`) },
     shouldStop: () => false,
     onProgress: s => { progress.push(s) },
     ...over,
   }
-  return { deps, log, inserted, progress }
+  return { deps, log, inserted, marked, progress }
 }
 
 describe('the run', () => {
@@ -246,6 +248,41 @@ describe('the run', () => {
     expect(f.inserted).toEqual([])
     expect(s.partnersChanged).toEqual([])
     expect(s.done).toBe(1)
+  })
+
+  it('marks a saved account the register keeps as dedicated, and counts it', async () => {
+    const f = fakes({}, { '12345678': { found: true, accounts: [{ account: A1 }, { account: '105-0000000000001-11', dedicated: true }] } },
+      { p1: [A1, { id: 'acc-1', account_number: '105-0000000000001-11', is_dedicated: false }] })
+    const s = await runRegisterAccounts([partners[0]], f.deps)
+    expect(f.marked).toEqual([['acc-1']])
+    expect(f.inserted).toEqual([])
+    expect(s.markedDedicated).toBe(1)
+    expect(s.partnersChanged).toEqual([])
+  })
+
+  it('a second run, with the account already marked, calls nothing', async () => {
+    const f = fakes({}, { '12345678': { found: true, accounts: [{ account: '105-0000000000001-11', dedicated: true }] } },
+      { p1: [{ id: 'acc-1', account_number: '105-0000000000001-11', is_dedicated: true }] })
+    const s = await runRegisterAccounts([partners[0]], f.deps)
+    expect(f.marked).toEqual([])
+    expect(f.inserted).toEqual([])
+    expect(s.markedDedicated).toBe(0)
+  })
+
+  it('a new primary counts ordinary accounts only: a saved dedicated one does not make the new ordinary account secondary', async () => {
+    const f = fakes({}, { '12345678': { found: true, accounts: [{ account: A1 }] } },
+      { p1: [{ id: 'acc-1', account_number: '105-0000000000001-11', is_dedicated: true }] })
+    await runRegisterAccounts([partners[0]], f.deps)
+    expect(f.inserted[0].map(r => [r.account_number, r.is_primary])).toEqual([[A1, true]])
+  })
+
+  it('a refused mark is an error of that partner', async () => {
+    const f = fakes({ markDedicated: async () => { throw new Error('denied') } },
+      { '12345678': { found: true, accounts: [{ account: '105-0000000000001-11', dedicated: true }] } },
+      { p1: [{ id: 'acc-1', account_number: '105-0000000000001-11', is_dedicated: false }] })
+    const s = await runRegisterAccounts([partners[0]], f.deps)
+    expect(s.errors).toEqual([{ id: 'p1', name: 'Prvi doo', message: 'denied' }])
+    expect(s.markedDedicated).toBe(0)
   })
 
   it('a refused insert is an error of that partner, and the run goes on', async () => {

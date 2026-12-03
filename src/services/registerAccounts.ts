@@ -200,6 +200,8 @@ export interface RegisterRunSummary {
   /** The partner being asked now. */
   current: PartnerRef | null
   accountsAdded: number
+  /** Saved accounts the register keeps as dedicated and that were marked so. */
+  markedDedicated: number
   /** Partners that got at least one account, with how many. */
   partnersChanged: (PartnerRef & { added: number })[]
   withoutKey: PartnerRef[]
@@ -214,7 +216,7 @@ export interface RegisterRunSummary {
 }
 
 export type PartnerOutcome =
-  | { kind: 'added'; count: number }
+  | { kind: 'added'; count: number; marked?: number }
   | { kind: 'notFound' }
   | { kind: 'mismatch'; detail: string }
   | { kind: 'error'; message: string }
@@ -240,7 +242,7 @@ export function startRun(partners: PartnerForRegister[]): { queue: QueuedPartner
   return {
     queue,
     summary: {
-      total: queue.length, done: 0, current: null, accountsAdded: 0,
+      total: queue.length, done: 0, current: null, accountsAdded: 0, markedDedicated: 0,
       partnersChanged: [], withoutKey, foreign, notFound: [], mismatched: [], errors: [], stopped: false, finished: false,
     },
   }
@@ -250,9 +252,12 @@ export function startRun(partners: PartnerForRegister[]): { queue: QueuedPartner
 export function recordOutcome(s: RegisterRunSummary, p: PartnerRef, outcome: PartnerOutcome): RegisterRunSummary {
   const ref = { id: p.id, name: p.name }
   const next: RegisterRunSummary = { ...s, done: s.done + 1, current: null }
-  if (outcome.kind === 'added' && outcome.count > 0) {
-    next.accountsAdded = s.accountsAdded + outcome.count
-    next.partnersChanged = [...s.partnersChanged, { ...ref, added: outcome.count }]
+  if (outcome.kind === 'added') {
+    if (outcome.count > 0) {
+      next.accountsAdded = s.accountsAdded + outcome.count
+      next.partnersChanged = [...s.partnersChanged, { ...ref, added: outcome.count }]
+    }
+    if ((outcome.marked ?? 0) > 0) next.markedDedicated = s.markedDedicated + (outcome.marked ?? 0)
   } else if (outcome.kind === 'notFound') {
     next.notFound = [...s.notFound, ref]
   } else if (outcome.kind === 'mismatch') {
@@ -267,13 +272,21 @@ export type LookupResult =
   | { found: true; accounts: RegisterAccount[]; mb?: string | null; pib?: string | null }
   | { found: false }
 
+export interface SavedAccount {
+  id: string
+  account_number: string | null
+  is_dedicated: boolean | null
+}
+
 export interface RunDeps {
   /** The register's open dinar accounts of a partner; throws when the register could not be read. */
   lookup: (key: RegisterKey) => Promise<LookupResult>
-  /** The partner's saved account numbers, read just before adding; throws on a failed read. */
-  loadAccounts: (partnerId: string) => Promise<(string | null)[]>
+  /** The partner's saved accounts, read just before adding; throws on a failed read. */
+  loadAccounts: (partnerId: string) => Promise<SavedAccount[]>
   /** Inserts the rows; throws when refused. */
   insertAccounts: (rows: AccountInsert[]) => Promise<void>
+  /** Marks these saved accounts as dedicated; throws when refused. */
+  markDedicated: (ids: string[]) => Promise<void>
   sleep: (ms: number) => Promise<void>
   shouldStop: () => boolean
   onProgress: (s: RegisterRunSummary) => void
@@ -310,9 +323,12 @@ export async function runRegisterAccounts(
         outcome = { kind: 'mismatch', detail: mismatch }
       } else {
         const existing = await deps.loadAccounts(p.id)
-        const add = missingAccounts(existing, found.accounts)
-        if (add.length > 0) await deps.insertAccounts(accountRows(p.id, existing.length, add))
-        outcome = { kind: 'added', count: add.length }
+        const add = missingAccounts(existing.map(e => e.account_number), found.accounts)
+        const ordinary = existing.filter(e => e.is_dedicated !== true).length
+        if (add.length > 0) await deps.insertAccounts(accountRows(p.id, ordinary, add))
+        const mark = accountsToMarkDedicated(existing, found.accounts)
+        if (mark.length > 0) await deps.markDedicated(mark)
+        outcome = { kind: 'added', count: add.length, marked: mark.length }
       }
     } catch (e) {
       outcome = { kind: 'error', message: messageOf(e) }

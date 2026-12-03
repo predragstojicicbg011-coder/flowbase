@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { fetchAllPartners } from '../services/allPartners'
 import {
   runRegisterAccounts, functionErrorMessage, REGISTER_DELAY_MS,
-  type PartnerForRegister, type RegisterRunSummary, type LookupResult, type RegisterKey, type AccountInsert,
+  type PartnerForRegister, type RegisterRunSummary, type LookupResult, type RegisterKey, type AccountInsert, type SavedAccount,
 } from '../services/registerAccounts'
 
 // ─── Preuzmi račune iz registra NBS (all partners) ─────────────────────────
@@ -26,15 +26,20 @@ async function lookup(key: RegisterKey): Promise<LookupResult> {
   throw new Error('Funkcija lookup-pib nije vratila odgovor.')
 }
 
-async function loadAccounts(partnerId: string): Promise<(string | null)[]> {
-  const { data, error } = await supabase.from('partner_accounts').select('account_number').eq('partner_id', partnerId)
+async function loadAccounts(partnerId: string): Promise<SavedAccount[]> {
+  const { data, error } = await supabase.from('partner_accounts').select('id, account_number, is_dedicated').eq('partner_id', partnerId)
   if (error) throw new Error(`Računi partnera nisu mogli da se pročitaju: ${error.message}`)
-  return (data || []).map((a: any) => a.account_number)
+  return (data || []).map((a: any) => ({ id: a.id, account_number: a.account_number, is_dedicated: a.is_dedicated }))
 }
 
 async function insertAccounts(rows: AccountInsert[]): Promise<void> {
   const { error } = await supabase.from('partner_accounts').insert(rows)
   if (error) throw new Error(`Računi nisu upisani: ${error.message}`)
+}
+
+async function markDedicated(ids: string[]): Promise<void> {
+  const { error } = await supabase.from('partner_accounts').update({ is_dedicated: true }).in('id', ids)
+  if (error) throw new Error(`Računi nisu označeni kao namenski: ${error.message}`)
 }
 
 export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: { delayMs?: number }) {
@@ -71,7 +76,7 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
     if (stopRef.current) { setPhase('idle'); return }
     setPhase('running')
     await runRegisterAccounts(partners, {
-      lookup, loadAccounts, insertAccounts, sleep,
+      lookup, loadAccounts, insertAccounts, markDedicated, sleep,
       shouldStop: () => stopRef.current,
       onProgress: s => setSummary(s),
     }, delayMs)
@@ -130,6 +135,7 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
               : `Gotovo: obrađeno ${summary.done} od ${summary.total} partnera.`}
           </div>
           <div style={s.line}>Dodato računa: {summary.accountsAdded}. Partnera sa novim računima: {summary.partnersChanged.length}.</div>
+          {summary.markedDedicated > 0 && <div style={s.line}>Označeno kao namenski: {summary.markedDedicated}</div>}
           <NameList title={`Podaci se ne slažu sa registrom NBS (${summary.mismatched.length})`} items={summary.mismatched.map(p => `${p.name}: ${p.detail}`)} danger />
           <NameList title={`Bez matičnog broja i PIB-a (${summary.withoutKey.length})`} items={summary.withoutKey.map(p => p.name)} />
           <NameList title={`Strani partneri — preskočeni (${summary.foreign.length})`} items={summary.foreign.map(p => p.name)} />

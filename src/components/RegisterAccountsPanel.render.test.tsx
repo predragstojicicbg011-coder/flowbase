@@ -14,6 +14,7 @@ const mockState = {
   partners: [] as any[],
   accounts: [] as any[],
   inserts: [] as any[],
+  updates: [] as any[],
   invokes: [] as any[],
   invoke: (async () => ({ data: null, error: null })) as (body: any) => Promise<any>,
 }
@@ -27,6 +28,7 @@ jest.mock('../supabase', () => ({
       const b: any = {}
       b.select = () => b
       b.eq = (c: string, v: any) => { filters[c] = v; return b }
+      b.update = (patch: any) => ({ in: async (c: string, ids: any) => { mockState.updates.push({ table, patch, column: c, ids }); return { data: null, error: null } } })
       b.insert = async (rows: any) => { mockState.inserts.push({ table, rows }); return { data: null, error: null } }
       b.then = (ok: any, bad: any) => Promise.resolve({
         data: mockState.accounts.filter(a => a.partner_id === filters.partner_id), error: null,
@@ -44,6 +46,7 @@ beforeEach(() => {
   mockState.partners = []
   mockState.accounts = []
   mockState.inserts = []
+  mockState.updates = []
   mockState.invokes = []
   mockState.invoke = async () => ({ data: null, error: null })
 })
@@ -151,6 +154,18 @@ describe('the run', () => {
     await waitFor(() => expect(mockState.invokes).toHaveLength(2))
     await screen.findByText('Gotovo: obrađeno 1 od 1 partnera.')
     expect(screen.getByText('Dodato računa: 0. Partnera sa novim računima: 0.')).toBeInTheDocument()
+    expect(mockState.inserts).toEqual([])
+  })
+
+  it('marks a saved account the register keeps as dedicated, and says so', async () => {
+    mockState.partners = [{ id: 'p1', name: 'Prvi Primer doo', registration_number: '12345678' }]
+    mockState.accounts = [{ id: 'acc-1', partner_id: 'p1', account_number: '105-0000000000001-11', is_dedicated: false }]
+    mockState.invoke = async () => ({ data: { success: true, accounts: [{ account: '105-0000000000001-11', dedicated: true }] }, error: null })
+    render(<RegisterAccountsPanel delayMs={0} />)
+    fireEvent.click(screen.getByText(START))
+    await screen.findByText('Gotovo: obrađeno 1 od 1 partnera.')
+    expect(screen.getByText('Označeno kao namenski: 1')).toBeInTheDocument()
+    expect(mockState.updates).toEqual([{ table: 'partner_accounts', patch: { is_dedicated: true }, column: 'id', ids: ['acc-1'] }])
     expect(mockState.inserts).toEqual([])
   })
 })
