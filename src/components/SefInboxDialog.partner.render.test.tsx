@@ -18,12 +18,15 @@ const mockState = {
   rows: [] as any[],
   partners: [] as any[],
   invoiceProps: null as any,
+  accounts: [] as any[],
+  xml: null as string | null,
 }
 
 function mockQuery(table: string) {
   const result = () => {
     if (table === 'sef_inbox') return { data: mockState.rows, error: null }
     if (table === 'partners') return { data: mockState.partners, error: null }
+    if (table === 'partner_accounts') return { data: mockState.accounts, error: null }
     if (table === 'feature_flags') return { data: { enabled: true }, error: null }
     return { data: [], error: null }
   }
@@ -42,8 +45,8 @@ jest.mock('../supabase', () => ({
     functions: {
       invoke: async (name: string) => {
         if (name !== 'sef-fetch-invoice') return { data: null, error: { message: 'no' } }
-        mockState.rows = mockState.rows.map(r => ({ ...r, ubl_fetched_at: '2026-10-21T08:00:00Z', ubl_xml: mockXml }))
-        return { data: { ubl_xml: mockXml }, error: null }
+        mockState.rows = mockState.rows.map(r => ({ ...r, ubl_fetched_at: '2026-10-21T08:00:00Z', ubl_xml: mockState.xml || mockXml }))
+        return { data: { ubl_xml: mockState.xml || mockXml }, error: null }
       },
     },
     storage: { from: () => ({ createSignedUrl: async () => ({ data: { signedUrl: 'https://x/signed' }, error: null }) }) },
@@ -94,6 +97,8 @@ beforeEach(() => {
   mockState.rows = [row()]
   mockState.partners = []
   mockState.invoiceProps = null
+  mockState.accounts = []
+  mockState.xml = null
 })
 
 describe('a supplier already split over two partners', () => {
@@ -171,5 +176,35 @@ describe('creating the supplier from its row', () => {
     expect(JSON.parse(form.textContent || '{}')).toEqual({
       name: 'Dobavljač doo', taxId: '100000003', registrationNumber: '', address: '', city: '',
     })
+  })
+})
+
+describe('the account handed to the booking when the bill names two', () => {
+  const xml = mockXml.replace('<cbc:ID>908000000000000004</cbc:ID>',
+    '<cbc:ID>105-0000000000001-11; 105-0000000000002-22</cbc:ID>')
+  const open = async () => {
+    mockState.xml = xml
+    mockState.partners = [{ id: 'p-g', name: 'Dobavljač doo', tax_id: doc.supplierVatNumber, registration_number: null }]
+    mockState.rows = [row({
+      sef_status: 'Seen', ubl_fetched_at: '2026-10-21T08:00:00Z', ubl_xml: xml,
+    })]
+    show()
+    fireEvent.click(await screen.findByText('Otvori i proknjiži'))
+    await screen.findByTestId('booking')
+    return mockState.invoiceProps.invoice
+  }
+
+  it('takes the one the partner has saved as an ordinary account', async () => {
+    mockState.accounts = [{ account_number: '105-0000000000002-22', is_dedicated: false }]
+    expect((await open()).account_number).toBe('105-0000000000002-22')
+  })
+
+  /** A dedicated account is never offered on its own: with only that one
+   *  saved, the owner picks. */
+  it('leaves the choice to the owner when the only one saved is dedicated', async () => {
+    mockState.accounts = [{ account_number: '105-0000000000002-22', is_dedicated: true }]
+    const inv = await open()
+    expect(inv.account_number).toBeNull()
+    expect(inv.unresolved).toBe(true)
   })
 })

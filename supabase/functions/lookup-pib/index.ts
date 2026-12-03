@@ -17,7 +17,7 @@ import {
 // address and place, and its open dinar accounts with their banks:
 //
 //   { success: true, name, pib, mb, address, city, municipality, activity,
-//     accounts: [{ account, bankName, opened }] }
+//     accounts: [{ account, bankName, opened, dedicated }] }
 //   { success: false, notFound: true, error }   (200: the register has nobody)
 //   { success: false, error }                   (4xx/5xx: not asked or not read)
 //

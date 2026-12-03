@@ -832,9 +832,9 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     let savedUnread = false
     if (partnerId && ubl.bankAccounts.length > 1) {
       const { data: accounts, error: accErr } = await supabase
-        .from('partner_accounts').select('account_number').eq('partner_id', partnerId)
+        .from('partner_accounts').select('account_number, is_dedicated').eq('partner_id', partnerId)
       if (accErr) savedUnread = true
-      else saved = (accounts || []).map((a: any) => a.account_number).filter(Boolean)
+      else saved = (accounts || []).filter((a: any) => a.is_dedicated !== true).map((a: any) => a.account_number).filter(Boolean)
     }
 
     // Whose bill this is, read off the bill. The owner has several companies

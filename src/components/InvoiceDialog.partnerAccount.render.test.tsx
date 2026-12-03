@@ -8,6 +8,7 @@ import InvoiceDialog from './InvoiceDialog'
 const mockState = {
   tables: {} as Record<string, any[]>,
   inserted: [] as { table: string; payload: any }[],
+  partnerExtra: {} as Record<string, unknown>,
 }
 
 function mockQuery(table: string) {
@@ -38,7 +39,7 @@ jest.mock('../contexts/CompaniesContext', () => ({
   useCompanies: () => ({ companies: [{ id: 'co1', name: 'Firma', currencies: ['RSD'] }], defaultCompany: { id: 'co1', name: 'Firma' }, showPicker: false }),
 }))
 jest.mock('../contexts/ProjectsContext', () => ({ useProjects: () => ({ projects: [] }) }))
-jest.mock('../services/allPartners', () => ({ fetchAllPartners: async () => [{ id: 'p1', name: 'Lukoil Srbija a.d.' }] }))
+jest.mock('../services/allPartners', () => ({ fetchAllPartners: async () => [{ id: 'p1', name: 'Lukoil Srbija a.d.', ...mockState.partnerExtra }] }))
 jest.mock('../services/quickFillStore', () => ({ fetchScripts: async () => [], saveScript: async () => ({}), whyNotSavable: () => null }))
 jest.mock('../services/saveSplits', () => ({ loadSplits: async () => [], saveSplits: async () => ({ ok: true, lines: 0, message: '' }) }))
 jest.mock('./SplitEditor', () => () => null)
@@ -54,6 +55,7 @@ const draft = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   mockState.tables = {}
   mockState.inserted = []
+  mockState.partnerExtra = {}
 })
 
 describe('the partner\'s account on the bill', () => {
@@ -87,6 +89,12 @@ describe('the partner\'s account on the bill', () => {
   })
 })
 
+/** A new bill, the partner picked from the list afterwards. */
+const pickPartner = async () => {
+  fireEvent.change(screen.getByPlaceholderText('Pretraga partnera…'), { target: { value: 'Lukoil' } })
+  fireEvent.click(await screen.findByText('Lukoil Srbija a.d.'))
+}
+
 describe('a dedicated account of the partner', () => {
   it('is marked in the list of accounts', async () => {
     mockState.tables.partner_accounts = [
@@ -106,6 +114,26 @@ describe('a dedicated account of the partner', () => {
     render(<InvoiceDialog onClose={() => {}} invoice={draft({ account_number: '' })} />)
     await screen.findByText('Pronađeno računa: 1')
     expect((screen.getByPlaceholderText('Tekući račun partnera') as HTMLInputElement).value).toBe('')
+  })
+
+  /** The old single-account column may hold the very number marked dedicated,
+   *  so it is a fallback only for a partner with no saved accounts at all. */
+  it('is not brought back from the legacy account column when it is the only saved one', async () => {
+    mockState.partnerExtra = { account_number: '105-0000000000001-11' }
+    mockState.tables.partner_accounts = [
+      { id: 'a1', partner_id: 'p1', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: true, currency: 'RSD' },
+    ]
+    render(<InvoiceDialog onClose={() => {}} invoice={draft({ partner_id: null, partners: null, account_number: '' })} />)
+    await pickPartner()
+    await screen.findByText('Pronađeno računa: 1')
+    expect((screen.getByPlaceholderText('Tekući račun partnera') as HTMLInputElement).value).toBe('')
+  })
+
+  it('still falls back to the legacy account column for a partner with no saved accounts', async () => {
+    mockState.partnerExtra = { account_number: '105-0000000000003-33' }
+    render(<InvoiceDialog onClose={() => {}} invoice={draft({ partner_id: null, partners: null, account_number: '' })} />)
+    await pickPartner()
+    await waitFor(() => expect((screen.getByPlaceholderText('Tekući račun partnera') as HTMLInputElement).value).toBe('105-0000000000003-33'))
   })
 
   it('does not stop the first ordinary account from becoming the main one', async () => {

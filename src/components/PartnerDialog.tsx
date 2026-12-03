@@ -280,7 +280,7 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
       const { error } = await supabase.from('partner_accounts').update({ is_dedicated: true }).eq('id', id)
       if (error) { setAccountError(error.message); return }
     }
-    fetchAccounts(pid)
+    await fetchAccounts(pid)
   }
 
   const runLookup = async (body: { mb: string } | { account: string }) => {
@@ -295,8 +295,8 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
         setNbsResult(data)
         // If editing existing partner — show merge dialog instead of auto-applying
         if (partner?.id || savedPartnerId) {
-          setShowNbsMerge(true)
           await markDedicatedFromRegister(data.accounts)
+          setShowNbsMerge(true)
         } else {
           // New partner — auto-apply all fields
           if (data.name) setName(data.name)

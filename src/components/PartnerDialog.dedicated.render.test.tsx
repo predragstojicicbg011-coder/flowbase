@@ -20,6 +20,9 @@ const mockState = {
   /** Odgovor na prvi update koji ima ovu vrednost u `is_primary`. */
   primaryError: null as string | null,
   answer: null as any,
+  /** Update koji menja is_dedicated menja i spisak računa, a čitanje posle njega kasni. */
+  applyMarks: false,
+  readDelay: 0,
 }
 
 function mockQuery(table: string) {
@@ -41,13 +44,23 @@ function mockQuery(table: string) {
     chain.eq = (c: string, v: any) => { u.eq.push([c, v]); return chain }
     chain.neq = (c: string, v: any) => { u.neq.push([c, v]); return chain }
     chain.then = (ok: any, bad: any) => {
+      if (mockState.applyMarks && payload.is_dedicated === true) {
+        const id = u.eq.find(([c]) => c === 'id')?.[1]
+        mockState.accounts = mockState.accounts.map(a => a.id === id ? { ...a, is_dedicated: true, is_primary: false } : a)
+        mockState.readDelay = 150
+      }
       const error = payload.is_primary === true && mockState.primaryError ? { message: mockState.primaryError } : null
       return Promise.resolve({ data: null, error }).then(ok, bad)
     }
     return chain
   }
-  q.then = (ok: any, bad: any) =>
-    Promise.resolve({ data: table === 'partner_accounts' ? mockState.accounts : [], error: null }).then(ok, bad)
+  q.then = (ok: any, bad: any) => {
+    const read = () => ({ data: table === 'partner_accounts' ? mockState.accounts : [], error: null })
+    if (table === 'partner_accounts' && mockState.readDelay > 0) {
+      return new Promise(r => setTimeout(() => r(read()), mockState.readDelay)).then(ok, bad)
+    }
+    return Promise.resolve(read()).then(ok, bad)
+  }
   return q
 }
 
@@ -74,6 +87,8 @@ beforeEach(() => {
   mockState.inserted = []
   mockState.primaryError = null
   mockState.answer = null
+  mockState.applyMarks = false
+  mockState.readDelay = 0
 })
 
 describe('kartica partnera: namenski račun', () => {
@@ -227,5 +242,24 @@ describe('kartica partnera: registar NBS', () => {
     fireEvent.click(await screen.findByText('+ Dodaj'))
     await waitFor(() => expect(mockState.inserted).toHaveLength(1))
     expect(mockState.inserted[0].payload).toMatchObject({ account_number: DED, is_dedicated: true, is_primary: false })
+  })
+
+  /** Pregled izmena se otvara tek kad su oznaka i ponovno čitanje gotovi, pa
+   *  se glavni računa prema svežim podacima: jedini račun je postao namenski,
+   *  pa novi običan račun iz registra postaje glavni. */
+  it('merge broji obične račune posle oznake i ponovnog čitanja', async () => {
+    mockState.applyMarks = true
+    mockState.accounts = [acc('a1', ORD, { is_primary: true })]
+    mockState.answer = REGISTER([
+      { account: ORD, bankName: 'Primer banka', dedicated: true },
+      { account: NEW, bankName: 'Primer banka', dedicated: false },
+    ])
+    render(<PartnerDialog partner={PARTNER} onClose={() => {}} onSaved={() => {}} />)
+    await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument())
+    await lookup()
+    await screen.findByText(/Novi računi iz NBS/)
+    fireEvent.click(screen.getByText(/Primeni odabrane izmene/))
+    await waitFor(() => expect(mockState.inserted).toHaveLength(1))
+    expect(mockState.inserted[0].payload).toMatchObject({ account_number: NEW, is_dedicated: false, is_primary: true })
   })
 })

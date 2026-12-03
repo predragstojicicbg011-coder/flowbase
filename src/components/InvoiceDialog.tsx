@@ -898,7 +898,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
         setModel(chosen.model)
       } else if (!carried) {
         const partner = partners.find(p => p.id === partnerId)
-        if (partner?.account_number) setAccNum(partner.account_number)
+        if (partner?.account_number && accounts.length === 0) setAccNum(partner.account_number)
         if (partner?.model) setModel(partner.model)
       }
 
