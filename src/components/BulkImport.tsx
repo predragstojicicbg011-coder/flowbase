@@ -81,7 +81,7 @@ import {
   notRecorded, PARTIAL_RECORDED, partialNote, partialNotRecorded, withoutStop, withStop, writtenOnAccount,
 } from '../services/statementPostText'
 import { formatAccount } from '../services/bankCodes'
-import { canonicalAccount, sameAccountNumber } from '../services/partnerAccountChoice'
+import { canonicalAccount, sameAccountNumber, defaultAccount, accountSuffix } from '../services/partnerAccountChoice'
 
 // credit payment P&L logic is inline
 
@@ -714,7 +714,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         supabase.from('pl_categories').select('id,name,sort_order').order('sort_order'),
         supabase.from('pl_subcategories').select('id,name,category_id,sort_order').order('sort_order'),
         supabase.from('departments').select('id,name,sort_order').order('sort_order'),
-        supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,is_primary').order('is_primary', { ascending: false }).range(0, 999),
+        supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,is_primary,is_dedicated').order('is_primary', { ascending: false }).range(0, 999),
       ])
       if (bnk) setAllBanks(bnk)
       if (part) setPartners(part)
@@ -953,7 +953,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       account_number: accountNumber.trim(),
       currency: 'RSD',
       is_primary: false,
-    }).select('id,partner_id,account_number,bank_name,is_primary').single()
+    }).select('id,partner_id,account_number,bank_name,is_primary,is_dedicated').single()
     if (error) {
       console.error('saveAccount error:', error)
       alert(`Račun nije sačuvan: ${error.message}`)
@@ -1064,7 +1064,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       while (true) {
         const { data: page, error } = await supabase
           .from('partner_accounts')
-          .select('id,partner_id,account_number,bank_name,is_primary')
+          .select('id,partner_id,account_number,bank_name,is_primary,is_dedicated')
           .range(from, from + pageSize - 1)
         if (error || !page || page.length === 0) break
         allAccounts = [...allAccounts, ...page]
@@ -2865,11 +2865,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                 <div style={{ marginTop: '6px' }}>
                                   <label style={{ ...s.editLbl, display: 'block', marginBottom: '4px' }}>Račun partnera ({rowAccounts.length})</label>
                                   <select style={{ ...s.editSelect, border: '1.5px solid ' + DIALOG.accent, background: DIALOG.accentFill }}
-                                    defaultValue={rowAccounts.find((a: any) => normalizeAccountNumber(a.account_number) === normalizeAccountNumber(parsedAccount || ''))?.account_number || rowAccounts.find((a: any) => a.is_primary)?.account_number || rowAccounts[0]?.account_number || ''}>
+                                    defaultValue={rowAccounts.find((a: any) => normalizeAccountNumber(a.account_number) === normalizeAccountNumber(parsedAccount || ''))?.account_number || defaultAccount(rowAccounts)?.account_number || ''}>
                                     <option value="">— Bez računa —</option>
                                     {rowAccounts.map((acc: any) => (
                                       <option key={acc.id} value={acc.account_number}>
-                                        {acc.account_number}{acc.bank_name ? ` · ${acc.bank_name}` : ''}{acc.is_primary ? ' ★' : ''}
+                                        {acc.account_number}{acc.bank_name ? ` · ${acc.bank_name}` : ''}{accountSuffix(acc)}{acc.is_primary ? ' ★' : ''}
                                       </option>
                                     ))}
                                   </select>
@@ -3717,7 +3717,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           onClose={() => setPartnerDialogRow(null)}
           onSaved={(newPartner) => {
             setPartners(prev => [...prev, newPartner])
-            supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,is_primary')
+            supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,is_primary,is_dedicated')
               .eq('partner_id', newPartner.id)
               .then(({ data }) => { if (data) setPartnerAccounts(prev => [...prev, ...data]) })
             const rowId = partnerDialogRow.rowId

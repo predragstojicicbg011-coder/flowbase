@@ -87,6 +87,38 @@ describe('the partner\'s account on the bill', () => {
   })
 })
 
+describe('a dedicated account of the partner', () => {
+  it('is marked in the list of accounts', async () => {
+    mockState.tables.partner_accounts = [
+      { id: 'a1', partner_id: 'p1', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: true, currency: 'RSD' },
+      { id: 'a2', partner_id: 'p1', account_number: '105-0000000000002-22', bank_name: 'Izmišljena Banka', is_primary: true, is_dedicated: false, currency: 'RSD' },
+    ]
+    render(<InvoiceDialog onClose={() => {}} invoice={draft({ account_number: '105-0000000000002-22' })} />)
+    await screen.findByText('Pronađeno računa: 2')
+    expect(screen.getByText('105-0000000000001-11 — Izmišljena Banka · namenski')).toBeInTheDocument()
+    expect(screen.getByText('105-0000000000002-22 — Izmišljena Banka ★')).toBeInTheDocument()
+  })
+
+  it('is not offered on a new bill of a partner who has only dedicated accounts', async () => {
+    mockState.tables.partner_accounts = [
+      { id: 'a1', partner_id: 'p1', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: true, currency: 'RSD' },
+    ]
+    render(<InvoiceDialog onClose={() => {}} invoice={draft({ account_number: '' })} />)
+    await screen.findByText('Pronađeno računa: 1')
+    expect((screen.getByPlaceholderText('Tekući račun partnera') as HTMLInputElement).value).toBe('')
+  })
+
+  it('does not stop the first ordinary account from becoming the main one', async () => {
+    mockState.tables.partner_accounts = [
+      { id: 'a1', partner_id: 'p1', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: true, currency: 'RSD' },
+    ]
+    render(<InvoiceDialog onClose={() => {}} invoice={draft()} />)
+    fireEvent.click(await screen.findByText('+ Sačuvaj račun kod partnera'))
+    await waitFor(() => expect(mockState.inserted).toHaveLength(1))
+    expect(mockState.inserted[0].payload.is_primary).toBe(true)
+  })
+})
+
 describe('the source documents in the header', () => {
   it('opens the invoice PDF and an attachment from the header while booking', async () => {
     const pdf = jest.fn()

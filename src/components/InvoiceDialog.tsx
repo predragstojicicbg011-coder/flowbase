@@ -21,7 +21,7 @@ import { reallocateInvoiceLinks } from '../services/writeOrder'
 import { allocateAcross } from '../services/multiLink'
 import { isRefundRow } from '../services/refund'
 import {
-  chooseAccount, carriedAccountOf, defaultAccount, sameAccountNumber,
+  chooseAccount, carriedAccountOf, defaultAccount, sameAccountNumber, accountSuffix, becomesPrimary, isDedicated,
 } from '../services/partnerAccountChoice'
 import { fmtLocal, fmtMoney, fmtNum } from '../utils/formatters'
 import { fetchAllPartners } from '../services/allPartners'
@@ -932,7 +932,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     savingAccount.current = true
     const row = {
       partner_id: partnerId, account_number: formatAccount(accNum), bank_name: bankNameForAccount(accNum),
-      currency: 'RSD', is_primary: partnerAccounts.length === 0,
+      currency: 'RSD', is_primary: becomesPrimary(partnerAccounts.filter(a => !isDedicated(a)).length, false),
     }
     const { data, error } = await supabase.from('partner_accounts').insert(row).select().single()
     savingAccount.current = false
@@ -1971,7 +1971,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                         <select style={s.select} value={selectedAccountId} onChange={e => handleAccountSelect(e.target.value)}>
                           {!selectedAccountId && <option value="">Uneto ručno — nije sačuvan račun</option>}
                           {partnerAccounts.map(acc => (
-                            <option key={acc.id} value={acc.id}>{acc.account_number}{acc.bank_name ? ` — ${acc.bank_name}` : ''}{acc.is_primary ? ' ★' : ''}</option>
+                            <option key={acc.id} value={acc.id}>{acc.account_number}{acc.bank_name ? ` — ${acc.bank_name}` : ''}{accountSuffix(acc)}{acc.is_primary ? ' ★' : ''}</option>
                           ))}
                         </select>
                         {!selectedAccountId && (

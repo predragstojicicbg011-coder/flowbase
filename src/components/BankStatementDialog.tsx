@@ -67,6 +67,7 @@ import {
   whySplitNotSavable, classificationFromSplit, splitProjectChange, type SplitLine,
 } from '../services/expenseSplit'
 import { saveSplits } from '../services/saveSplits'
+import { accountSuffix } from '../services/partnerAccountChoice'
 import {
   DOCUMENT_CURRENCIES, bookAmounts, getBookRates, partBookAmounts, partFromRsd,
   type BookAmounts, type BookRates,
@@ -498,7 +499,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         supabase.from('pl_categories').select('id,name,sort_order').order('sort_order'),
         supabase.from('pl_subcategories').select('id,name,category_id,sort_order').order('sort_order'),
         supabase.from('departments').select('id,name,sort_order').order('sort_order'),
-        supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,currency,is_primary').order('is_primary', { ascending: false }),
+        supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,currency,is_primary,is_dedicated').order('is_primary', { ascending: false }),
       ])
       if (bnk) setAllBanks(bnk)
       if (part) setPartners(part)
@@ -3536,7 +3537,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                 <option value="">— Bez računa —</option>
                                 {rowPartnerAccounts.map(acc => (
                                   <option key={acc.id} value={acc.account_number}>
-                                    {acc.account_number}{acc.bank_name ? ` (${acc.bank_name})` : ''}{acc.is_primary ? ' ★' : ''}
+                                    {acc.account_number}{acc.bank_name ? ` (${acc.bank_name})` : ''}{accountSuffix(acc)}{acc.is_primary ? ' ★' : ''}
                                   </option>
                                 ))}
                               </select>
@@ -3747,7 +3748,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           onSaved={(newPartner) => {
             const rowId = partnerDialogRow.rowId
             setPartners(prev => [...prev, newPartner])
-            supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,currency,is_primary')
+            supabase.from('partner_accounts').select('id,partner_id,account_number,bank_name,currency,is_primary,is_dedicated')
               .eq('partner_id', newPartner.id)
               .then(({ data }) => { if (data) setAllPartnerAccounts(prev => [...prev, ...data]) })
             updateRow(rowId, { partner_name: newPartner.name, partner_id: newPartner.id })

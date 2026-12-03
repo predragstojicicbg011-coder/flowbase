@@ -890,3 +890,38 @@ describe('a template saved from the form', () => {
     expect(JSON.stringify(refund)).not.toMatch(/-\d|povra/i)
   })
 })
+
+// ── A dedicated account is never offered as the default ─────────────────────
+
+describe('the partner account offered on a transaction with none of its own', () => {
+  it('is the ordinary account when the primary flag sits on a dedicated one', async () => {
+    db().rows.partner_accounts = [
+      { id: 'pa-ded', partner_id: 'p1', currency: 'RSD', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: true, is_dedicated: true, reference_number: '11-111' },
+      { id: 'pa-ord', partner_id: 'p1', currency: 'RSD', account_number: '105-0000000000002-22', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: false, reference_number: '22-222' },
+    ]
+    render(<TransactionDialog onClose={jest.fn()} transaction={storedRow({ partner_id: 'p1', account_number: null })} />)
+    await screen.findByText('Izmena transakcije')
+    await settle()
+    const shown = screen.getAllByRole('combobox').find(s => (s as HTMLSelectElement).value === 'pa-ord') as HTMLSelectElement
+    expect(shown).toBeTruthy()
+    const labels = Array.from(shown.querySelectorAll('option')).map(o => o.textContent)
+    expect(labels).toContain('105-0000000000001-11 — Izmišljena Banka · namenski ★')
+    expect(labels).toContain('105-0000000000002-22 — Izmišljena Banka')
+  })
+})
+
+describe('the reference number offered with the default account', () => {
+  it('comes from the ordinary account, never from a dedicated primary one', async () => {
+    db().rows.partner_accounts = [
+      { id: 'pa-ded', partner_id: 'p1', currency: 'RSD', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: true, is_dedicated: true, reference_number: '11-111' },
+      { id: 'pa-ord', partner_id: 'p1', currency: 'RSD', account_number: '105-0000000000002-22', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: false, reference_number: '22-222' },
+    ]
+    render(<TransactionDialog onClose={jest.fn()} />)
+    await screen.findByText('Nova transakcija')
+    fireEvent.change(await screen.findByPlaceholderText('Pretraga partnera…'), { target: { value: 'Kupac' } })
+    fireEvent.click(await screen.findByText('Kupac Primer doo'))
+    await settle()
+    expect(await screen.findByDisplayValue('22-222')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('11-111')).toBeNull()
+  })
+})

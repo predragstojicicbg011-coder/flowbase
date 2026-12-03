@@ -168,3 +168,27 @@ describe('a receipt from a customer', () => {
     expect(screen.queryByText(/primljen od investitora/)).not.toBeInTheDocument()
   })
 })
+
+describe('the account offered for a partner on a line that names none', () => {
+  it('is the ordinary one when the primary flag sits on a dedicated account, which is marked', async () => {
+    mockTables.partner_accounts = [
+      { id: 'a1', partner_id: 'p1', account_number: '105-0000000000001-11', bank_name: 'Izmišljena Banka', is_primary: true, is_dedicated: true },
+      { id: 'a2', partner_id: 'p1', account_number: '105-0000000000002-22', bank_name: 'Izmišljena Banka', is_primary: false, is_dedicated: false },
+    ]
+    const noAccount = [
+      'Br. racuna#Datum#Izvod#Valuta#x#Duguje#Potrazuje',
+      line({ 1: '10.10.2026', 2: '41', 3: 'RSD', 5: '12.000,00', 11: 'BETON PLUS', 12: 'Placanje' }),
+    ].join('\n')
+    await importIt(noAccount)
+    fireEvent.click(await screen.findByText('BETON PLUS'))
+    const partnerInput = await screen.findByPlaceholderText('Pretražite ili unesite partnera…')
+    fireEvent.focus(partnerInput)
+    fireEvent.change(partnerInput, { target: { value: 'Beton' } })
+    fireEvent.mouseDown(await screen.findByText('Beton Plus doo'))
+    const label = await screen.findByText('Račun partnera (2)')
+    const select = label.parentElement!.querySelector('select') as HTMLSelectElement
+    expect(select.value).toBe('105-0000000000002-22')
+    const labels = Array.from(select.querySelectorAll('option')).map(o => o.textContent)
+    expect(labels).toContain('105-0000000000001-11 · Izmišljena Banka · namenski ★')
+  })
+})

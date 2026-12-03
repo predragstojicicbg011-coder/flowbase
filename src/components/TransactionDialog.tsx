@@ -18,7 +18,7 @@ import InlineCategoryAdd from './InlineCategoryAdd'
 
 import CreditInstallmentSelector from './CreditInstallmentSelector'
 import { useCreditPayment } from './useCreditPayment'
-import { chooseAccount, carriedAccountOf } from '../services/partnerAccountChoice'
+import { chooseAccount, carriedAccountOf, defaultAccount, accountSuffix } from '../services/partnerAccountChoice'
 import { DIALOG, chrome } from './dialogTheme'
 import SearchableSelect from './SearchableSelect'
 import { REVENUE_STREAMS } from '../services/revenueStreams'
@@ -566,7 +566,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       setShowBankFields(true)
 
       if (!carried) {
-        const fallback = accounts.find((a: any) => a.is_primary) || accounts[0]
+        const fallback = defaultAccount(accounts)
         if (fallback?.reference_number) {
           setRefNum((prev: string) => prev || fallback.reference_number || '')
         }
@@ -1871,7 +1871,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                           <select style={s.select} value={selectedAccountId} onChange={e => handleAccountSelect(e.target.value)}>
                             {!selectedAccountId && <option value="">Uneto ručno — nije sačuvan račun</option>}
                             {partnerAccounts.map((acc: any) => (
-                              <option key={acc.id} value={acc.id}>{acc.account_number}{acc.bank_name ? ` — ${acc.bank_name}` : ''}{acc.is_primary ? ' ★' : ''}</option>
+                              <option key={acc.id} value={acc.id}>{acc.account_number}{acc.bank_name ? ` — ${acc.bank_name}` : ''}{accountSuffix(acc)}{acc.is_primary ? ' ★' : ''}</option>
                             ))}
                           </select>
                           {!selectedAccountId && (

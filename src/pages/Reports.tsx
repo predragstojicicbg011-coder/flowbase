@@ -12,7 +12,7 @@ import { adjustmentSummary } from '../services/documentType'
 import { toRsd, toEur } from '../services/allocationDisplay'
 import { fmtMoney, fmtNum } from '../utils/formatters'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
-import { findAccountByNumber, defaultAccount } from '../services/partnerAccountChoice'
+import { findAccountByNumber, defaultAccount, accountSuffix } from '../services/partnerAccountChoice'
 import { countOf } from '../utils/plural'
 import { invoicesWithDocuments } from '../services/sef/invoiceDocuments'
 import DocumentViewerDialog from '../components/DocumentViewerDialog'
@@ -709,7 +709,7 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
                             <option value="">Izaberite račun…</option>
                             {billUnsaved && <option value="bill">{inv.account_number} — Sa fakture</option>}
                             {partnerAccounts.map(pa => (
-                              <option key={pa.id} value={pa.id}>{pa.account_number}{pa.is_primary ? ' ★' : ''}{pa.bank_name ? ` — ${pa.bank_name.substring(0, 20)}` : ''}</option>
+                              <option key={pa.id} value={pa.id}>{pa.account_number}{accountSuffix(pa)}{pa.is_primary ? ' ★' : ''}{pa.bank_name ? ` — ${pa.bank_name.substring(0, 20)}` : ''}</option>
                             ))}
                           </select>
                         ) : (
