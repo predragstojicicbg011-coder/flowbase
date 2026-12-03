@@ -13,9 +13,11 @@
 //     (`canonicalAccount`), so „160-553857-18“ and „160000000055385718“ are
 //     one account and never added twice;
 //   - it never updates or deletes an account and never changes which one is
-//     the primary (★). A partner with no account at all gets its first added
-//     account as the primary, as every other insert path in the app does
-//     (PartnerDialog, InvoiceDialog: `is_primary: accounts.length === 0`);
+//     the primary (★). A partner with no ordinary account gets its first added
+//     ordinary account as the primary (`becomesPrimary`); a dedicated account
+//     (namenski račun, which the register lists as „Не подлеже блокади“) is
+//     never primary. The only change to an existing account is the mark
+//     „namenski“, added where the register says so and never taken away;
 //   - it skips foreign partners, and adds nothing where the register's PIB
 //     or MB differs from the partner's (listed for a person to look at);
 //   - it asks the register no faster than once a second;
@@ -25,7 +27,7 @@
 // The pure parts are here, with the loop's IO passed in, so all of it is
 // tested without a database or the register.
 
-import { canonicalAccount } from './partnerAccountChoice'
+import { canonicalAccount, becomesPrimary } from './partnerAccountChoice'
 
 /** The register is not asked more often than this. */
 export const REGISTER_DELAY_MS = 1000
@@ -33,6 +35,8 @@ export const REGISTER_DELAY_MS = 1000
 export interface RegisterAccount {
   account: string
   bankName?: string | null
+  /** The register lists it as not subject to blocking. */
+  dedicated?: boolean
 }
 
 /** What a partner is looked up by: its matični broj, or else its PIB. */
@@ -146,17 +150,44 @@ export interface AccountInsert {
   bank_name: string | null
   currency: 'RSD'
   is_primary: boolean
+  is_dedicated: boolean
 }
 
-/** The rows to insert: dinar accounts, the first one primary only when the partner had no account at all. */
-export function accountRows(partnerId: string, existingCount: number, toAdd: RegisterAccount[]): AccountInsert[] {
-  return toAdd.map((a, i) => ({
-    partner_id: partnerId,
-    account_number: a.account,
-    bank_name: a.bankName || null,
-    currency: 'RSD',
-    is_primary: existingCount === 0 && i === 0,
-  }))
+/**
+ * The rows to insert: dinar accounts. `ordinaryCount` is how many ordinary
+ * (not dedicated) accounts the partner already has; the first ordinary account
+ * added becomes the primary only when there were none, a dedicated one never.
+ */
+export function accountRows(partnerId: string, ordinaryCount: number, toAdd: RegisterAccount[]): AccountInsert[] {
+  let ordinary = ordinaryCount
+  return toAdd.map(a => {
+    const dedicated = a.dedicated === true
+    const is_primary = becomesPrimary(ordinary, dedicated)
+    if (!dedicated) ordinary++
+    return {
+      partner_id: partnerId,
+      account_number: a.account,
+      bank_name: a.bankName || null,
+      currency: 'RSD' as const,
+      is_primary,
+      is_dedicated: dedicated,
+    }
+  })
+}
+
+/**
+ * The saved accounts the register keeps as dedicated and that are not marked
+ * yet. A mark is only ever added: an account the register calls ordinary, or
+ * does not know, is never returned.
+ */
+export function accountsToMarkDedicated(
+  existing: { id: string; account_number: string | null; is_dedicated?: boolean | null }[],
+  fromRegister: RegisterAccount[],
+): string[] {
+  const dedicated = new Set(fromRegister.filter(r => r.dedicated === true).map(r => canonicalAccount(r.account)).filter(Boolean))
+  return existing
+    .filter(e => e.is_dedicated !== true && dedicated.has(canonicalAccount(e.account_number)))
+    .map(e => e.id)
 }
 
 // ── The run ─────────────────────────────────────────────────────────────────

@@ -160,10 +160,13 @@ export interface RegisterCompany {
   municipality: string
   activity: string
   /** Open accounts only, newest first. */
-  accounts: { account: string; bankName: string; opened: string }[]
+  accounts: { account: string; bankName: string; opened: string; dedicated: boolean }[]
 }
 
 const isOpen = (r: RegisterRow) => /укључен/i.test(r.status)
+
+/** A dedicated account (namenski račun): the register lists it as not subject to blocking. */
+export const isDedicatedRow = (r: RegisterRow): boolean => /не\s*подлеже/i.test(r.blockable)
 
 /**
  * The company the rows describe. Its name and address as on the newest open
@@ -176,7 +179,7 @@ export function companyFromRows(rows: RegisterRow[]): RegisterCompany | null {
   return {
     name: head.name, mb: head.mb, pib: head.pib, address: head.address, city: head.city,
     municipality: head.municipality, activity: head.activity,
-    accounts: open.map(r => ({ account: r.account, bankName: r.bankName, opened: r.opened })),
+    accounts: open.map(r => ({ account: r.account, bankName: r.bankName, opened: r.opened, dedicated: isDedicatedRow(r) })),
   }
 }
 

@@ -116,7 +116,7 @@ describe('the run', () => {
     expect(mockState.invokes.map(i => i.body)).toEqual([{ mb: '12345678' }, { pib: '100000001' }, { mb: '87654321' }])
     expect(mockState.inserts).toEqual([{
       table: 'partner_accounts',
-      rows: [{ partner_id: 'p1', account_number: A2, bank_name: 'Banka B', currency: 'RSD', is_primary: false }],
+      rows: [{ partner_id: 'p1', account_number: A2, bank_name: 'Banka B', currency: 'RSD', is_primary: false, is_dedicated: false }],
     }])
   })
 

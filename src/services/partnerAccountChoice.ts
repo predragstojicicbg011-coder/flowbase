@@ -36,6 +36,9 @@ export interface PartnerAccountLite {
   model?: string | null
   reference_number?: string | null
   is_primary?: boolean | null
+  /** A dedicated account (namenski račun, e.g. sick-leave refunds; not subject to
+   *  blocking). Never primary and never offered as a default. */
+  is_dedicated?: boolean | null
   /** Which bank it is at. Not used in choosing; named beside it on a payment
    *  order, which is the one thing a reader checks an account number against. */
   bank_name?: string | null
@@ -122,15 +125,38 @@ export function findAccountByNumber(
   return accounts.find(a => sameAccountNumber(a.account_number, number)) || null
 }
 
+/** Whether the account is a dedicated one (namenski račun). */
+export function isDedicated(a: { is_dedicated?: boolean | null }): boolean {
+  return a.is_dedicated === true
+}
+
+/** What a list writes after a dedicated account's number. */
+export const DEDICATED_SUFFIX = ' · namenski'
+
+/** `DEDICATED_SUFFIX` for a dedicated account, otherwise nothing. */
+export function accountSuffix(a: { is_dedicated?: boolean | null }): string {
+  return isDedicated(a) ? DEDICATED_SUFFIX : ''
+}
+
 /**
- * The account to offer where a record names none: the primary, or the first.
+ * Whether a new account becomes the partner's primary: only an ordinary
+ * account, and only when the partner has no ordinary account yet.
+ */
+export function becomesPrimary(ordinaryAlready: number, dedicated: boolean): boolean {
+  return !dedicated && ordinaryAlready === 0
+}
+
+/**
+ * The account to offer where a record names none: the primary ordinary
+ * account, or else the first ordinary one, or null.
  *
- * The fallback to the first is not arbitrary — the query orders by
- * `is_primary desc`, so the first is the primary wherever one is flagged, and
- * a partner with no flag at all still has a sensible default rather than none.
+ * A dedicated account is never offered, whatever its flag says: it is not
+ * for paying suppliers. The query orders by `is_primary desc`, so the first
+ * ordinary one is the primary wherever one is flagged.
  */
 export function defaultAccount(accounts: PartnerAccountLite[]): PartnerAccountLite | null {
-  return accounts.find(a => a.is_primary) || accounts[0] || null
+  const ordinary = accounts.filter(a => !isDedicated(a))
+  return ordinary.find(a => a.is_primary) || ordinary[0] || null
 }
 
 /**

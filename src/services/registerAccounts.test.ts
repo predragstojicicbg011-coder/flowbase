@@ -1,5 +1,5 @@
 import {
-  registerKeyFor, isSerbia, classifyPartner, registerMismatch, missingAccounts, accountRows, startRun, recordOutcome, runRegisterAccounts,
+  registerKeyFor, isSerbia, classifyPartner, registerMismatch, missingAccounts, accountRows, accountsToMarkDedicated, startRun, recordOutcome, runRegisterAccounts,
   functionErrorMessage, REGISTER_DELAY_MS, type RunDeps, type RegisterRunSummary, type AccountInsert,
   type LookupResult, type RegisterKey,
 } from './registerAccounts'
@@ -78,12 +78,37 @@ describe('which accounts are missing', () => {
 describe('the rows to insert', () => {
   it('a partner with no account: the first added becomes the primary, the rest do not', () => {
     expect(accountRows('p1', 0, [{ account: A1, bankName: 'Banka A' }, { account: A2 }])).toEqual([
-      { partner_id: 'p1', account_number: A1, bank_name: 'Banka A', currency: 'RSD', is_primary: true },
-      { partner_id: 'p1', account_number: A2, bank_name: null, currency: 'RSD', is_primary: false },
+      { partner_id: 'p1', account_number: A1, bank_name: 'Banka A', currency: 'RSD', is_primary: true, is_dedicated: false },
+      { partner_id: 'p1', account_number: A2, bank_name: null, currency: 'RSD', is_primary: false, is_dedicated: false },
     ])
+  })
+  it('a dedicated account first: the first ordinary one becomes the primary', () => {
+    const rows = accountRows('p', 0, [{ account: A1, dedicated: true }, { account: A2 }, { account: A3 }])
+    expect(rows.map(r => r.is_primary)).toEqual([false, true, false])
+    expect(rows.map(r => r.is_dedicated)).toEqual([true, false, false])
+  })
+  it('a partner with a dedicated account only still gets a primary from the first ordinary one', () => {
+    expect(accountRows('p', 0, [{ account: A2 }]).map(r => r.is_primary)).toEqual([true])
   })
   it('a partner with an account keeps its primary', () => {
     expect(accountRows('p1', 1, [{ account: A2 }]).map(r => r.is_primary)).toEqual([false])
+  })
+})
+
+describe('which saved accounts the register calls dedicated', () => {
+  const reg = (dedicated: boolean) => [{ account: '105-0000000000001-11', dedicated }]
+  it('marks a saved account the register keeps as dedicated, compared canonically', () => {
+    expect(accountsToMarkDedicated([{ id: 'x', account_number: '105-1-11', is_dedicated: false }], reg(true))).toEqual(['x'])
+  })
+  it('an account already marked is not returned', () => {
+    expect(accountsToMarkDedicated([{ id: 'x', account_number: '105-1-11', is_dedicated: true }], reg(true))).toEqual([])
+  })
+  it('never removes a mark: the register saying it is not dedicated returns nothing', () => {
+    expect(accountsToMarkDedicated([{ id: 'x', account_number: '105-1-11', is_dedicated: true }], reg(false))).toEqual([])
+    expect(accountsToMarkDedicated([{ id: 'x', account_number: '105-1-11', is_dedicated: null }], reg(false))).toEqual([])
+  })
+  it('an account the register does not know is left alone', () => {
+    expect(accountsToMarkDedicated([{ id: 'x', account_number: '160-5-25', is_dedicated: true }], reg(true))).toEqual([])
   })
 })
 
@@ -158,7 +183,7 @@ describe('the run', () => {
       `sleep ${REGISTER_DELAY_MS}`, 'lookup 87654321',
     ])
     expect(REGISTER_DELAY_MS).toBeGreaterThanOrEqual(1000)
-    expect(f.inserted).toEqual([[{ partner_id: 'p1', account_number: A2, bank_name: 'Banka B', currency: 'RSD', is_primary: false }]])
+    expect(f.inserted).toEqual([[{ partner_id: 'p1', account_number: A2, bank_name: 'Banka B', currency: 'RSD', is_primary: false, is_dedicated: false }]])
     expect(s).toMatchObject({
       total: 3, done: 3, accountsAdded: 1, finished: true, stopped: false, current: null,
       partnersChanged: [{ id: 'p1', name: 'Prvi doo', added: 1 }],

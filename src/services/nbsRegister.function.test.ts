@@ -7,7 +7,7 @@ import {
 // lookup-pib function: one row per account, the company repeated on each.
 // The page below has the register's markup with a made-up company.
 
-const row = (o: { name: string; address: string; bank: string; account: string; status: string; opened: string }) => `
+const row = (o: { name: string; address: string; bank: string; account: string; status: string; opened: string; blockable?: string }) => `
   <tr>
     <td data-title="Назив корисника рачуна"><div><a href="/x"><b>${o.name}</b></a></div></td>
     <td data-title="Матични број"><div><b> <a href="/y">12345678</a></b></div></td>
@@ -21,7 +21,7 @@ const row = (o: { name: string; address: string; bank: string; account: string; 
     <td data-title="Рачун"><div><b>${o.account}</b></div></td>
     <td></td>
     <td data-title="Статус"><div style="color:darkgreen"><b> ${o.status}</b></div></td>
-    <td data-title="Подлеже/не подлеже блокади"><div> Подлеже блокади </div></td>
+    <td data-title="Подлеже/не подлеже блокади"><div> ${o.blockable ?? 'Подлеже блокади'} </div></td>
     <td data-title="Датум отварања"><div> ${o.opened} </div></td>
   </tr>`
 
@@ -61,8 +61,16 @@ describe('the company the rows describe', () => {
     const c = companyFromRows(parseRegisterPage(page([row(OLD), row(NEW), row(SHUT)], 3)).rows)
     expect(c).toMatchObject({ name: 'PRIMER DOO NOVI SAD', mb: '12345678', pib: '100000001', address: 'BULEVAR OSLOBOĐENJA 1', city: 'NOVI SAD' })
     expect(c?.accounts).toEqual([
-      { account: '160-0000000000002-22', bankName: 'Banca Intesa A.D.- Beograd', opened: '2026-02-03' },
-      { account: '325-9500600000001-11', bankName: 'OTP Banka Srbija a.d. Novi Sad', opened: '2003-07-29' },
+      { account: '160-0000000000002-22', bankName: 'Banca Intesa A.D.- Beograd', opened: '2026-02-03', dedicated: false },
+      { account: '325-9500600000001-11', bankName: 'OTP Banka Srbija a.d. Novi Sad', opened: '2003-07-29', dedicated: false },
+    ])
+  })
+
+  it('marks an account that is not subject to blocking as dedicated', () => {
+    const ded = { ...OLD, account: '105-0000000000001-11', blockable: 'Не подлеже блокади' }
+    const c = companyFromRows(parseRegisterPage(page([row(NEW), row(ded)], 2)).rows)
+    expect(c?.accounts.map(a => [a.account, a.dedicated])).toEqual([
+      ['160-0000000000002-22', false], ['105-0000000000001-11', true],
     ])
   })
 

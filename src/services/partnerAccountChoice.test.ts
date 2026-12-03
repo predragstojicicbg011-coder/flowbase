@@ -1,6 +1,7 @@
 import {
   accountDigits, sameAccountNumber, defaultAccount, findAccountByNumber,
-  chooseAccount, carriedAccountOf, type PartnerAccountLite,
+  chooseAccount, carriedAccountOf, isDedicated, accountSuffix, becomesPrimary, DEDICATED_SUFFIX,
+  type PartnerAccountLite,
 } from './partnerAccountChoice'
 
 const acc = (over: Partial<PartnerAccountLite> & { id: string }): PartnerAccountLite => ({
@@ -121,6 +122,45 @@ describe('comparing account numbers', () => {
   it('names the default account of a list', () => {
     expect(defaultAccount(accounts)?.id).toBe('p')
     expect(defaultAccount([])).toBeNull()
+  })
+})
+
+describe('a dedicated account is never the default', () => {
+  const ded = (id: string, over: Partial<PartnerAccountLite> = {}) =>
+    acc({ id, account_number: '105-0000000000001-11', is_dedicated: true, ...over })
+  const ord = (id: string, over: Partial<PartnerAccountLite> = {}) =>
+    acc({ id, account_number: '160-0000000000002-22', ...over })
+
+  it('a primary flagged dedicated loses to an ordinary account', () => {
+    expect(defaultAccount([ded('d', { is_primary: true }), ord('o')])?.id).toBe('o')
+  })
+  it('only dedicated accounts: no default', () => {
+    expect(defaultAccount([ded('d')])).toBeNull()
+  })
+  it('no primary: the first ordinary one', () => {
+    expect(defaultAccount([ded('d'), ord('b'), ord('c')])?.id).toBe('b')
+  })
+  it('a record that names a dedicated account keeps it', () => {
+    const d = ded('d')
+    const chosen = chooseAccount([d, ord('o', { is_primary: true })], { account_number: d.account_number, model: '97' })
+    expect(chosen?.accountId).toBe('d')
+    expect(chosen?.typedIn).toBe(false)
+  })
+  it('a new record with only dedicated accounts gets none', () => {
+    expect(chooseAccount([ded('d')], null)).toBeNull()
+  })
+  it('names a dedicated account in lists', () => {
+    expect(isDedicated(ded('d'))).toBe(true)
+    expect(isDedicated(ord('o'))).toBe(false)
+    expect(isDedicated({ is_dedicated: null })).toBe(false)
+    expect(accountSuffix(ded('d'))).toBe(' · namenski')
+    expect(accountSuffix(ord('o'))).toBe('')
+    expect(DEDICATED_SUFFIX).toBe(' · namenski')
+  })
+  it('becomes primary only when ordinary and the first ordinary one', () => {
+    expect(becomesPrimary(0, false)).toBe(true)
+    expect(becomesPrimary(1, false)).toBe(false)
+    expect(becomesPrimary(0, true)).toBe(false)
   })
 })
 
