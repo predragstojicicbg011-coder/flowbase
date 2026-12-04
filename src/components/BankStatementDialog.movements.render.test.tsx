@@ -35,6 +35,8 @@ jest.mock('../supabase', () => {
     /** `{ table: (row) => error | undefined }` — an insert the database refuses. */
     failInsert: {} as Record<string, ((row: any) => { message: string; code?: string } | undefined) | undefined>,
     rpcs: [] as { fn: string; args: any }[],
+    /** `{ table: error }` — every read of that table fails. */
+    failSelect: {} as Record<string, { message: string } | undefined>,
     seq: 0,
   }
 
@@ -62,6 +64,7 @@ jest.mock('../supabase', () => {
         db.rows[table] = (db.rows[table] || []).filter((r: any) => !matches(r))
         return { data: null, error: null }
       }
+      if (db.failSelect[table]) return { data: null, error: db.failSelect[table] }
       let rows = (db.rows[table] || []).filter(matches)
       if (st.single) return { data: rows[0] ?? null, error: rows[0] ? null : { message: 'nema reda' } }
       // `range` has to shorten the page or `fetchAllPages` never stops asking.
@@ -167,6 +170,7 @@ beforeEach(() => {
   d.writes.length = 0
   d.rpcs.length = 0
   d.failInsert = {}
+  d.failSelect = {}
   d.rows = {
     banks: [{ id: 'b1', name: 'Izmišljena Banka RSD', company_id: 'co', currency: 'RSD' }],
     partners: [], partner_accounts: [], pl_categories: [], pl_subcategories: [], departments: [],
@@ -465,6 +469,48 @@ describe('a movement the ledger will not take', () => {
     expect(wrote('import_logs')).toHaveLength(0)
   })
 
+  it('refuses a line that owes a principal with no movement behind it, before anything is written', async () => {
+    // Final review I2 / Ruling R14: the mirror would set the column to this
+    // repayment's net and the principal would vanish without a word.
+    db().rows.credits = [revolving({ name: 'Okvirna Sever' }), annuity()]
+    db().rows.credit_movements = []
+    await postPrincipal({ out: '100000' })
+    expect(warning()).toBe(
+      'Stavka 1: Linija Okvirna Sever ima glavnicu od 6.400.000,00 RSD, a nijedno kretanje. '
+      + 'Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano. Ništa nije sačuvano.')
+    expect(wrote('transactions')).toHaveLength(0)
+    expect(movements()).toHaveLength(0)
+    expect(wrote('import_logs')).toHaveLength(0)
+  })
+
+  it('refuses a drawdown on such a line too', async () => {
+    db().rows.credits = [revolving({ name: 'Okvirna Sever' }), annuity()]
+    db().rows.credit_movements = []
+    await openDialog()
+    fillRow({ inn: '200' })
+    fireEvent.click(screen.getByText('📥  Prihod', { normalizer: s => s }))
+    fireEvent.change(sectionSelect('Vrsta prihoda'), { target: { value: 'Krediti' } })
+    await screen.findByText('Povlačenje sa revolving linije')
+    fireEvent.change(sectionSelect('Povlačenje sa revolving linije'), { target: { value: LINE } })
+    await post()
+    expect(warning()).toContain('Linija Okvirna Sever ima glavnicu od 6.400.000,00 RSD, a nijedno kretanje.')
+    expect(wrote('transactions')).toHaveLength(0)
+    expect(movements()).toHaveLength(0)
+  })
+
+  it('names the line whose movements could not be read, and the reason', async () => {
+    await openDialog()
+    fillRow({ out: '100000' })
+    chooseType('Otplata kredita')
+    await chooseCredit(LINE)
+    fireEvent.click(screen.getByText('Povraćaj glavnice'))
+    db().failSelect.credit_movements = { message: 'veza je prekinuta' }
+    await post()
+    expect(warning()).toBe(
+      'Kretanja linije Linija Primer nisu mogla da se pročitaju, pa ništa nije sačuvano: veza je prekinuta.')
+    expect(wrote('transactions')).toHaveLength(0)
+  })
+
   it('refuses a repayment dated before the line was drawn, by name', async () => {
     await postPrincipal({ out: '100000', date: BEFORE_DRAWN })
     expect(warning()).toContain(`je pre dana kad je linija povučena (${sr(DRAWN_ON)})`)
@@ -640,6 +686,26 @@ describe('a drawdown over the line’s limit', () => {
     expect(warning()).toBe(
       `Stavka 2, Linija Primer: Povlačenje od 200,00 RSD dovelo bi liniju Linija Primer na 1.100,00 RSD `
       + `na dan ${sr(TODAY)}, preko limita od 1.000,00 RSD (raspoloživo: 100,00 RSD). Ništa nije sačuvano.`)
+    expect(wrote('transactions')).toHaveLength(0)
+    expect(movements()).toHaveLength(0)
+  })
+
+  it('prints a euro line’s limit refusal in euros, whatever the bank line’s currency', async () => {
+    // 23.440 dinars at 117,20 is 200 euros: the line is weighed, and the
+    // refusal printed, in its own money.
+    db().rows.credits = [revolving({ currency: 'EUR', credit_limit: '1000.00' })]
+    db().rows.credit_movements = [{ ...openingDraw, amount: '900.00' }]
+    await openDialog()
+    fillRow({ inn: '23440' })
+    fireEvent.click(screen.getByText('📥  Prihod', { normalizer: s => s }))
+    fireEvent.change(sectionSelect('Vrsta prihoda'), { target: { value: 'Krediti' } })
+    await screen.findByText('Povlačenje sa revolving linije')
+    fireEvent.change(sectionSelect('Povlačenje sa revolving linije'), { target: { value: LINE } })
+    await post()
+
+    expect(warning()).toBe(
+      `Stavka 1, Linija Primer: Povlačenje od 200,00 EUR dovelo bi liniju Linija Primer na 1.100,00 EUR `
+      + `na dan ${sr(TODAY)}, preko limita od 1.000,00 EUR (raspoloživo: 100,00 EUR). Ništa nije sačuvano.`)
     expect(wrote('transactions')).toHaveLength(0)
     expect(movements()).toHaveLength(0)
   })

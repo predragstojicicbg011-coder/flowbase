@@ -294,6 +294,40 @@ export function refuseMovement(
 }
 
 /**
+ * Why no movement may be recorded on this line yet: its principal column says
+ * it owes, and its ledger holds nothing. Null when the two agree.
+ *
+ * ── The principal that would vanish ─────────────────────────────────────────
+ *
+ * The database keeps `credits.principal_amount` equal to the net of the
+ * line's movements (`credit_movements_mirror`, 20261204090000). A line that
+ * owes a principal and has no movement — added the old way in the minutes
+ * between `db push` and `git push`, or an annuity edited into a revolving
+ * line, or a line opened at nothing and given a principal later — would lose
+ * that principal on its first movement: a draw of 100 leaves the column at
+ * 100, and every repayment before it is refused as more than the 0,00 the
+ * ledger says the line owes (final review I2, Ruling R14).
+ *
+ * The cure is the opening draw, and the credit dialog writes it when such a
+ * line is saved; so the sentence sends the owner there. It ends with no word
+ * about what was or was not written — each caller knows that and adds it.
+ *
+ * `movements` is the line's ledger as READ, before anything planned in the
+ * same post is added to it.
+ */
+export function refuseUnopenedLine(
+  line: { name?: string | null; currency?: string | null; principal_amount?: number | string | null },
+  movements: CreditMovement[],
+): string | null {
+  if (movements.length > 0) return null
+  const principal = Number(line.principal_amount)
+  if (!Number.isFinite(principal) || cents(principal) <= 0) return null
+  const name = line.name ? `Linija ${line.name}` : 'Linija'
+  return `${name} ima glavnicu od ${amountIn(line.currency || undefined)(principal)}, a nijedno kretanje. `
+    + 'Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano.'
+}
+
+/**
  * The movements already on file that say exactly what `candidate` says: the
  * same date, the same kind, the same amount to the cent.
  *

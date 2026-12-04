@@ -321,6 +321,23 @@ describe('povlačenje sa revolving linije', () => {
     expect(inserted('credit_movements')).toHaveLength(0)
   })
 
+  it('a line that owes a principal with no movement behind it is refused, and nothing is posted', async () => {
+    // Final review I2 / Ruling R14. The line was added the old way: its column
+    // says 20.000, its ledger says nothing. The first draw would leave the
+    // column at that draw alone, and the 20.000 would vanish unsaid.
+    mockTables.credits = [{ ...LINE, principal_amount: '20000.00' }]
+    mockTables.credit_movements = []
+    await importRows([inflow('03.11.2026', 'EUR', '5.000,00', 'Povlacenje jedan')])
+    await drawOn('Povlacenje jedan', 'lr-1')
+    await post(1)
+
+    expect(banner()).toContain('03.11.2026. Povlacenje jedan: Linija Linija A ima glavnicu od 20.000,00 EUR, '
+      + 'a nijedno kretanje. Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano. '
+      + 'Ništa nije proknjiženo.')
+    expect(inserted('transactions')).toHaveLength(0)
+    expect(inserted('credit_movements')).toHaveLength(0)
+  })
+
   it('an annuity credit is never offered as a drawdown line', async () => {
     mockTables.credits = [LINE, {
       id: 'an-1', name: 'Anuitet A', bank: 'Izmišljena Banka', currency: 'EUR', kind: 'annuity',

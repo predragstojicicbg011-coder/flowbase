@@ -42,7 +42,7 @@ import SystemCategoryNotice from './SystemCategoryNotice'
 import { creditLegBooker, checkCreditCurrency, payableInCreditCurrency } from '../services/creditPayment'
 import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
 import {
-  refuseMovement, identicalMovements, revolvingLineLabel, type CreditMovement,
+  refuseMovement, refuseUnopenedLine, identicalMovements, revolvingLineLabel, type CreditMovement,
 } from '../services/creditMovements'
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fmtDate } from './RevolvingCredits'
@@ -559,8 +559,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         // `kind` decides whether the principal/interest question is asked at
         // all, the two dates are what a movement is weighed against before
         // anything is written, and `credit_limit` is what the drawdown list
-        // prints as "raspoloživo" and what the pre-flight weighs a draw by.
-        .from('credits').select('id,name,bank,rate_description,currency,kind,disbursement_date,maturity_date,credit_limit')
+        // prints as "raspoloživo" and what the pre-flight weighs a draw by;
+        // `principal_amount` says whether a line with no movement owes one.
+        .from('credits').select('id,name,bank,rate_description,currency,kind,disbursement_date,maturity_date,credit_limit,principal_amount')
         .eq('status', 'active').order('name')
       // A credit's figures are in its own currency; a missing one reads as
       // RSD, as in useCreditPayment.
@@ -1571,6 +1572,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // it in this same statement, in date order, so two repayments that each
     // fit alone and do not fit together are caught here.
     const planned: { row: StatementRow; movement: CreditMovement & { credit_id: string } }[] = []
+    /**
+     * The line whose ledger is being read, while it is. Everything else in the
+     * try below can throw too -- the rates a movement is converted at above
+     * all -- and the catch says which it was instead of calling every fault a
+     * failed read.
+     */
+    let readingLine: string | null = null
     try {
       const asked: { row: StatementRow; movement: CreditMovement & { credit_id: string } }[] = []
       for (const row of validRows) {
@@ -1593,7 +1601,22 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const duplicates: string[] = []
       for (const { row, movement } of inOrder) {
         const theCredit = credits.find((c: any) => c.id === movement.credit_id)
-        if (!ledger[movement.credit_id]) ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+        if (!ledger[movement.credit_id]) {
+          readingLine = movement.credit_id
+          ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+          readingLine = null
+          // ── A principal with no movement behind it (Ruling R14) ─────────
+          //
+          // Asked of the ledger as READ, before this statement's own rows are
+          // added to it: the mirror would overwrite that principal with this
+          // statement's first movement, and the line would lose it unsaid.
+          const unopened = refuseUnopenedLine(theCredit || {}, ledger[movement.credit_id])
+          if (unopened) {
+            setError(`${rowLabel(row)}: ${unopened} Ništa nije sačuvano.`)
+            setPosting(false)
+            return
+          }
+        }
         const refused = refuseMovement(movement, ledger[movement.credit_id], {
           drawnOn: theCredit?.disbursement_date,
           maturity: theCredit?.maturity_date,
@@ -1634,7 +1657,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         return
       }
     } catch (err: any) {
-      setError(`Kretanja linije nisu mogla da se pročitaju, pa ništa nije sačuvano: ${withoutStop(err?.message || String(err))}.`)
+      const why = withoutStop(err?.message || String(err))
+      setError(readingLine
+        ? `Kretanja linije ${creditName(readingLine)} nisu mogla da se pročitaju, pa ništa nije sačuvano: ${why}.`
+        : `${why}. Ništa nije sačuvano.`)
       setPosting(false)
       return
     }

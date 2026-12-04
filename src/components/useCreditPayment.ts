@@ -29,6 +29,12 @@ export interface CreditOption {
   maturity_date?: string | null
   /** The line's limit; null is none. A repayment ignores it. */
   credit_limit?: number | string | null
+  /**
+   * What the credit row says is owed. On a revolving line it is the net of
+   * the movements, and a line that owes one with NO movement is refused a
+   * movement until it is saved on Krediti (`refuseUnopenedLine`, Ruling R14).
+   */
+  principal_amount?: number | string | null
 }
 
 export interface CreditInstallment {
@@ -51,7 +57,7 @@ export function useCreditPayment() {
   useEffect(() => {
     supabase
       .from('credits')
-      .select('id, name, bank, rate_description, currency, kind, disbursement_date, maturity_date, credit_limit')
+      .select('id, name, bank, rate_description, currency, kind, disbursement_date, maturity_date, credit_limit, principal_amount')
       .eq('status', 'active')
       .order('name')
       .then(({ data }) => {

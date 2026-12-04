@@ -65,7 +65,7 @@ import {
 } from '../services/creditPayment'
 import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
 import {
-  refuseMovement, identicalMovements, revolvingLineLabel, type CreditMovement,
+  refuseMovement, refuseUnopenedLine, identicalMovements, revolvingLineLabel, type CreditMovement,
 } from '../services/creditMovements'
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { CreditDialog, type CreatedLine } from './CreditDialog'
@@ -1856,7 +1856,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         .filter(Boolean)))
       if (involved.length > 0) {
         const { data: lines, error: linesErr } = await supabase.from('credits')
-          .select('id,name,bank,currency,kind,status,credit_limit,disbursement_date,maturity_date')
+          .select('id,name,bank,currency,kind,status,credit_limit,disbursement_date,maturity_date,principal_amount')
           .in('id', involved)
         if (linesErr) throw linesErr
         // A missing currency reads as RSD, as in the list above.
@@ -1929,7 +1929,17 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       const duplicates: string[] = []
       for (const { row, movement } of planned) {
         const theLine = fresh[movement.credit_id]
-        if (!ledger[movement.credit_id]) ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+        if (!ledger[movement.credit_id]) {
+          ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+          // A principal with no movement behind it (Ruling R14), asked of the
+          // ledger as read, before this import's own rows are added: the
+          // mirror would overwrite it with the first of them, unsaid.
+          const unopened = refuseUnopenedLine(theLine || {}, ledger[movement.credit_id])
+          if (unopened) {
+            refuse(`${rowLabel(row)}: ${unopened} Ništa nije proknjiženo.`)
+            return
+          }
+        }
         const refused = refuseMovement(movement, ledger[movement.credit_id], {
           drawnOn: theLine?.disbursement_date,
           maturity: theLine?.maturity_date,

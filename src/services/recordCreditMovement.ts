@@ -30,7 +30,7 @@
 // Every sentence that leaves this file reaches a dialog, so every one is
 // Serbian; the database's own refusal is Serbian already (20261204110000).
 
-import { refuseMovement, type CreditMovement } from './creditMovements'
+import { refuseMovement, refuseUnopenedLine, type CreditMovement } from './creditMovements'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { revolvingSchedule, type RateReset, type ScheduleRow } from './revolvingCredit'
 import { srMonth } from './sef/archiveClient'
@@ -310,6 +310,13 @@ export async function recordCreditMovement(
 
     const before = await readMovements(client, movement.credit_id)
     if ('message' in before) return { ok: false, message: before.message }
+
+    // A principal with no movement behind it would be overwritten by the
+    // mirror on this first movement (Ruling R14). Asked before anything else:
+    // until the opening draw is on file, no other answer about this line is
+    // one the ledger can give.
+    const unopened = refuseUnopenedLine(credit, before.movements)
+    if (unopened) return { ok: false, message: `${unopened} Kretanje nije upisano.` }
 
     const today = new Date().toISOString().slice(0, 10)
     const refused = refuseMovement(movement, before.movements, {

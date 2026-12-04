@@ -13,6 +13,8 @@ jest.mock('../supabase', () => {
   const calls: any[] = []
   /** Tables whose write is refused, with the database's words; `credits_delete` for the undo. */
   const failures: Record<string, string> = {}
+  /** What a READ of a table answers; absent answers nothing. */
+  const reads: Record<string, any[]> = {}
   const make = (table: string) => {
     const rec: any = { table, eq: [] as any[] }
     const chain: any = {
@@ -30,20 +32,25 @@ jest.mock('../supabase', () => {
         if (table === 'companies') {
           return Promise.resolve({ data: [{ id: 'comp-1', name: 'Primer doo' }], error: null }).then(f)
         }
-        const why = table === 'credits' && rec.op === 'delete' ? failures.credits_delete : failures[table]
+        // A read fails only when told to by `<table>_read`; a write by `<table>`.
+        const why = !rec.op ? failures[`${table}_read`]
+          : table === 'credits' && rec.op === 'delete' ? failures.credits_delete : failures[table]
+        if (!why && !rec.op && reads[table]) return Promise.resolve({ data: reads[table], error: null }).then(f)
         return Promise.resolve(why ? { data: null, error: { message: why } } : { data: null, error: null }).then(f)
       },
     }
     return chain
   }
-  return { supabase: { from: make }, __calls: calls, __failures: failures }
+  return { supabase: { from: make }, __calls: calls, __failures: failures, __reads: reads }
 })
 
 const written = () => (jest.requireMock('../supabase') as any).__calls as any[]
 const failures = () => (jest.requireMock('../supabase') as any).__failures as Record<string, string>
+const reads = () => (jest.requireMock('../supabase') as any).__reads as Record<string, any[]>
 beforeEach(() => {
   written().length = 0
   for (const k of Object.keys(failures())) delete failures()[k]
+  for (const k of Object.keys(reads())) delete reads()[k]
 })
 
 /** 'YYYY-MM-DD' as the screen prints it: `fmtDate`, with the trailing dot. */
@@ -282,9 +289,9 @@ describe('a new revolving credit is born with its opening draw', () => {
     expect(movementWritten()).toBeUndefined()
   })
 
-  it('writes none when correcting a credit that already exists', async () => {
-    edit(credit(), false)
-    fireEvent.change(principalBox(), { target: { value: '65000' } })
+  it('writes none when correcting a line that already has movements', async () => {
+    edit(credit(), true)
+    fireEvent.change(screen.getByPlaceholderText(/Intesa 100k/), { target: { value: 'Revolving Novo Ime' } })
     await save()
     await settle()
     expect(movementWritten()).toBeUndefined()
@@ -368,6 +375,122 @@ describe('a new revolving credit is born with its opening draw', () => {
     fireEvent.click(screen.getByText('Sačuvaj kredit'))
     await screen.findByText(/Upisivanje početnog povlačenja nije uspelo/)
     expect(onSaved).not.toHaveBeenCalled()
+  })
+})
+
+// ── A line that owes a principal and has no movement (final review I2) ─────
+//
+// Ruling R14: every door refuses a movement on such a line and sends the
+// owner to Krediti to save it, and saving it writes the opening draw.
+describe('a line saved with a principal and no movement gets its opening draw', () => {
+  const movementWritten = () => written().find(c => c.table === 'credit_movements' && c.op === 'insert')
+  const settle = () => new Promise(r => setTimeout(r, 40))
+  const saveEdit = async () => {
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(written().some(c => c.table === 'credits')).toBe(true))
+    await settle()
+  }
+
+  it('writes the draw for the principal, dated the day the line was drawn, after the credit', async () => {
+    edit(credit(), false)
+    await saveEdit()
+    expect(movementWritten()!.payload).toEqual({
+      credit_id: 'c1', moved_on: '2025-09-01', kind: 'draw', amount: 70000,
+    })
+    const order = written().map(c => `${c.table}.${c.op}`)
+    expect(order.indexOf('credits.update')).toBeLessThan(order.indexOf('credit_movements.insert'))
+  })
+
+  it('writes the figure typed, when the principal was corrected in the same save', async () => {
+    edit(credit(), false)
+    fireEvent.change(principalBox(), { target: { value: '65000' } })
+    await saveEdit()
+    expect(movementWritten()!.payload.amount).toBe(65000)
+  })
+
+  it('dates it the day the row was written when the line has no drawing date', async () => {
+    edit(credit({ disbursement_date: null, created_at: '2025-10-02T08:15:00+00:00' }), false)
+    await saveEdit()
+    expect(movementWritten()!.payload.moved_on).toBe('2025-10-02')
+  })
+
+  it('puts an annuity switched to a revolving line through the same rule', async () => {
+    edit(annuity({ principal_amount: 100000 }), false)
+    pickRevolving()
+    const dates = Array.from(document.querySelectorAll('input[type="date"]'))
+    fireEvent.change(dates[dates.length - 1], { target: { value: '2027-09-30' } })
+    await saveEdit()
+    expect(written().find(c => c.table === 'credits')!.payload.kind).toBe('revolving')
+    expect(movementWritten()!.payload).toEqual({
+      credit_id: 'c1', moved_on: '2025-09-01', kind: 'draw', amount: 100000,
+    })
+  })
+
+  it('writes none at a principal of nothing', async () => {
+    edit(credit({ principal_amount: 0 }), false)
+    await saveEdit()
+    expect(movementWritten()).toBeUndefined()
+  })
+
+  it('saves nothing when the ledger cannot be read', async () => {
+    failures().credit_movements_read = 'veza je prekinuta'
+    edit(credit(), false)
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    expect(await screen.findByText(
+      'Kretanja linije nisu mogla da se pročitaju: veza je prekinuta. Ništa nije sačuvano.')).toBeTruthy()
+    await settle()
+    expect(written()).toEqual([])
+  })
+
+  it('writes none, and saves nothing, when the ledger has gained a movement since the page read it', async () => {
+    reads().credit_movements = [{ id: 'mv-1' }]
+    edit(credit(), false)
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    expect(await screen.findByText(/Linija u međuvremenu ima upisana kretanja/)).toBeTruthy()
+    await settle()
+    expect(written()).toEqual([])
+  })
+
+  it('says the credit is saved and the draw is not, and does not report success', async () => {
+    failures().credit_movements = 'permission denied for table credit_movements'
+    const onSaved = jest.fn()
+    render(<CreditDialog credit={credit()} hasMovements={false} onClose={() => {}} onSaved={onSaved} />)
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    expect(await screen.findByText(
+      'Upisivanje početnog povlačenja nije uspelo: permission denied for table credit_movements. '
+      + 'Kredit je sačuvan, ali bez početnog povlačenja od 70.000,00 EUR, pa linija i dalje ne prima '
+      + 'ni povlačenje ni povraćaj. Pritisnite „Sačuvaj izmene“ ponovo.')).toBeTruthy()
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('refuses a draw over the line’s limit before anything is written', async () => {
+    edit(credit({ credit_limit: 50000 }), false)
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    expect(await screen.findByText(/Povlačenje od 70\.000,00 EUR dovelo bi liniju Revolving Primer na 70\.000,00 EUR/)).toBeTruthy()
+    await settle()
+    expect(written()).toEqual([])
+  })
+
+  it('tells the owner, under the box, that saving writes the draw', () => {
+    edit(credit(), false)
+    expect(screen.getByText('Početno povlačenje *')).toBeTruthy()
+    expect(screen.getByText(/Čuvanjem se ovaj iznos upisuje kao početno/)).toBeTruthy()
+  })
+})
+
+// ── The kind of a line with movements (final review m3) ──────────────────
+describe('the kind of a revolving line that has movements', () => {
+  const kindButton = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement
+
+  it('is locked, and says why', () => {
+    edit(credit(), true)
+    expect(kindButton('Anuitetni').disabled).toBe(true)
+    expect(screen.getByText(/Vrsta je zaključana jer linija ima upisana kretanja/)).toBeTruthy()
+  })
+
+  it('stays open on a line with no movement and no schedule', () => {
+    edit(credit(), false)
+    expect(kindButton('Anuitetni').disabled).toBe(false)
   })
 })
 

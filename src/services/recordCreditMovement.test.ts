@@ -176,11 +176,36 @@ describe('recording a movement', () => {
   })
 
   it('refuses a movement before the line was drawn', async () => {
-    const { client, log } = makeClient({ credits: [credit()], credit_movements: [], credit_rate_resets: [reset] })
+    // Opened at nothing: a line that owed a principal with an empty ledger
+    // would be refused for that first (see the next test).
+    const { client, log } = makeClient({ credits: [credit({ principal_amount: 0 })], credit_movements: [], credit_rate_resets: [reset] })
     const res = await recordCreditMovement(client, { credit_id: 'c1', kind: 'draw', moved_on: '2026-01-14', amount: 10 })
     expect(res.ok).toBe(false)
     expect((res as any).message).toContain('15.01.2026')
     expect(log).toEqual([])
+  })
+
+  it('refuses any movement on a line whose principal has no movement behind it, and writes nothing', async () => {
+    // Final review I2 / Ruling R14: the mirror would set the column to this
+    // draw alone, and the 1.000,00 the line owes would vanish without a word.
+    const { client, log } = makeClient({
+      credits: [credit({ name: 'Linija Primer', currency: 'RSD' })], credit_movements: [], credit_rate_resets: [reset],
+    })
+    const res = await recordCreditMovement(client, { credit_id: 'c1', kind: 'draw', moved_on: '2026-09-10', amount: 100 })
+    expect(res.ok).toBe(false)
+    expect((res as any).message).toBe('Linija Linija Primer ima glavnicu od 1.000,00 RSD, a nijedno kretanje. '
+      + 'Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano. Kretanje nije upisano.')
+    expect((res as any).recorded).toBeUndefined()
+    expect(log).toEqual([])
+  })
+
+  it('still records on a line opened at nothing, whose first movement is its first draw', async () => {
+    const { client, tables } = makeClient({
+      credits: [credit({ principal_amount: 0 })], credit_movements: [], credit_rate_resets: [reset],
+    })
+    const res = await recordCreditMovement(client, { credit_id: 'c1', kind: 'draw', moved_on: '2026-09-10', amount: 100 })
+    expect(res.ok).toBe(true)
+    expect(tables.credit_movements).toHaveLength(1)
   })
 
   it('reports a credit that cannot be read, and writes nothing', async () => {

@@ -1,5 +1,6 @@
 import {
   availableOn, balanceOn, balanceSeries, refuseMovement, identicalMovements, revolvingLineLabel,
+  refuseUnopenedLine,
   type CreditMovement,
 } from './creditMovements'
 
@@ -684,5 +685,25 @@ describe('the refusals speak Serbian', () => {
     const why = refuse()
     expect(why).not.toBeNull()
     expect(why).not.toMatch(english)
+  })
+})
+
+// ── A line that owes a principal and has no movement (final review I2) ──────
+describe('a line whose principal has no movement behind it', () => {
+  it('is refused by name, with the principal in its own currency', () => {
+    expect(refuseUnopenedLine({ name: 'Revolving A', currency: 'EUR', principal_amount: '7777.00' }, []))
+      .toBe('Linija Revolving A ima glavnicu od 7.777,00 EUR, a nijedno kretanje. '
+        + 'Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano.')
+  })
+
+  it('is not refused once the ledger holds anything', () => {
+    expect(refuseUnopenedLine({ name: 'Revolving A', currency: 'RSD', principal_amount: 100 },
+      [draw('2026-01-01', 100)])).toBeNull()
+  })
+
+  it('is not refused at a principal of nothing, which is a line opened from a statement', () => {
+    expect(refuseUnopenedLine({ name: 'Revolving A', currency: 'RSD', principal_amount: 0 }, [])).toBeNull()
+    expect(refuseUnopenedLine({ name: 'Revolving A', currency: 'RSD', principal_amount: null }, [])).toBeNull()
+    expect(refuseUnopenedLine({ name: 'Revolving A', currency: 'RSD', principal_amount: '0.004' }, [])).toBeNull()
   })
 })

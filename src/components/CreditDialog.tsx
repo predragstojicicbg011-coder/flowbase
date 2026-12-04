@@ -4,6 +4,7 @@ import { runWrite } from '../services/writeOrder'
 import { defaultMaturity } from '../services/revolvingCredit'
 import { refuseMovement } from '../services/creditMovements'
 import { fmtDate } from './RevolvingCredits'
+import { fmtMoney } from '../utils/formatters'
 import { useCompanies } from '../contexts/CompaniesContext'
 
 // ─── Why this is its own module ──────────────────────────────────────────────
@@ -48,6 +49,8 @@ export interface Credit {
   day_count?: number | null
   /** The most the line may owe, in its own currency. Null or absent: no limit. */
   credit_limit?: number | null
+  /** When the row was written: the date an opening draw falls back on. */
+  created_at?: string | null
 }
 
 /** The line a dialog opened from a statement row hands back through `onSaved`. */
@@ -155,8 +158,14 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
    * those rows, and leaves the rows themselves behind — a schedule with
    * nothing left to account for it. Delete the schedule first, deliberately,
    * or make a second credit.
+   *
+   * NOR ONE WITH MOVEMENTS (final review m3). A revolving line that has none
+   * of its interest instalments yet — no margin, so no schedule — would
+   * otherwise become an annuity with its movements still under it: the mirror
+   * stops following them, nothing that guards a movement sees the change, and
+   * the principal freezes at the last net.
    */
-  const kindLocked = editing && hasSchedule
+  const kindLocked = editing && (hasSchedule || hasMovements)
   const revolving = form.kind === 'revolving'
   /**
    * The principal of a revolving line that has movements is READ-ONLY.
@@ -242,6 +251,35 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
     }
   }
 
+  /**
+   * ── A line saved with a principal and no movement gets its opening draw ──
+   *
+   * The same rule `addNew` keeps for a new line, kept on a correction too
+   * (final review I2, Ruling R14). A revolving line that owes a principal and
+   * has no movement — added the old way between the two pushes, an annuity
+   * switched to revolving, a line opened at nothing from a statement and given
+   * a principal here — is a line whose principal the mirror would overwrite
+   * with its first movement, and every door refuses to record one on it and
+   * sends the owner here. Saving it writes the draw the line was missing.
+   *
+   * Asked of what the form will SAVE, not of what the row was: an annuity
+   * turned into a revolving line goes through the same rule.
+   */
+  const opensOnEdit = editing && revolving && !fromStatement && !hasMovements
+    && parseFloat(form.principal_amount) > 0
+
+  /**
+   * The day an opening draw is dated: the day the line was drawn, or — on a
+   * correction that has none — the earliest day the row knows, the day it
+   * was written, as the migration's seed dated every line (20261204090000).
+   */
+  const openingDrawOn = () => {
+    const today = new Date().toISOString().slice(0, 10)
+    if (form.disbursement_date) return form.disbursement_date
+    const written = editing ? str(credit?.created_at).slice(0, 10) : ''
+    return /^\d{4}-\d{2}-\d{2}$/.test(written) && written <= today ? written : today
+  }
+
   const handleSave = async () => {
     if (!form.name || !form.bank || (!fromStatement && !form.principal_amount)) {
       setError(fromStatement ? 'Unesite naziv i banku.' : 'Unesite naziv, banku i iznos glavnice.')
@@ -275,9 +313,9 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
       // before anything is written, so a credit is never made that its own
       // first movement would have been refused for.
       const amount = parseFloat(form.principal_amount)
-      if (!editing && !fromStatement && amount > 0) {
+      if ((!editing || opensOnEdit) && !fromStatement && amount > 0) {
         const refused = refuseMovement(
-          { moved_on: form.disbursement_date || today, kind: 'draw', amount },
+          { moved_on: openingDrawOn(), kind: 'draw', amount },
           [], {
             maturity: form.maturity_date, today,
             // An opening draw above the limit typed beside it is refused here,
@@ -329,10 +367,50 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
       notes: form.notes || null,
     }
 
-    const result = credit
+    // ── Asked of the database, not of the page that opened this form ──────
+    //
+    // `hasMovements` is what the page read when it loaded. A draw written
+    // since — or one an earlier save wrote before it reported a failure —
+    // would be written a second time, and the line would owe its principal
+    // twice. So before an opening draw on a correction, the ledger is read.
+    if (credit && opensOnEdit) {
+      const { data: onFile, error: readErr } = await supabase.from('credit_movements')
+        .select('id').eq('credit_id', credit.id)
+      if (readErr) {
+        setSaving(false)
+        setError(`Kretanja linije nisu mogla da se pročitaju: ${readErr.message}. Ništa nije sačuvano.`)
+        return
+      }
+      if ((onFile || []).length > 0) {
+        setSaving(false)
+        setError('Linija u međuvremenu ima upisana kretanja, pa je njena glavnica njihov zbir, a ne broj '
+          + 'koji se ovde kuca. Zatvorite prozor i otvorite liniju ponovo. Ništa nije sačuvano.')
+        return
+      }
+    }
+
+    let result = credit
       ? await runWrite('Čuvanje kredita',
         supabase.from('credits').update(fields).eq('id', credit.id))
       : await addNew(fields)
+
+    if (credit && opensOnEdit && result.ok) {
+      const amount = parseFloat(form.principal_amount)
+      const opened = await runWrite('Upisivanje početnog povlačenja',
+        supabase.from('credit_movements').insert({
+          credit_id: credit.id, moved_on: openingDrawOn(), kind: 'draw', amount,
+        }))
+      // The credit IS saved, and the draw is not: said so, and the form stays
+      // open with what was typed, so pressing save again writes the draw.
+      if (!opened.ok) {
+        result = {
+          ok: false,
+          message: `${opened.message.replace(/\.+$/, '')}. Kredit je sačuvan, ali bez početnog povlačenja od `
+            + `${fmtMoney(amount, form.currency)}, pa linija i dalje ne prima ni povlačenje ni povraćaj. `
+            + 'Pritisnite „Sačuvaj izmene“ ponovo.',
+        }
+      }
+    }
 
     setSaving(false)
     if (!result.ok) {
@@ -380,7 +458,9 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
               <button key={k} type="button" disabled={kindLocked}
                 onClick={() => set('kind', k)}
                 title={kindLocked
-                  ? 'Ovaj kredit već ima plan otplate. Dve vrste se otplaćuju različito, pa bi promena ostavila postojeće rate bez objašnjenja.'
+                  ? (hasSchedule
+                    ? 'Ovaj kredit već ima plan otplate. Dve vrste se otplaćuju različito, pa bi promena ostavila postojeće rate bez objašnjenja.'
+                    : 'Ova linija već ima povlačenja i povraćaje glavnice. Anuitetni kredit ih ne bi pratio.')
                   : undefined}
                 style={{
                   flex: 1, textAlign: 'left', cursor: kindLocked ? 'not-allowed' : 'pointer',
@@ -400,9 +480,11 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
 
           {kindLocked && (
             <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.6, margin: '-8px 0 18px' }}>
-              Vrsta je zaključana dok postoji plan otplate — upisane rate se otplaćuju
-              na jedan način, a druga vrsta ih ne bi objasnila. Sve ostalo možete da
-              ispravite.
+              {hasSchedule
+                ? 'Vrsta je zaključana dok postoji plan otplate — upisane rate se otplaćuju '
+                  + 'na jedan način, a druga vrsta ih ne bi objasnila. Sve ostalo možete da ispravite.'
+                : 'Vrsta je zaključana jer linija ima upisana kretanja — dug linije je njihov zbir, '
+                  + 'a anuitetni kredit ih ne bi pratio. Sve ostalo možete da ispravite.'}
             </div>
           )}
 
@@ -426,7 +508,7 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
             {/* From a statement row there is no principal to type: the row's own
                 posting records the draw. */}
             {!fromStatement && (
-              <Field label={principalLocked ? 'Preostala glavnica (neto kretanja)' : revolving && !editing ? 'Početno povlačenje *' : 'Iznos glavnice *'}>
+              <Field label={principalLocked ? 'Preostala glavnica (neto kretanja)' : revolving ? 'Početno povlačenje *' : 'Iznos glavnice *'}>
                 <input style={principalLocked ? { ...inp, background: 'transparent', color: '#7A9BB8', cursor: 'not-allowed' } : inp}
                   type="number" placeholder="100000" value={form.principal_amount}
                   readOnly={principalLocked}
@@ -435,6 +517,12 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
                   <div style={note}>
                     Ovo je neto iznos kretanja na liniji. Menja se kad se povraćaj ili povlačenje
                     glavnice proknjiži iz izvoda — ne kucanjem ovde.
+                  </div>
+                )}
+                {editing && revolving && !principalLocked && (
+                  <div style={note}>
+                    Linija još nema nijedno kretanje. Čuvanjem se ovaj iznos upisuje kao početno
+                    povlačenje, na datum povlačenja.
                   </div>
                 )}
               </Field>

@@ -799,6 +799,32 @@ describe('a movement the ledger will not take', () => {
     expect(movements()[0].amount).toBe(1500000)
   })
 
+  it('refuses a line that owes a principal with no movement behind it, before any write', async () => {
+    // Final review I2 / Ruling R14: the mirror would set the column to the
+    // net of this repayment alone, and the principal would vanish unsaid.
+    db().rows.credits = [revolving({ name: 'Okvirna Sever' }), annuity()]
+    db().rows.credit_movements = []
+    await correctIntoARepayment({ amount: 100000, amount_rsd: 100000, amount_eur: 853.24 })
+    expect(warning()).toContain(
+      'Linija Okvirna Sever ima glavnicu od 6.400.000,00 RSD, a nijedno kretanje. '
+      + 'Otvorite je u Kreditima i sačuvajte, pa će početno povlačenje biti upisano. Ništa nije sačuvano.')
+    expect(wrote('transactions')).toHaveLength(0)
+    expect(wrote('transactions', 'update')).toHaveLength(0)
+    expect(movements()).toHaveLength(0)
+  })
+
+  it('refuses it on a repayment typed in fresh as well', async () => {
+    db().rows.credits = [revolving({ name: 'Okvirna Sever' }), annuity()]
+    db().rows.credit_movements = []
+    await openNewCreditPayment('100000')
+    await chooseCredit(LINE)
+    fireEvent.click(screen.getByText('Povraćaj glavnice'))
+    await save()
+    expect(warning()).toContain('Linija Okvirna Sever ima glavnicu od 6.400.000,00 RSD, a nijedno kretanje.')
+    expect(wrote('transactions')).toHaveLength(0)
+    expect(movements()).toHaveLength(0)
+  })
+
   it('refuses a repayment dated before the line was drawn, by name', async () => {
     await correctIntoARepayment({ transaction_date: BEFORE_DRAWN, amount: 100000, amount_rsd: 100000, amount_eur: 853.24 })
     expect(warning()).toContain(`je pre dana kad je linija povučena (${sr(DRAWN_ON)})`)

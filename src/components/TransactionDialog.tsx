@@ -41,7 +41,7 @@ import SystemCategoryNotice from './SystemCategoryNotice'
 import { creditLegBooker, checkCreditCurrency, payableInCreditCurrency } from '../services/creditPayment'
 import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
 import {
-  refuseMovement, identicalMovements, type CreditMovement,
+  refuseMovement, refuseUnopenedLine, identicalMovements, type CreditMovement,
 } from '../services/creditMovements'
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fetchAllPages } from '../utils/fetchAllPages'
@@ -1307,6 +1307,13 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // than a balance this save is not going to lower.
         if (!alreadyRecorded) {
           const ledger = await movementsOf(selectedCreditId)
+          // A principal with no movement behind it (Ruling R14): the mirror
+          // would overwrite it with this repayment's net, unsaid.
+          const unopened = refuseUnopenedLine(theCredit || {}, ledger)
+          if (unopened) {
+            setPostError(`${unopened} Ništa nije sačuvano.`)
+            return
+          }
           const refused = refuseMovement(repayment, ledger, {
             drawnOn: theCredit?.disbursement_date,
             maturity: theCredit?.maturity_date,
