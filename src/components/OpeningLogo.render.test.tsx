@@ -60,6 +60,18 @@ describe('OpeningLogo', () => {
     expect(subscribe).not.toHaveBeenCalled()
   })
 
+  it('blurs the page behind the logo rather than covering it, with a solid fallback', () => {
+    render(<OpeningLogo enabled authLoading />)
+    const el = overlay()!
+    expect(el.classList.contains('ol-overlay')).toBe(true)
+    // No inline background: the class decides, so the blur is not painted over.
+    expect(el.style.background).toBe('')
+    expect(el.style.backgroundColor).toBe('')
+    const css = el.querySelector('style')!.textContent!
+    expect(css).toMatch(/@supports[^{]*backdrop-filter[^{]*\{\s*\.ol-overlay\s*\{[^}]*backdrop-filter:\s*blur\(10px\)/)
+    expect(css).toMatch(/\.ol-overlay \{ background-color: var\(--page-bg/)
+  })
+
   it('shows the logo and wordmark, hidden from assistive tech, blocking the pointer, with nothing focusable', () => {
     render(<OpeningLogo enabled authLoading />)
     const el = overlay()!

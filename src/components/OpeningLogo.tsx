@@ -7,8 +7,9 @@ import { inflightCount, onInflightChange } from '../services/inflight'
 /**
  * The app opens behind its logo (docs/superpowers/specs/2026-12-04-opening-logo-design.md).
  *
- * Once per page load the app's logo sits centred on the page background
- * while the app renders and loads underneath it. It leaves when all of these
+ * Once per page load the app's logo sits centred in front of the page,
+ * which renders and loads underneath it, blurred (the owner, 2026-12-04: "logo
+ * treba da bude ispred, a sve ostalo blurovano, dakle ne crno"). It leaves when all of these
  * hold:
  *
  *   - auth has resolved (`authLoading` is false);
@@ -16,7 +17,7 @@ import { inflightCount, onInflightChange } from '../services/inflight'
  *   - `minMs` have passed since it appeared.
  *
  * At `capMs` it leaves regardless. Leaving, the logo slowly lets go and then
- * rushes toward the viewer while the background clears a beat behind it; then
+ * rushes toward the viewer while the blur clears a beat behind it; then
  * the overlay is removed. Under reduced motion it only fades.
  *
  * No page signals readiness: the request counter is the signal. A request that
@@ -57,8 +58,23 @@ const CSS = `
 @keyframes ol-in { from { opacity: 0 } to { opacity: 1 } }
 @keyframes ol-grow { from { transform: scale(1) } to { transform: scale(3.5) } }
 @keyframes ol-vanish { to { opacity: 0 } }
-@keyframes ol-clear { to { background-color: transparent } }
-.ol-logo { animation: ol-in 300ms ease-out both; will-change: transform, opacity }
+@keyframes ol-clear {
+  to { background-color: transparent; backdrop-filter: blur(0); -webkit-backdrop-filter: blur(0) }
+}
+/* The page shows through, blurred and lightly tinted. A browser without
+   backdrop-filter would show it sharp, so it gets the solid page colour. */
+.ol-overlay { background-color: var(--page-bg, #060E1A) }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ol-overlay {
+    background-color: rgba(6, 14, 26, 0.12);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+}
+.ol-logo {
+  animation: ol-in 300ms ease-out both; will-change: transform, opacity;
+  filter: drop-shadow(0 2px 14px rgba(0, 0, 0, 0.35));
+}
 .ol-exit { animation: ol-clear 420ms cubic-bezier(0.4, 0, 0.2, 1) 180ms forwards }
 .ol-exit .ol-logo {
   animation:
@@ -72,7 +88,6 @@ const S: Record<string, React.CSSProperties> = {
   overlay: {
     position: 'fixed', inset: 0, zIndex: Z,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    background: 'var(--page-bg, #060E1A)',
   },
   logo: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px' },
   word: { ...authStyles.logoText, fontSize: '34px' },
@@ -161,7 +176,8 @@ export default function OpeningLogo({
 
   if (!enabled || phase === 'gone') return null
 
-  const className = phase === 'leaving' ? (reduced ? 'ol-exit-reduced' : 'ol-exit') : undefined
+  const exitClass = phase === 'leaving' ? (reduced ? ' ol-exit-reduced' : ' ol-exit') : ''
+  const className = 'ol-overlay' + exitClass
   return (
     <div
       data-testid="opening-logo"
