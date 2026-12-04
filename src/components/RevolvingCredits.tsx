@@ -3,9 +3,12 @@ import { supabase } from '../supabase'
 import { fmtMoney } from '../utils/formatters'
 import { runWrite } from '../services/writeOrder'
 import { countOf, plural } from '../utils/plural'
+import { rewriteSchedule } from '../services/recordCreditMovement'
+import { availableOn, balanceOn, balanceSeries, type CreditMovement } from '../services/creditMovements'
+import { srDate, srMonth } from '../services/sef/archiveClient'
 import {
   rateOn, revolvingSchedule, outstandingOf, defaultMaturity,
-  type RateReset, type ScheduleRow,
+  type RateReset, type ScheduleRequest,
 } from '../services/revolvingCredit'
 import SefLinkChips from './SefLinkChips'
 import type { CreditSefLink } from '../services/sef/creditSefLinks'
@@ -52,10 +55,14 @@ export interface RevolvingCredit {
   disbursement_date: string | null
   maturity_date: string | null
   rate_margin: number | null
+  /** The bank's divisor, 360 or 365. Absent on a row read before it existed. */
+  day_count?: number | null
   reference_rate_name: string | null
   rate_description: string | null
   status: string
   notes: string | null
+  /** The most the line may owe, in its own currency. Null or absent: no limit. */
+  credit_limit?: number | string | null
 }
 
 /** A tranche's figure in the tranche's own currency — a line may be in EUR or RSD. */
@@ -78,6 +85,7 @@ const fmtDate = (iso: string | null | undefined) =>
  */
 export function summariseByCurrency(
   credits: RevolvingCredit[], resets: Record<string, RateReset[]>,
+  movements: MovementsByCredit,
 ): { currency: string; principal: number; interest: number | null; unpriced: number }[] {
   const groups = new Map<string, RevolvingCredit[]>()
   for (const c of credits) {
@@ -87,7 +95,7 @@ export function summariseByCurrency(
   }
   return Array.from(groups.entries())
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, cs]) => ({ currency, ...summarise(cs, resets) }))
+    .map(([currency, cs]) => ({ currency, ...summarise(cs, resets, movements) }))
 }
 
 const thisMonth = () => new Date().toISOString().slice(0, 7)
@@ -102,23 +110,62 @@ const inp: React.CSSProperties = {
   borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none',
 }
 
-/** What one tranche is worth to the totals at the top of the page. */
+/** Every credit's movements, by credit id. A credit with none has no key. */
+export type MovementsByCredit = Record<string, CreditMovement[]>
+
+/**
+ * The one way a tranche is priced, so that the section, the page's headline,
+ * its charts and the generate button cannot each have their own answer.
+ *
+ * A tranche was priced from `principal_amount` as a flat balance here while
+ * `recordCreditMovement` priced it from the ledger, and pressing the generate
+ * button after a repayment would have overwritten the ledger's schedule with
+ * the flat one. Everything that asks "what does this line cost" now builds its
+ * question here.
+ *
+ * `movements` is what makes a line repaid to zero read as priced and owing
+ * nothing: without it `buildSchedule` sees a principal of 0 and no movements and
+ * answers null — "unpriced" — about a line that is fully priced and free.
+ *
+ * Both the principal and the divisor can arrive as text, being `numeric` and
+ * `integer` columns read by a client that does not always convert them.
+ */
+export function scheduleRequestFor(
+  c: RevolvingCredit,
+  resets: RateReset[],
+  movements: CreditMovement[],
+  fromMonth: string = thisMonth(),
+): ScheduleRequest {
+  return {
+    principal: Number(c.principal_amount) || 0,
+    margin: c.rate_margin,
+    resets,
+    fromMonth,
+    maturity: c.maturity_date || '',
+    billingDay: Number((c.disbursement_date || '').slice(8, 10)) || undefined,
+    movements,
+    dayCount: c.day_count == null ? 365 : Number(c.day_count),
+  }
+}
+
+/**
+ * What one tranche is worth to the totals at the top of the page.
+ *
+ * `movements` is required rather than defaulted: a caller that leaves it out
+ * does not get an error, it gets every repaid line priced as "not known" and a
+ * `≥` on a headline that has no doubt in it.
+ */
 export function summarise(
   credits: RevolvingCredit[], resets: Record<string, RateReset[]>,
+  movements: MovementsByCredit,
 ): { principal: number; interest: number | null; unpriced: number } {
   let principal = 0
   let interest: number | null = 0
   let unpriced = 0
 
   for (const c of credits) {
-    const owed = outstandingOf({
-      principal: c.principal_amount,
-      margin: c.rate_margin,
-      resets: resets[c.id] || [],
-      fromMonth: thisMonth(),
-      maturity: c.maturity_date || '',
-      billingDay: Number((c.disbursement_date || '').slice(8, 10)) || undefined,
-    })
+    const owed = outstandingOf(
+      scheduleRequestFor(c, resets[c.id] || [], movements[c.id] || []))
     principal += owed.principal
     if (owed.interest === null) {
       // One unpriced line makes the interest total unknown. Adding the priced
@@ -140,8 +187,18 @@ export function summarise(
 
 // ═══ The section ═════════════════════════════════════════════════════════════
 
-export default function RevolvingCredits({ credits, sefLinks, onRefresh, onEdit }: {
+export default function RevolvingCredits({ credits, movements, sefLinks, onRefresh, onEdit }: {
   credits: RevolvingCredit[]
+  /**
+   * What each line has drawn and repaid, read ONCE by the page.
+   *
+   * The page's headline, its charts and this section price from the same rows
+   * because they are the same rows. A read of its own here would be a second
+   * cache and a second failure flag, and one of two reads failing prices one
+   * half of the screen from the ledger and the other from the mirrored column.
+   * It is also the one place the read has to be paged.
+   */
+  movements: MovementsByCredit
   /** The SEF interest invoices linked to the tranches' instalments, read by the page. */
   sefLinks?: TrancheSefLink[]
   onRefresh: () => void
@@ -179,7 +236,11 @@ export default function RevolvingCredits({ credits, sefLinks, onRefresh, onEdit 
 
   useEffect(() => { loadResets() }, [loadResets])
 
-  const totals = useMemo(() => summariseByCurrency(credits, resets), [credits, resets])
+  // The principal is what each line owes ON THE LEDGER, the same figure its
+  // own card prints, and not the mirrored column: a header and a card that
+  // read two sources are two answers to one question.
+  const totals = useMemo(
+    () => summariseByCurrency(credits, resets, movements), [credits, resets, movements])
 
   if (credits.length === 0) return null
 
@@ -206,6 +267,7 @@ export default function RevolvingCredits({ credits, sefLinks, onRefresh, onEdit 
           key={c.id}
           credit={c}
           resets={resets[c.id] || []}
+          movements={movements[c.id] || []}
           sefLinks={(sefLinks || []).filter(l => l.creditId === c.id)}
           open={openId === c.id}
           onToggle={() => setOpenId(openId === c.id ? null : c.id)}
@@ -232,9 +294,10 @@ export default function RevolvingCredits({ credits, sefLinks, onRefresh, onEdit 
 
 // ── One tranche ─────────────────────────────────────────────────────────────
 
-function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, onEdit, onRefresh }: {
+function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend, onPrice, onEdit, onRefresh }: {
   credit: RevolvingCredit
   resets: RateReset[]
+  movements: CreditMovement[]
   sefLinks: TrancheSefLink[]
   open: boolean
   onToggle: () => void
@@ -248,19 +311,34 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
 
-  const billingDay = Number((credit.disbursement_date || '').slice(8, 10)) || undefined
-  const request = {
-    principal: credit.principal_amount,
-    margin: credit.rate_margin,
-    resets,
-    fromMonth: thisMonth(),
-    maturity: credit.maturity_date || '',
-    billingDay,
-  }
+  // The same request the movement path prices from — see `scheduleRequestFor`.
+  const request = scheduleRequestFor(credit, resets, movements)
   const rate = rateOn(credit.rate_margin, resets, today())
   const schedule = revolvingSchedule(request)
   const owed = outstandingOf(request)
   const monthly = schedule.find(r => r.principal_amount === 0)?.interest_amount ?? null
+
+  /**
+   * What falls due on the maturity day: the ledger's balance then, which is not
+   * what is owed today for a line that will be repaid or drawn on before it.
+   * Without a maturity there is no day to ask about — and asking about '' would
+   * read every movement as later than it and answer zero, a line "owing
+   * nothing" because its date was never entered.
+   */
+  const atMaturity = credit.maturity_date && movements.length > 0
+    ? balanceOn(movements, credit.maturity_date)
+    : owed.principal
+
+  // The limit, what is drawn, and what is left — all from the same balance the
+  // card's own "Preostala glavnica" is. Nothing is shown for a line without a
+  // limit.
+  const limit = credit.credit_limit === null || credit.credit_limit === undefined
+    ? null : Number(credit.credit_limit)
+  const drawn = movements.length > 0 ? balanceOn(movements, today()) : owed.principal
+  const available = limit === null ? null
+    : movements.length > 0
+      ? availableOn(movements, limit, today())
+      : Math.round((limit - drawn) * 100) / 100
 
   const days = credit.maturity_date ? daysUntil(credit.maturity_date) : null
   const soon = days !== null && days <= 60
@@ -282,40 +360,26 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
    *
    * Outstanding rows from this month on are REPLACED, never added to: pressing
    * the button twice, or pressing it again after a rate reset, has to leave
-   * one schedule behind rather than two. Paid rows are left exactly where they
-   * are — they are what actually happened, and this is a forecast.
+   * one schedule behind rather than two. Rows that carry money — paid, or
+   * partly paid — are left exactly where they are: they are what actually
+   * happened, and this is a forecast. Which rows those are is
+   * `replaceableFrom`'s to say, the same rule recording a movement uses, and
+   * the schedule is the ledger's (`scheduleRequestFor`), so pressing this
+   * after a repayment cannot put a flat-balance schedule back.
    */
   const generate = async () => {
     if (schedule.length === 0) return
     setBusy(true); setMsg('')
 
-    const cutoff = `${thisMonth()}-01`
-    const { error: delErr } = await supabase
-      .from('credit_installments')
-      .delete()
-      .eq('credit_id', credit.id)
-      .eq('status', 'outstanding')
-      .gte('due_date', cutoff)
-    if (delErr) { setMsg(delErr.message); setBusy(false); return }
-
-    const rows = schedule.map((r: ScheduleRow) => ({
-      credit_id: credit.id,
-      installment_no: r.installment_no,
-      due_date: r.due_date,
-      principal_amount: r.principal_amount,
-      interest_amount: r.interest_amount,
-      total_amount: r.total_amount,
-      status: 'outstanding',
-      notes: r.principal_amount > 0
-        ? 'Revolving — otplata glavnice o dospeću'
-        : 'Revolving — mesečna kamata',
-    }))
-
-    const { ok, message } = await runWrite('Pravljenje plana otplate',
-      supabase.from('credit_installments').insert(rows))
+    const written = await rewriteSchedule(supabase, credit.id, schedule, thisMonth())
     setBusy(false)
-    setMsg(ok ? `Upisano: ${countOf(rows.length, 'rata', 'rate', 'rata')}.` : message)
-    if (ok) onRefresh()
+    if (!written.ok) { setMsg(written.message); return }
+    setMsg(
+      `Upisano: ${countOf(written.written, 'rata', 'rate', 'rata')}.`
+      + (written.monthsHeld.length > 0
+        ? ` Za ${written.monthsHeld.map(srMonth).join(', ')} ostaje raniji iznos: tu stoji delimično plaćena rata.`
+        : ''))
+    onRefresh()
   }
 
   return (
@@ -334,7 +398,9 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
           </div>
         </div>
 
-        <Cell label="Glavnica" value={fmtIn(credit.principal_amount, credit.currency)} />
+        {/* The net of the movements, not the draw: a line that has been repaid
+            in part owes less than it was drawn for, and this is what it owes. */}
+        <Cell label="Preostala glavnica" value={fmtIn(owed.principal, credit.currency)} />
 
         <Cell label="Kamatna stopa"
           value={rate === null ? '—' : `${rate.toFixed(2)}%`}
@@ -352,6 +418,14 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
           warn={soon} />
 
         <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{open ? '▼' : '▶'}</div>
+
+        {limit !== null && available !== null && (
+          <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '28px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+            <Cell label="Limit" value={fmtIn(limit, credit.currency)} />
+            <Cell label="Povučeno" value={fmtIn(drawn, credit.currency)} />
+            <Cell label="Raspoloživo" value={fmtIn(available, credit.currency)} warn={available < 0} />
+          </div>
+        )}
       </div>
 
       {open && (
@@ -380,8 +454,10 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
           </div>
 
           <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.7, marginBottom: '14px' }}>
-            Samo kamata do <strong style={{ color: '#DCE9F6' }}>{credit.maturity_date ? fmtDate(credit.maturity_date) : 'dospeća'}</strong>,
-            a zatim se <strong style={{ color: '#DCE9F6' }}>{fmtIn(credit.principal_amount, credit.currency)}</strong> vraća jednokratno.
+            Samo kamata do <strong style={{ color: '#DCE9F6' }}>{credit.maturity_date ? fmtDate(credit.maturity_date) : 'dospeća'}</strong>
+            {atMaturity === 0
+              ? <>, kada ništa ne dospeva.</>
+              : <>, a zatim se <strong style={{ color: '#DCE9F6' }}>{fmtIn(atMaturity, credit.currency)}</strong> vraća jednokratno.</>}
             {' '}Duguje se od ovog meseca:{' '}
             <strong style={{ color: '#DCE9F6' }}>{fmtIn(owed.principal, credit.currency)}</strong> glavnice
             {owed.interest === null
@@ -391,6 +467,9 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
               <> · <span style={{ color: '#F5A623' }}>{countOf(existing, 'neplaćena rata', 'neplaćene rate', 'neplaćenih rata')} već {plural(existing, 'postoji', 'postoje', 'postoji')} u planu otplate — novi plan zamenjuje rate od ovog meseca nadalje</span></>
             )}
           </div>
+
+          <MovementList movements={movements} currency={credit.currency}
+            outstanding={owed.principal} onDate={today()} />
 
           {/* The bank's SEF interest invoices, linked to this line's
               instalments from the SEF inbox. Nothing here is in P&L. */}
@@ -422,6 +501,90 @@ function Tranche({ credit, resets, sefLinks, open, onToggle, onExtend, onPrice, 
             </div>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+// ── What moved ──────────────────────────────────────────────────────────────
+
+/**
+ * The line's movements, oldest first, each with the balance at the close of its
+ * day.
+ *
+ * The balance beside each row comes from `balanceSeries` and the figure under
+ * the list is the same `outstanding` the card prints — both are the ledger's
+ * own arithmetic, so the list cannot add up to something the card does not say.
+ * A movement dated after today is in the list and not in that figure, and is
+ * marked, because the one case where the two could differ should not have to be
+ * worked out by the reader.
+ *
+ * An empty list says so: nothing on screen reads as "not loaded".
+ */
+function MovementList({ movements, currency, outstanding, onDate }: {
+  movements: CreditMovement[]; currency: string; outstanding: number; onDate: string
+}) {
+  const rows = useMemo(() => {
+    const sorted = [...movements].sort((a, b) =>
+      a.moved_on.localeCompare(b.moved_on)
+      // A draw before a repayment on the same day, so a day's rows never show
+      // the line going below what it was drawn for.
+      || (a.kind === b.kind ? 0 : a.kind === 'draw' ? -1 : 1))
+    const balances = balanceSeries(sorted, sorted.map(m => m.moved_on))
+    return sorted.map((m, i) => ({ m, balance: balances[i] }))
+  }, [movements])
+
+  const head: React.CSSProperties = {
+    padding: '7px 12px', fontSize: '10px', fontWeight: 600, color: 'rgba(255,255,255,0.25)',
+    textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.06)',
+    whiteSpace: 'nowrap',
+  }
+  const cell: React.CSSProperties = { padding: '7px 12px', fontSize: '12px', color: '#DCE9F6' }
+  const money: React.CSSProperties = { ...cell, textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }
+
+  return (
+    <div style={{ marginBottom: '14px' }}>
+      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
+        Povučeno i vraćeno
+      </div>
+      {rows.length === 0 ? (
+        <div style={{ fontSize: '11.5px', color: '#7A9BB8' }}>
+          Na ovoj liniji nema upisanih kretanja.
+        </div>
+      ) : (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr style={{ background: '#0A1525' }}>
+              <th style={{ ...head, textAlign: 'left' }}>Datum</th>
+              <th style={{ ...head, textAlign: 'left' }}>Kretanje</th>
+              <th style={{ ...head, textAlign: 'right' }}>{`Iznos (${(currency || 'RSD').toUpperCase()})`}</th>
+              <th style={{ ...head, textAlign: 'right' }} title="Koliko je linija dugovala na kraju tog dana">Stanje</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ m, balance }, i) => (
+              <tr key={m.id ?? i} style={{ borderBottom: '0.5px solid rgba(255,255,255,0.03)' }}>
+                <td style={cell}>
+                  {srDate(m.moved_on)}
+                  {m.moved_on > onDate && (
+                    <span style={{ marginLeft: '6px', fontSize: '10px', color: '#F5A623' }}>posle današnjeg dana — još se ne računa</span>
+                  )}
+                </td>
+                <td style={{ ...cell, color: m.kind === 'draw' ? '#4EA8FF' : '#00D47E' }}>
+                  {m.kind === 'draw' ? 'Povlačenje' : 'Povraćaj glavnice'}
+                </td>
+                <td style={money}>{fmtIn(Number(m.amount), currency)}</td>
+                <td style={money}>{fmtIn(balance, currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr style={{ background: '#0A1525' }}>
+              <td style={{ ...cell, fontWeight: 600 }} colSpan={3}>Preostala glavnica danas</td>
+              <td style={{ ...money, fontWeight: 600 }}>{fmtIn(outstanding, currency)}</td>
+            </tr>
+          </tfoot>
+        </table>
       )}
     </div>
   )

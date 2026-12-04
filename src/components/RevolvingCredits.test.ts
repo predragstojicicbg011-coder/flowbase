@@ -1,6 +1,7 @@
 import {
-  summarise, summariseByCurrency, benchmarkFrom, whyNotPriceable, type RevolvingCredit,
+  summarise, summariseByCurrency, scheduleRequestFor, benchmarkFrom, whyNotPriceable, type RevolvingCredit,
 } from './RevolvingCredits'
+import type { CreditMovement } from '../services/creditMovements'
 import type { RateReset } from '../services/revolvingCredit'
 
 jest.mock('../supabase', () => ({ supabase: {} }))
@@ -28,13 +29,13 @@ describe('summarise', () => {
   it('adds the principals of every tranche', () => {
     const out = summarise(
       [tranche({ id: 'a', principal_amount: 10000 }), tranche({ id: 'b', principal_amount: 20000 })],
-      { a: priced, b: priced })
+      { a: priced, b: priced }, {})
     expect(out.principal).toBe(30000)
     expect(out.unpriced).toBe(0)
   })
 
   it('adds the interest still to run when every line is priced', () => {
-    const out = summarise([tranche({ id: 'a', principal_amount: 10000 })], { a: priced })
+    const out = summarise([tranche({ id: 'a', principal_amount: 10000 })], { a: priced }, {})
     expect(out.interest).not.toBeNull()
     expect(out.interest!).toBeGreaterThan(0)
   })
@@ -48,28 +49,147 @@ describe('summarise', () => {
   it('reports the interest as unknown when any line has no benchmark', () => {
     const out = summarise(
       [tranche({ id: 'a', principal_amount: 10000 }), tranche({ id: 'b', principal_amount: 20000 })],
-      { a: priced })
+      { a: priced }, {})
     expect(out.interest).toBeNull()
     expect(out.unpriced).toBe(1)
   })
 
   it('still counts the principal of an unpriced line — that part is certain', () => {
-    const out = summarise([tranche({ id: 'a', principal_amount: 10000 })], {})
+    const out = summarise([tranche({ id: 'a', principal_amount: 10000 })], {}, {})
     expect(out.principal).toBe(10000)
     expect(out.interest).toBeNull()
   })
 
   it('has nothing to add when there are no tranches', () => {
-    expect(summarise([], {})).toEqual({ principal: 0, interest: 0, unpriced: 0 })
+    expect(summarise([], {}, {})).toEqual({ principal: 0, interest: 0, unpriced: 0 })
   })
 
   /** A line with no maturity cannot be scheduled, but it is still owed. */
   it('counts a tranche whose maturity has not been set', () => {
-    const out = summarise([tranche({ id: 'a', principal_amount: 10000, maturity_date: null })], { a: priced })
+    const out = summarise([tranche({ id: 'a', principal_amount: 10000, maturity_date: null })], { a: priced }, {})
     expect(out.principal).toBe(10000)
     expect(out.interest).toBeNull()
   })
 })
+
+// ─── A line that has been repaid ────────────────────────────────────────────
+//
+// The database mirrors the net of a line's movements onto its principal, so a
+// line repaid in full holds 0. With no movements to price it from, that is a
+// line with nothing drawn, and the schedule builder answers null for it — the
+// answer for "unpriced". The headline must say "priced, owes nothing".
+
+const draw = (moved_on: string, amount: number | string): CreditMovement => ({ moved_on, kind: 'draw', amount })
+const repay = (moved_on: string, amount: number | string): CreditMovement => ({ moved_on, kind: 'repay', amount })
+
+const thisMonth = () => new Date().toISOString().slice(0, 7)
+const lastYear = () => `${new Date().getFullYear() - 1}`
+
+describe('summarise, with the movements of each line', () => {
+  const repaid = () => [draw(`${lastYear()}-03-15`, 100000), repay(`${lastYear()}-09-10`, 100000)]
+
+  it('reads a line repaid to zero as priced, owing nothing, costing nothing', () => {
+    const out = summarise([tranche({ id: 'a', principal_amount: 0 })], { a: priced }, { a: repaid() })
+    expect(out).toEqual({ principal: 0, interest: 0, unpriced: 0 })
+  })
+
+  /**
+   * The fault, by the route the page took: the same line with its movements
+   * left out is a principal of 0 and nothing to price, which comes back null.
+   */
+  it('would read it as unpriced without them', () => {
+    const out = summarise([tranche({ id: 'a', principal_amount: 0 })], { a: priced }, {})
+    expect(out.interest).toBeNull()
+    expect(out.unpriced).toBe(1)
+  })
+
+  it('does not let a repaid line hide a line that is unpriced', () => {
+    const out = summarise(
+      [tranche({ id: 'a', principal_amount: 0 }), tranche({ id: 'b', principal_amount: 20000 })],
+      { a: priced }, { a: repaid(), b: [draw(`${lastYear()}-03-15`, 20000)] })
+    expect(out.interest).toBeNull()
+    expect(out.unpriced).toBe(1)
+    expect(out.principal).toBe(20000)
+  })
+
+  it('does not let a repaid line null the total for a priced one', () => {
+    const out = summarise(
+      [tranche({ id: 'a', principal_amount: 0 }), tranche({ id: 'b', principal_amount: 20000 })],
+      { a: priced, b: priced }, { a: repaid(), b: [draw(`${lastYear()}-03-15`, 20000)] })
+    expect(out.unpriced).toBe(0)
+    expect(out.interest!).toBeGreaterThan(0)
+    expect(out.principal).toBe(20000)
+  })
+
+  /**
+   * Unpriced by the road the ACCRUAL takes, not by `resets: []`. A benchmark
+   * that starts part-way through the first billing period leaves the days
+   * before it with a balance and no rate; the period is then unknown, and an
+   * unknown interest must come out of `summarise` as null and not as a zero.
+   * (Empty `resets` is refused by an earlier branch and proves nothing here.)
+   */
+  it('keeps a month the benchmark does not cover unknown, when there are movements', () => {
+    const late: RateReset[] = [{ effective_from: `${thisMonth()}-10`, reference_rate: 2.4 }]
+    const out = summarise(
+      [tranche({ id: 'a', principal_amount: 70000 })], { a: late },
+      { a: [draw(`${lastYear()}-03-15`, 100000), repay(`${lastYear()}-09-10`, 30000)] })
+    expect(out.interest).toBeNull()
+    expect(out.unpriced).toBe(1)
+    expect(out.principal).toBe(70000)
+  })
+
+  it('takes the principal from the ledger, not from the column', () => {
+    const out = summarise(
+      [tranche({ id: 'a', principal_amount: 100000 })], { a: priced },
+      { a: [draw(`${lastYear()}-03-15`, 100000), repay(`${lastYear()}-09-10`, 30000)] })
+    expect(out.principal).toBe(70000)
+  })
+
+  it('prices a line from its own movements and no other line\'s', () => {
+    const own = [draw(`${lastYear()}-03-15`, 10000)]
+    const other = [draw(`${lastYear()}-03-15`, 90000)]
+    const a = summarise([tranche({ id: 'a', principal_amount: 10000 })], { a: priced }, { a: own, b: other })
+    const alone = summarise([tranche({ id: 'a', principal_amount: 10000 })], { a: priced }, { a: own })
+    expect(a).toEqual(alone)
+  })
+
+  it('reads the principal and divisor as text, which is how the database may send them', () => {
+    const asText = tranche({ id: 'a', principal_amount: '20000.00' as unknown as number, day_count: '360' as unknown as number })
+    const asNumber = tranche({ id: 'a', principal_amount: 20000, day_count: 360 })
+    expect(summarise([asText], { a: priced }, {})).toEqual(summarise([asNumber], { a: priced }, {}))
+  })
+
+  it('divides by the divisor the line holds', () => {
+    const at = (day_count: number) =>
+      summarise([tranche({ id: 'a', principal_amount: 20000, day_count })], { a: priced }, {}).interest!
+    expect(at(360)).toBeGreaterThan(at(365))
+  })
+})
+
+describe('the request every figure on the page is priced from', () => {
+  const c = tranche({ id: 'a', principal_amount: 60000, day_count: 360 })
+
+  it('carries the movements and the divisor, which the Generate button once left out', () => {
+    const m = [draw('2026-01-01', 1)]
+    const req = scheduleRequestFor(c, priced, m, '2026-11')
+    expect(req.movements).toBe(m)
+    expect(req.dayCount).toBe(360)
+    expect(req.fromMonth).toBe('2026-11')
+  })
+
+  it('defaults the divisor to 365 for a row that has none', () => {
+    expect(scheduleRequestFor(tranche({ id: 'a', principal_amount: 1 }), priced, []).dayCount).toBe(365)
+  })
+
+  it('takes the billing day from the day the line was drawn', () => {
+    expect(scheduleRequestFor(c, priced, []).billingDay).toBe(30)
+  })
+
+  it('reads a principal that is not a number as nothing drawn, never as NaN', () => {
+    expect(scheduleRequestFor(tranche({ id: 'a', principal_amount: 'x' as unknown as number }), priced, []).principal).toBe(0)
+  })
+})
+
 
 describe('summariseByCurrency', () => {
   /**
@@ -82,7 +202,7 @@ describe('summariseByCurrency', () => {
       tranche({ id: 'a', principal_amount: 10000 }),
       tranche({ id: 'b', principal_amount: 1200000, currency: 'RSD' }),
       tranche({ id: 'c', principal_amount: 5000 }),
-    ], { a: priced, b: priced, c: priced })
+    ], { a: priced, b: priced, c: priced }, {})
     expect(out.map(t => [t.currency, t.principal])).toEqual([['EUR', 15000], ['RSD', 1200000]])
   })
 
@@ -90,7 +210,7 @@ describe('summariseByCurrency', () => {
     const out = summariseByCurrency([
       tranche({ id: 'a', principal_amount: 10000 }),
       tranche({ id: 'b', principal_amount: 1200000, currency: 'RSD' }),
-    ], { a: priced })
+    ], { a: priced }, {})
     expect(out.find(t => t.currency === 'EUR')!.interest).not.toBeNull()
     expect(out.find(t => t.currency === 'RSD')!.interest).toBeNull()
   })

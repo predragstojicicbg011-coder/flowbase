@@ -5,9 +5,13 @@ import { runWrite } from '../services/writeOrder'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { useCompanies } from '../contexts/CompaniesContext'
-import RevolvingCredits, { summarise, type RevolvingCredit } from '../components/RevolvingCredits'
+import RevolvingCredits, {
+  summarise, scheduleRequestFor, type RevolvingCredit, type MovementsByCredit,
+} from '../components/RevolvingCredits'
 import DebtPanels from '../components/DebtPanels'
-import { defaultMaturity, revolvingSchedule } from '../services/revolvingCredit'
+import { revolvingSchedule } from '../services/revolvingCredit'
+import type { CreditMovement } from '../services/creditMovements'
+import { CreditDialog, type Credit } from '../components/CreditDialog'
 import { earliestDue, overdueCount, type DueInstalment } from '../services/debtSchedule'
 import { supabase as db } from '../supabase'
 import { fmtMoney, fmtNum } from '../utils/formatters'
@@ -21,39 +25,11 @@ import {
   canReturnToUnpaid, unpaidQuestion, markInstallmentUnpaid, unpaidDone, payingLineOf,
 } from '../services/creditInstallmentUnpaid'
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-interface Credit {
-  id: string
-  company_id: string
-  name: string
-  bank: string
-  principal_amount: number
-  currency: string
-  interest_rate: number
-  rate_type: 'fixed' | 'variable'
-  rate_description: string
-  disbursement_date: string | null
-  first_payment_date: string | null
-  last_payment_date: string | null
-  monthly_annuity: number
-  total_installments: number
-  status: 'active' | 'closed' | 'restructured'
-  notes: string | null
-  /**
-   * Which kind of obligation this is.
-   *
-   *   annuity    amortising: every instalment is part principal, part interest
-   *   revolving  interest only, and the principal in one payment at maturity
-   *
-   * Defaulted to `annuity` in the database, so every credit that existed
-   * before the distinction did is one — which is what they all are.
-   */
-  kind?: 'annuity' | 'revolving'
-  maturity_date?: string | null
-  rate_margin?: number | null
-  reference_rate_name?: string | null
-}
+// The credit dialog lives in its own module now — a bank statement row opens
+// it too — and is still exported from here, where it always was.
+export { CreditDialog }
 
+// ─── Types ────────────────────────────────────────────────────────────────────
 interface Installment {
   id: string
   credit_id: string
@@ -87,323 +63,6 @@ function daysUntil(dateStr: string): number {
 }
 function isOverdue(dateStr: string): boolean {
   return new Date(dateStr) < new Date()
-}
-
-// ─── The credit dialog, for adding one and for correcting one ────────────────
-//
-// One form, not two. A credit was write-once until now: everything the bank
-// quotes — the rate above all — had to be right at the moment it was typed or
-// it was wrong for good, and the only way to fix a figure was to delete the
-// credit and lose its schedule with it.
-//
-// Adding and correcting ask for exactly the same facts, so they are the same
-// form. What differs is where it ends up: an insert, or an update of the row
-// handed in.
-//
-// ─── New Credit Dialog ────────────────────────────────────────────────────────
-//
-// `Field` and `inp` live OUT HERE, and must stay out here.
-//
-// Declared inside the dialog, `Field` was a new function on every render, and
-// a new function is a new component TYPE. React compares types by reference,
-// so a new type is not the old component re-rendered — it is the old one
-// unmounted and a replacement mounted in its place. Every keystroke therefore
-// threw away the input the caret was sitting in and built another one, and the
-// caret went with it: one letter per click, for as long as you had patience.
-//
-// Out here the function is made once, so the same input stays on screen and
-// typing works the way typing works.
-const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div style={{ marginBottom: '16px' }}>
-    <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>{label}</div>
-    {children}
-  </div>
-)
-const inp: React.CSSProperties = { width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter', sans-serif", fontSize: '13px', padding: '9px 12px', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' }
-
-export function CreditDialog({ credit, hasSchedule = false, onClose, onSaved }: {
-  /** The credit being corrected. Absent means a new one is being added. */
-  credit?: Credit | null
-  /**
-   * Whether instalments have already been written against it.
-   *
-   * Only used to decide whether the kind may still be changed — see the
-   * buttons below. The page knows this already, so it is handed down rather
-   * than counted a second time here.
-   */
-  hasSchedule?: boolean
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const editing = !!credit
-  const str = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-
-  const [form, setForm] = useState({
-    kind: (credit?.kind || 'annuity') as 'annuity' | 'revolving',
-    name: str(credit?.name), bank: str(credit?.bank),
-    principal_amount: str(credit?.principal_amount), currency: credit?.currency || 'EUR',
-    interest_rate: str(credit?.interest_rate),
-    rate_type: (credit?.rate_type || 'fixed') as 'fixed' | 'variable',
-    rate_description: str(credit?.rate_description),
-    disbursement_date: str(credit?.disbursement_date),
-    first_payment_date: str(credit?.first_payment_date),
-    last_payment_date: str(credit?.last_payment_date),
-    monthly_annuity: str(credit?.monthly_annuity),
-    total_installments: str(credit?.total_installments),
-    maturity_date: str(credit?.maturity_date),
-    rate_margin: str(credit?.rate_margin),
-    reference_rate_name: credit?.reference_rate_name || '3M EURIBOR',
-    notes: str(credit?.notes),
-  })
-
-  /**
-   * A credit with a schedule cannot change its kind.
-   *
-   * The two kinds are repaid differently, and the instalments already written
-   * say which. Turning an amortising loan with twenty-four instalments into a
-   * revolving line nulls the annuity, the rate and the count that explain
-   * those rows, and leaves the rows themselves behind — a schedule with
-   * nothing left to account for it. Delete the schedule first, deliberately,
-   * or make a second credit.
-   */
-  const kindLocked = editing && hasSchedule
-  const revolving = form.kind === 'revolving'
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-
-  const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
-
-  const { defaultCompany } = useCompanies()
-
-  /** A credit that did not exist before, under the one company this book has. */
-  const addNew = (fields: Record<string, unknown>) =>
-    defaultCompany
-      ? runWrite('Dodavanje kredita',
-        supabase.from('credits').insert({ ...fields, company_id: defaultCompany.id, status: 'active' }))
-      : Promise.resolve({ ok: false, message: 'Firma još nije podešena. Dodajte je u Podešavanjima.' })
-
-  const handleSave = async () => {
-    if (!form.name || !form.bank || !form.principal_amount) {
-      setError('Unesite naziv, banku i iznos glavnice.')
-      return
-    }
-    if (revolving && !form.maturity_date) {
-      setError('Unesite dospeće revolving kredita — to je datum kada dospeva glavnica.')
-      return
-    }
-    setSaving(true)
-
-    // What the credit IS. The same fields whether it is being written for the
-    // first time or corrected — but NOT `company_id` and NOT `status`: those
-    // are settled when a credit is created, and writing `active` back over a
-    // closed loan would reopen it.
-    const fields = {
-      name: form.name,
-      bank: form.bank,
-      principal_amount: parseFloat(form.principal_amount) || 0,
-      currency: form.currency,
-      // A revolving line's rate is the margin plus a benchmark that resets;
-      // the all-in figure belongs to a month, not to the credit, so nothing
-      // is stored here. `credit_rate_resets` carries the benchmark.
-      interest_rate: revolving ? null : (parseFloat(form.interest_rate) || null),
-      rate_type: revolving ? 'variable' : form.rate_type,
-      rate_description: revolving
-        ? `${form.reference_rate_name || 'Referentna stopa'} + ${form.rate_margin || '?'}%`
-        : (form.rate_description || null),
-      disbursement_date: form.disbursement_date || null,
-      first_payment_date: revolving ? null : (form.first_payment_date || null),
-      last_payment_date: revolving ? form.maturity_date : (form.last_payment_date || null),
-      // An annuity's monthly payment and instalment count say nothing about a
-      // line whose monthly cost is interest and moves with the benchmark.
-      monthly_annuity: revolving ? null : (parseFloat(form.monthly_annuity) || null),
-      total_installments: revolving ? null : (parseInt(form.total_installments) || null),
-      kind: form.kind,
-      maturity_date: revolving ? form.maturity_date : null,
-      rate_margin: revolving ? (parseFloat(String(form.rate_margin).replace(',', '.')) || null) : null,
-      reference_rate_name: revolving ? (form.reference_rate_name || null) : null,
-      notes: form.notes || null,
-    }
-
-    const result = credit
-      ? await runWrite('Čuvanje kredita',
-        supabase.from('credits').update(fields).eq('id', credit.id))
-      : await addNew(fields)
-
-    setSaving(false)
-    if (!result.ok) { setError(result.message); return }
-    onSaved()
-    onClose()
-  }
-
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '16px', width: '560px', maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px rgba(0,0,0,0.7)' }}>
-        {/* Header */}
-        <div style={{ background: '#0A1525', padding: '18px 22px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexShrink: 0 }}>
-          <div>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: '#4EA8FF', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>{editing ? 'Izmena kredita' : 'Novi kredit'}</div>
-            <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: '#E8F1FB', fontWeight: '400' }}>{editing ? credit!.name : 'Dodaj kredit'}</div>
-          </div>
-          <button onClick={onClose} style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: '#7A9BB8', width: '30px', height: '30px', borderRadius: '8px', cursor: 'pointer', fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
-        </div>
-
-        {/* Body */}
-        <div style={{ padding: '22px', overflowY: 'auto', flex: 1 }}>
-          {error && <div style={{ background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#FF5B5A', marginBottom: '16px' }}>{error}</div>}
-
-          {/* WHICH KIND, FIRST. The two need different facts — an annuity has a
-              schedule of instalments, a revolving line has a maturity and a
-              margin — and a form that shows both sets at once is a form where
-              half the fields are always wrong. */}
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '18px' }}>
-            {([
-              ['annuity', 'Anuitetni', 'Otplata u ratama'],
-              ['revolving', 'Revolving', 'Samo kamata, glavnica o dospeću'],
-            ] as const).map(([k, label, hint]) => (
-              <button key={k} type="button" disabled={kindLocked}
-                onClick={() => set('kind', k)}
-                title={kindLocked
-                  ? 'Ovaj kredit već ima plan otplate. Dve vrste se otplaćuju različito, pa bi promena ostavila postojeće rate bez objašnjenja.'
-                  : undefined}
-                style={{
-                  flex: 1, textAlign: 'left', cursor: kindLocked ? 'not-allowed' : 'pointer',
-                  opacity: kindLocked && form.kind !== k ? 0.4 : 1, borderRadius: '10px',
-                  padding: '10px 14px', fontFamily: "'Inter', sans-serif",
-                  border: `1px solid ${form.kind === k ? (k === 'revolving' ? '#8B8BFF' : '#4EA8FF') : 'rgba(255,255,255,0.08)'}`,
-                  background: form.kind === k
-                    ? (k === 'revolving' ? 'rgba(139,139,255,0.12)' : 'rgba(78,168,255,0.12)')
-                    : 'transparent',
-                  color: form.kind === k ? (k === 'revolving' ? '#8B8BFF' : '#4EA8FF') : '#7A9BB8',
-                }}>
-                <div style={{ fontSize: '13px', fontWeight: 600 }}>{label}</div>
-                <div style={{ fontSize: '10.5px', opacity: 0.8, marginTop: '2px' }}>{hint}</div>
-              </button>
-            ))}
-          </div>
-
-          {kindLocked && (
-            <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.6, margin: '-8px 0 18px' }}>
-              Vrsta je zaključana dok postoji plan otplate — upisane rate se otplaćuju
-              na jedan način, a druga vrsta ih ne bi objasnila. Sve ostalo možete da
-              ispravite.
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
-            <div style={{ gridColumn: '1 / -1' }}>
-              <Field label="Naziv kredita *">
-                <input style={inp} placeholder="npr. Intesa 100k — sep 2025" value={form.name} onChange={e => set('name', e.target.value)} />
-              </Field>
-            </div>
-            <Field label="Banka *">
-              <input style={inp} placeholder="npr. Intesa Banka" value={form.bank} onChange={e => set('bank', e.target.value)} />
-            </Field>
-            <Field label="Valuta">
-              <select style={inp} value={form.currency} onChange={e => set('currency', e.target.value)}>
-                <option value="EUR">EUR</option>
-                <option value="RSD">RSD</option>
-                {/* A loan in dollars is possible but not expected; kept for one written before. */}
-                {form.currency === 'USD' && <option value="USD">USD</option>}
-              </select>
-            </Field>
-            <Field label="Iznos glavnice *">
-              <input style={inp} type="number" placeholder="100000" value={form.principal_amount} onChange={e => set('principal_amount', e.target.value)} />
-            </Field>
-            {!revolving && (
-              <Field label="Mesečni anuitet">
-                <input style={inp} type="number" placeholder="5009.18" value={form.monthly_annuity} onChange={e => set('monthly_annuity', e.target.value)} />
-              </Field>
-            )}
-            {!revolving && (
-              <Field label="Kamatna stopa (%)">
-                <input style={inp} type="number" step="0.01" placeholder="5.5" value={form.interest_rate} onChange={e => set('interest_rate', e.target.value)} />
-              </Field>
-            )}
-            {!revolving && (
-              <Field label="Vrsta kamatne stope">
-                <select style={inp} value={form.rate_type} onChange={e => set('rate_type', e.target.value as any)}>
-                  <option value="fixed">Fiksna</option>
-                  <option value="variable">Promenljiva</option>
-                </select>
-              </Field>
-            )}
-            {!revolving && (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <Field label="Opis kamatne stope">
-                  <input style={inp} placeholder="npr. 3,85% + 3M EURIBOR" value={form.rate_description} onChange={e => set('rate_description', e.target.value)} />
-                </Field>
-              </div>
-            )}
-
-            {/* A revolving line is quoted as a benchmark plus a margin, and
-                the benchmark is not a property of the credit — it resets. So
-                only the margin is asked for here; the benchmark is entered
-                against a date, on the line itself, and can be entered again
-                every time it moves. */}
-            {revolving && (
-              <Field label="Referentna stopa">
-                <input style={inp} placeholder="3M EURIBOR" value={form.reference_rate_name} onChange={e => set('reference_rate_name', e.target.value)} />
-              </Field>
-            )}
-            {revolving && (
-              <Field label="Marža iznad nje (%)">
-                <input style={inp} placeholder="2.95" value={form.rate_margin} onChange={e => set('rate_margin', e.target.value)} />
-              </Field>
-            )}
-
-            <Field label={revolving ? 'Datum povlačenja' : 'Datum isplate kredita'}>
-              <input style={inp} type="date" value={form.disbursement_date}
-                onChange={e => {
-                  set('disbursement_date', e.target.value)
-                  // A revolving line runs a year unless told otherwise, which
-                  // is what the bank writes and what the owner will almost
-                  // always want — offered, not imposed: the field stays open.
-                  if (revolving && e.target.value && !form.maturity_date) {
-                    set('maturity_date', defaultMaturity(e.target.value))
-                  }
-                }} />
-            </Field>
-
-            {revolving && (
-              <Field label="Dospeće *">
-                <input style={inp} type="date" value={form.maturity_date} onChange={e => set('maturity_date', e.target.value)} />
-              </Field>
-            )}
-
-            {!revolving && (
-              <Field label="Broj rata">
-                <input style={inp} type="number" placeholder="24" value={form.total_installments} onChange={e => set('total_installments', e.target.value)} />
-              </Field>
-            )}
-            {!revolving && (
-              <Field label="Prva rata">
-                <input style={inp} type="date" value={form.first_payment_date} onChange={e => set('first_payment_date', e.target.value)} />
-              </Field>
-            )}
-            {!revolving && (
-              <Field label="Poslednja rata">
-                <input style={inp} type="date" value={form.last_payment_date} onChange={e => set('last_payment_date', e.target.value)} />
-              </Field>
-            )}
-            <div style={{ gridColumn: '1 / -1' }}>
-              <Field label="Napomena">
-                <textarea style={{ ...inp, height: '72px', resize: 'vertical' as const }} placeholder="Napomena (nije obavezna)…" value={form.notes} onChange={e => set('notes', e.target.value)} />
-              </Field>
-            </div>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div style={{ padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.06)', background: '#0A1525', display: 'flex', justifyContent: 'flex-end', gap: '10px', flexShrink: 0 }}>
-          <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}>Otkaži</button>
-          <button onClick={handleSave} disabled={saving} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '8px 20px', borderRadius: '8px', border: 'none', background: '#4EA8FF', color: '#060E1A', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
-            {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Sačuvaj kredit'}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 // ─── Edit Interest Dialog ─────────────────────────────────────────────────────
@@ -862,6 +521,17 @@ export default function Credits() {
    * which is a thing the headline must be able to express.
    */
   const [resets, setResets] = useState<Record<string, { effective_from: string; reference_rate: number }[]>>({})
+  /**
+   * What each revolving line has drawn and repaid.
+   *
+   * The headline prices a line from these, as recording a movement does. From
+   * the mirrored principal alone, a line repaid to zero has no balance and no
+   * movements to price, which `buildSchedule` answers with null — "not priced"
+   * — and one such line puts a `≥` on the total for the whole book.
+   */
+  const [movements, setMovements] = useState<MovementsByCredit>({})
+  /** Set when they could not be read; see where it is shown. */
+  const [movementsFailed, setMovementsFailed] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -946,8 +616,37 @@ export default function Credits() {
         })
       }
       setResets(by)
+
+      // Paged, and on a unique sort: PostgREST stops at 1000 rows without
+      // saying so, and ascending by date the rows it drops are the newest —
+      // the balance would go wrong quietly, in every figure priced from it.
+      // The ledger is read HERE, once, and handed to the section: two reads
+      // would be two caches and two failure flags, and one succeeding while
+      // the other failed prices the headline from the ledger and the section
+      // from the mirrored column at the same moment.
+      try {
+        const moveRows = await fetchAllPages<any>((from, to) =>
+          db.from('credit_movements')
+            .select('id, credit_id, moved_on, kind, amount')
+            .in('credit_id', revolvingIds)
+            .order('moved_on').order('id').range(from, to))
+        const moved: MovementsByCredit = {}
+        for (const m of moveRows) {
+          ;(moved[m.credit_id] ||= []).push({
+            id: m.id, credit_id: m.credit_id, moved_on: m.moved_on, kind: m.kind, amount: m.amount,
+          } as CreditMovement)
+        }
+        setMovements(moved)
+        setMovementsFailed('')
+      } catch (e: any) {
+        // Kept as they were and SAID, not replaced by nothing: nothing would
+        // price every line from its flat principal in silence.
+        setMovementsFailed(e?.message || String(e))
+      }
     } else {
       setResets({})
+      setMovements({})
+      setMovementsFailed('')
     }
 
     {
@@ -995,7 +694,7 @@ export default function Credits() {
    * is not known yet must not be added in as if it were free — the figure
    * shown is then "at least this much", and the card says so.
    */
-  const rev = summarise(revolving, resets)
+  const rev = summarise(revolving, resets, movements)
 
   /**
    * A credit's figure in the display currency, at today's NBS rate; the figure
@@ -1038,15 +737,14 @@ export default function Credits() {
    * the bank actually scheduled — is read from the table.
    */
   const thisMonth = new Date().toISOString().slice(0, 7)
+  // One request for both blocks below, and the same one the section and the
+  // movement path price from: a chart priced from the flat mirrored balance
+  // would disagree with the schedule written after the last repayment.
+  const requestFor = (c: RevolvingCredit) =>
+    scheduleRequestFor(c, resets[c.id] || [], movements[c.id] || [], thisMonth)
+
   const revolvingDue: DueInstalment[] = revolving.flatMap(c => {
-    const rows = revolvingSchedule({
-      principal: c.principal_amount,
-      margin: c.rate_margin,
-      resets: resets[c.id] || [],
-      fromMonth: thisMonth,
-      maturity: c.maturity_date || '',
-      billingDay: Number((c.disbursement_date || '').slice(8, 10)) || undefined,
-    })
+    const rows = revolvingSchedule(requestFor(c))
     return rows.flatMap(r => {
       const p = conv(c.id, r.principal_amount)
       const q = conv(c.id, r.interest_amount)
@@ -1059,15 +757,17 @@ export default function Credits() {
    * date, and the balance chart has to show that cliff. Without this the
    * unpriced tranches would sit flat for ever and the chart would say the
    * money never has to be found.
+   *
+   * It reads `revolvingSchedule`'s `[]` as "not priced", which is also what a
+   * priced line with nothing due comes back as, and carries the COLUMN's
+   * principal — which is 0 for such a line, so the cliff is a row of nothing.
+   * Reading the movements' balance here instead would put a bullet repayment
+   * into Novčani tok for a line that has none; leave it on the column.
    */
   const revolvingUnpricedDue: DueInstalment[] = revolving
-    .filter(c => revolvingSchedule({
-      principal: c.principal_amount, margin: c.rate_margin,
-      resets: resets[c.id] || [], fromMonth: thisMonth,
-      maturity: c.maturity_date || '',
-    }).length === 0 && !!c.maturity_date)
+    .filter(c => revolvingSchedule(requestFor(c)).length === 0 && !!c.maturity_date)
     .flatMap(c => {
-      const p = conv(c.id, c.principal_amount)
+      const p = conv(c.id, Number(c.principal_amount) || 0)
       return p === null ? [] : [{ due_date: c.maturity_date as string, principal_amount: p, interest_amount: 0 }]
     })
 
@@ -1083,7 +783,7 @@ export default function Credits() {
       }]
     }),
     ...revolving.flatMap(c => {
-      const one = summarise([c], { [c.id]: resets[c.id] || [] })
+      const one = summarise([c], { [c.id]: resets[c.id] || [] }, { [c.id]: movements[c.id] || [] })
       const p = conv(c.id, one.principal)
       const q = one.interest === null ? null : conv(c.id, one.interest)
       return p === null || (one.interest !== null && q === null) ? [] : [{
@@ -1135,6 +835,15 @@ export default function Credits() {
         </button>
       </div>
 
+      {movementsFailed && (
+        <div style={{ background: 'rgba(245,166,35,0.10)', border: '1px solid rgba(245,166,35,0.35)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#F5A623', marginBottom: '16px' }}>
+          Kretanja revolving linija nisu mogla da se pročitaju ({movementsFailed}). Njihovi iznosi ispod
+          računaju se iz upisane glavnice svake linije i možda se ne slažu sa onim što je povučeno i vraćeno.
+          Ako tabela kretanja još nije napravljena, primenite poslednju migraciju baze i ponovo učitajte stranicu;
+          inače ponovo učitajte stranicu, i javite onome ko održava sistem ako poruka ostane.
+        </div>
+      )}
+
       {/* ── KPI strip ── */}
       <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.22)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '10px' }}>
         Pregled
@@ -1147,7 +856,9 @@ export default function Credits() {
             label: 'Ukupna obaveza',
             value: loading ? '—' : (rev.unpriced > 0 || unconverted.size > 0 ? '≥ ' : '') + fmtMoney(totalObligation, shown, 0),
             accent: '#F5A623',
-            sub: rev.unpriced > 0
+            // Not while loading: the credits are in before the ledger is, and a
+            // line is "not priced" only for as long as nothing has priced it.
+            sub: !loading && rev.unpriced > 0
               ? `${countOf(rev.unpriced, 'revolving kredit', 'revolving kredita', 'revolving kredita')} još bez kamatne stope`
               : 'glavnica + kamata, obe vrste',
           },
@@ -1232,7 +943,7 @@ export default function Credits() {
             <div style={{ fontSize: '13px' }}>Dodajte ga preko „+ Novi kredit“ i izaberite Revolving</div>
           </div>
         ) : (
-          <RevolvingCredits credits={revolving} onRefresh={load}
+          <RevolvingCredits credits={revolving} movements={movements} onRefresh={load}
             sefLinks={revolvingSefLinks}
             // The tranche hands back its own narrowed shape, so the full row
             // is looked up again here — the dialog edits every column, and
@@ -1265,8 +976,13 @@ export default function Credits() {
           // be changed. The page already has every instalment, so this is
           // read from what it holds rather than counted again.
           hasSchedule={!!editing && instalments.some(i => i.credit_id === editing.id)}
+          // Unknown counts as yes: a principal box left open because the
+          // movements failed to load is how a stale figure gets written over
+          // the ledger's.
+          hasMovements={!!editing && editing.kind === 'revolving'
+            && (!!movementsFailed || (movements[editing.id]?.length ?? 0) > 0)}
           onClose={() => { setShowNewDialog(false); setEditing(null) }}
-          onSaved={load} />
+          onSaved={() => { load() }} />
       )}
 
       <style>{`@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }`}</style>

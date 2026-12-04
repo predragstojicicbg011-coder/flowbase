@@ -177,7 +177,7 @@ describe('the SEF interest invoices on an instalment', () => {
     render(<RevolvingCredits
       credits={[{ ...credit, id: 'rv-1', name: 'Revolving linija', kind: 'revolving', status: 'active', maturity_date: '2027-02-11', rate_margin: 3 } as any]}
       sefLinks={[{ link: link('s9', 'ri-4'), creditId: 'rv-1', installmentNo: 4, dueDate: '2026-11-11' }]}
-      onRefresh={() => {}} />)
+      movements={{}} onRefresh={() => {}} />)
     fireEvent.click(screen.getByText('Revolving linija'))
     expect(screen.getByText('SEF fakture kamate')).toBeTruthy()
     expect(screen.getByText(/^#4 · dospeva /)).toBeTruthy()
