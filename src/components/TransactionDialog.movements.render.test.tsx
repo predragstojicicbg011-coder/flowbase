@@ -34,6 +34,10 @@ jest.mock('../supabase', () => {
     writes: [] as any[],
     /** `{ table: {message} }` — the next insert on that table fails. */
     failInsert: {} as Record<string, { message: string } | undefined>,
+    /** `{ table: {message} }` — every update on that table fails. */
+    failUpdate: {} as Record<string, { message: string } | undefined>,
+    /** `{ table: true }` — every update on that table matches no row. */
+    missUpdate: {} as Record<string, boolean | undefined>,
     seq: 0,
   }
 
@@ -93,6 +97,8 @@ jest.mock('../supabase', () => {
       }
       if (st.op === 'update') {
         db.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
+        if (db.failUpdate[table]) return { data: null, error: db.failUpdate[table] }
+        if (db.missUpdate[table]) return { data: [], error: null }
         const hit = (db.rows[table] || []).filter(matches)
         db.rows[table] = (db.rows[table] || []).map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
         return { data: hit.map((r: any) => project({ ...r, ...st.payload })), error: null }
@@ -233,6 +239,8 @@ beforeEach(() => {
   d.seq = 0
   d.writes.length = 0
   d.failInsert = {}
+  d.failUpdate = {}
+  d.missUpdate = {}
   d.rows = {
     banks: [{ id: 'b1', name: 'Izmišljena Banka RSD', company_id: 'co', currency: 'RSD' }],
     pl_categories: [], pl_subcategories: [], departments: [],
@@ -937,6 +945,58 @@ describe('what the schedule did, said out loud', () => {
     await act(async () => { button.click(); button.click() })
     expect(db().writes.length).toBe(before)
     expect(movements()).toHaveLength(1)
+  })
+})
+
+// ── Half a save, said as half ─────────────────────────────────────────────
+//
+// Once the movement is recorded, a later write that fails cannot be reported
+// as "nothing was posted": the line's balance HAS moved. Each of these holds
+// the dialog with a sentence that says what is written, what is not, and what
+// to do — and, where a retry would find the movement and write nothing more,
+// says so (Task 5 review, fix round 1).
+
+describe('a save that stopped after the movement was recorded', () => {
+  it('says the movement IS recorded when the row update matched no row', async () => {
+    db().missUpdate.transactions = true
+    await correctIntoARepayment()
+    expect(movements()).toHaveLength(1)
+    expect(warning()).toContain(`Linija Primer: kretanje JE upisano, ali transakcija ${POSTED_ID} nije izmenjena.`)
+    expect(warning()).toContain('Ne upisujte povraćaj ponovo')
+    // The leg is not written over a row that was not saved.
+    expect(creditLegs()).toHaveLength(0)
+  })
+
+  it('says the principal row was NOT written when its insert fails, and holds the dialog', async () => {
+    db().failInsert.transactions = { message: 'insert refused' }
+    await correctIntoARepayment()
+    expect(movements()).toHaveLength(1)
+    expect(wrote('transactions', 'update')).toHaveLength(1)
+    const w = warning()
+    expect(w).toContain('Linija Primer: kretanje JE upisano i stavka je sačuvana, ali red glavnice od '
+      + '1.500.000,00 RSD NIJE upisan (insert refused).')
+    expect(w).toContain('Ne upisujte povraćaj ponovo')
+    expect(w).toContain('Unesite red glavnice ručno u Glavnoj knjizi')
+    expect(w).not.toContain('nije proknjižena')
+    expect(db().rows.transactions.some((r: any) => r.pl_impact === true)).toBe(false)
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says the payment is posted but the credit could not be closed', async () => {
+    db().rows.credit_installments = [{
+      id: 'inst-a', credit_id: ANNUITY, installment_no: 1, due_date: `${TODAY.slice(0, 7)}-28`,
+      principal_amount: 1000, interest_amount: 0, total_amount: 1000,
+      status: 'outstanding', paid_amount: null,
+    }]
+    db().failUpdate.credits = { message: 'permission denied' }
+    await openNewCreditPayment('1000')
+    await chooseCredit(ANNUITY)
+    await screen.findByText(/Rata #1/)
+    await save()
+
+    expect(warning()).toContain('Kredit Primer: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: permission denied')
+    expect(warning()).not.toContain('nije proknjižena')
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

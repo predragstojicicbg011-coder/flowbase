@@ -33,7 +33,7 @@ import {
   lastPageIndex, pageLabel, hasPrevPage, hasNextPage,
   type Tab, type FilterState, type DatePreset, type Predicate,
 } from '../services/ledgerFilters'
-import { deleteTransactionSafely, confirmDeleteText } from '../services/writeOrder'
+import { deleteTransactionSafely, confirmDeleteText, deletedMovementsNotice } from '../services/writeOrder'
 import { countOf, plural } from '../utils/plural'
 
 // Which table each tab reads, and with which embeds. The filter itself is not
@@ -361,6 +361,10 @@ export default function Transactions() {
     invalidate('transactions')
     invalidate('invoices')
     refresh(); setShowMenu(null)
+    // Kretanje na revolving liniji je obrisano sa stavkom i pomerilo je dug
+    // linije; plan otplate kamate to ne zna, pa se kaze (Mintflow 3122e03).
+    const moved = deletedMovementsNotice(outcome.movementsDeleted)
+    if (moved) window.alert(moved)
   }
 
   const deletePassthrough = async (id: string) => {

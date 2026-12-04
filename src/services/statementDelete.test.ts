@@ -1,5 +1,5 @@
 import {
-  deletionWarning, deletionSummary, gatherDeletion, UNLINKED_WARNING, UNLINKED_UNKNOWN,
+  deletionWarning, deletionSummary, gatherDeletion, UNLINKED_WARNING, UNLINKED_UNKNOWN, MOVEMENTS_UNKNOWN,
   type DeletionCounts,
 } from './statementDelete'
 
@@ -344,5 +344,55 @@ describe('the drawdowns and repayments a delete takes off a revolving line', () 
     expect(t).not.toMatch(/revolving/)
     expect(t).not.toMatch(/plan otplate/)
     expect(t).toBe('Obrisano transakcija: 12, uklonjeno raspodela: 3, ponovo otvoreno rata kredita: 1.')
+  })
+})
+
+// ── Before the delete: which lines, and which way (Mintflow 3122e03 + 555e321)
+//
+// The summary tells the truth afterwards; the warning has to tell it before
+// confirm. Each line is named with what goes back on it, and a read that
+// failed is said rather than read as "nothing else happens".
+
+describe('the revolving lines the warning names before confirm', () => {
+  const repay = { kind: 'repay' as const, amount: 1000, name: 'Linija Primer', currency: 'RSD' }
+  const draw = { kind: 'draw' as const, amount: 250.5, name: 'Linija Druga', currency: 'EUR' }
+
+  it('names each line with what goes back on it, before the last line', () => {
+    const w = deletionWarning('izvod.txt', counts({ movements: [repay, { ...repay, amount: 500 }, draw] }))
+    expect(w).toContain('Revolving linije čiji se dug menja ovim brisanjem (2):')
+    expect(w).toContain('· „Linija Primer“: povraćaj glavnice 1.500,00 RSD se poništava — linija ponovo duguje taj iznos')
+    expect(w).toContain('· „Linija Druga“: povlačenje 250,50 EUR se poništava — linija više ne duguje taj iznos')
+    expect(w).toContain('„Napravi plan otplate“')
+    expect(w.indexOf('Linija Primer')).toBeLessThan(w.indexOf('Ovo se ne može poništiti odavde.'))
+  })
+
+  it('says it could not be checked when the read failed', () => {
+    const w = deletionWarning('izvod.txt', counts({ movements: null }))
+    expect(w).toContain(MOVEMENTS_UNKNOWN)
+    expect(w).not.toContain('Revolving linije čiji se dug menja')
+  })
+
+  it('says nothing when there are none, or when the count predates them', () => {
+    expect(deletionWarning('izvod.txt', counts({ movements: [] }))).not.toMatch(/revolving/i)
+    expect(deletionWarning('izvod.txt', counts())).not.toMatch(/revolving/i)
+  })
+
+  const base = {
+    transactions: { count: 1, error: null },
+    'transactions:legs': { count: 0, error: null },
+    passthrough: { count: 0, error: null },
+    invoice_transaction_links: { data: [], error: null },
+  }
+
+  it('reads the batch movements with their line', async () => {
+    const c = await gatherDeletion(client({ ...base, credit_movements: {
+      data: [{ kind: 'repay', amount: '1000', credits: { name: 'Linija Primer', currency: 'RSD' } }], error: null,
+    } }), 'batch-1')
+    expect(c.movements).toEqual([{ kind: 'repay', amount: 1000, name: 'Linija Primer', currency: 'RSD' }])
+  })
+
+  it('reads a failed movement read as unknown, not as none', async () => {
+    const c = await gatherDeletion(client({ ...base, credit_movements: { data: null, error: { message: 'Failed to fetch' } } }), 'batch-1')
+    expect(c.movements).toBeNull()
   })
 })

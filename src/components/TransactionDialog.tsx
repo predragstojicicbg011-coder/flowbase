@@ -1615,7 +1615,20 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               note: creditNote('principal', creditName, null, legs.payable, note, legs.currency),
               status: 'posted',
             })
-            if (legErr) throw legErr
+            // NOT thrown. By now the movement IS recorded (and, on a posted
+            // row, the row saved), so "Transakcija nije proknjižena" would be
+            // false, and a second save would find the movement, write no leg,
+            // and leave the P&L short without a word. Said instead, in the
+            // style of the zero-row note: what is written, what is not, and
+            // what to do. The note holds the dialog open with its button dead.
+            if (legErr) {
+              creditNotes.push(
+                `${creditName}: kretanje JE upisano${plan.kind === 'update' ? ' i stavka je sačuvana' : ''}, `
+                + `ali red glavnice od ${fmtMoney(legs.payable, legs.currency)} NIJE upisan (${legErr.message}). `
+                + 'Ne upisujte povraćaj ponovo — ponovno čuvanje ne bi upisalo ni red glavnice. '
+                + 'Unesite red glavnice ručno u Glavnoj knjizi, '
+                + 'inače P&L nema tu otplatu.')
+            }
           }
           // NO CLOSE. A revolving facility repaid to nothing is still a line —
           // it may be drawn again, and closing it would stop its interest

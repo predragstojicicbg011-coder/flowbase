@@ -34,6 +34,7 @@
 // order itself is what the tests assert on.
 
 import { countOf } from '../utils/plural'
+import { fmtMoney } from '../utils/formatters'
 
 // ── The client, only as much of it as these two paths use ──────────────────
 
@@ -370,15 +371,20 @@ export async function deleteTransactionInSteps(
  * `settledInstalments` null means the count could not be read; the warning is
  * then given anyway, because a confident silence would be the one wrong answer.
  * `legs` null means the legs could not be counted; the sentence then names
- * them without a number.
+ * them without a number. `movements` are the revolving-line movements the row
+ * carries (see `rowMovementText`); left out, nothing is said about them.
  */
 export function deleteConfirmText(
   row: { type?: string | null; pl_impact?: boolean | null },
   settledInstalments: number | null,
   legs: number | null = null,
+  movements?: LineMovement[] | null,
 ): string {
   const isBankLine = row.type === 'credit_payment' && row.pl_impact !== true
-  if (!isBankLine || settledInstalments === 0) return 'Obrisati ovu transakciju?'
+  const moved = rowMovementText(movements)
+  if (!isBankLine || settledInstalments === 0) {
+    return moved ? ['Obrisati ovu transakciju?', '', ...moved].join('\n') : 'Obrisati ovu transakciju?'
+  }
   const one = settledInstalments === null || settledInstalments === 1
   const what = settledInstalments === null
     ? 'To je stavka izvoda kojom je plaćen kredit i možda je platila ratu kredita.'
@@ -397,7 +403,97 @@ export function deleteConfirmText(
           + `Obrišite i njih, ili umesto toga obrišite ceo izvod — ${twice}`
         : `${reopens}, ali redovi glavnice i kamate koje je proknjižila (${countOf(legs, 'red', 'reda', 'redova')}) `
           + `ostaju u P&L-u. Obrišite i te redove, ili umesto toga obrišite ceo izvod — ${twice}`
-  return ['Obrisati ovu transakciju?', '', what, stay].join('\n')
+  return ['Obrisati ovu transakciju?', '', what, stay, ...(moved ? ['', ...moved] : [])].join('\n')
+}
+
+// ── A movement on a revolving line, before it goes with its row ────────────
+
+/**
+ * A drawdown or a repayment on a revolving line, as the delete questions name
+ * it: the line by name, the amount in the line's own currency.
+ */
+export interface LineMovement {
+  kind: 'draw' | 'repay'
+  amount: number
+  name: string
+  currency: string
+}
+
+/** The line, when its name could not be read with the movement. */
+const UNNAMED_LINE = 'revolving linija'
+
+const lineAmount = (amount: number, currency: string) => fmtMoney(amount, currency).trim()
+
+/** What one movement read answers, as `LineMovement`s; embeds `credits(name, currency)`. */
+export function toLineMovements(data: any[] | null | undefined): LineMovement[] {
+  return (data || []).map((m: any) => ({
+    kind: m.kind === 'draw' ? 'draw' : 'repay',
+    amount: Number(m.amount) || 0,
+    name: m.credits?.name || UNNAMED_LINE,
+    currency: m.credits?.currency || '',
+  }))
+}
+
+/** Plan otplate kamate is the one thing a delete cannot put back. */
+const REDO_SCHEDULE = 'Plan otplate kamate to još ne zna — posle brisanja otvorite liniju na stranici '
+  + 'Krediti i pritisnite „Napravi plan otplate“.'
+
+/** The movement(s) of one row could not be read. */
+export const ROW_MOVEMENTS_UNKNOWN = 'Nije bilo moguće proveriti da li je ova stavka upisala povlačenje '
+  + 'ili povraćaj glavnice na revolving liniji. Ako jeste, brisanje uklanja i to kretanje, pa se dug '
+  + 'te linije menja za njegov iznos.'
+
+/**
+ * The paragraph a single delete adds for the movements its row carries
+ * (Mintflow 3122e03 + 555e321, said for one row). `delete_transaction_cascade`
+ * deletes every movement whose `transaction_id` is the row, and the mirror
+ * trigger moves the line's balance back by the amount: a repayment is owed
+ * again, a drawdown is no longer owed. The principal row a repayment posted is
+ * NOT removed with it, as with an instalment. undefined: nothing was asked;
+ * null: the read failed, which is said rather than read as none.
+ */
+export function rowMovementText(movements: LineMovement[] | null | undefined): string[] | null {
+  if (movements === undefined) return null
+  if (movements === null) return [ROW_MOVEMENTS_UNKNOWN]
+  if (movements.length === 0) return null
+  const said = movements.map(m => m.kind === 'repay'
+    ? `Ova stavka je upisala povraćaj glavnice od ${lineAmount(m.amount, m.currency)} na liniji „${m.name}“. `
+      + `Brisanje uklanja i to kretanje, pa dug linije raste za ${lineAmount(m.amount, m.currency)} — `
+      + 'linija ponovo duguje taj iznos. Red glavnice koji je proknjižen uz povraćaj ostaje u P&L-u; '
+      + 'obrišite i njega, ili umesto toga obrišite ceo izvod ako je stavka došla sa izvoda.'
+    : `Ova stavka je upisala povlačenje od ${lineAmount(m.amount, m.currency)} sa linije „${m.name}“. `
+      + `Brisanje uklanja i to kretanje, pa dug linije pada za ${lineAmount(m.amount, m.currency)} — `
+      + 'linija više ne duguje taj iznos.')
+  return [...said, REDO_SCHEDULE]
+}
+
+/**
+ * The movements one row carries, or null when they could not be read. A
+ * credit leg (`credit_payment`, `pl_impact` true) never carries one — the
+ * movement points at the bank line, or at the revenue row of a drawdown — so
+ * it is not asked about.
+ */
+async function rowMovements(
+  client: SupabaseLike,
+  row: { id: string; type?: string | null; pl_impact?: boolean | null },
+): Promise<LineMovement[] | null> {
+  if (row.type === 'credit_payment' && row.pl_impact === true) return []
+  try {
+    const { data, error } = await client.from('credit_movements')
+      .select('kind, amount, credits(name, currency)').eq('transaction_id', row.id)
+    if (error || !Array.isArray(data)) return null
+    return toLineMovements(data)
+  } catch {
+    return null
+  }
+}
+
+/** What the owner is told after a delete that removed movements. */
+export function deletedMovementsNotice(movementsDeleted: number): string | null {
+  if (!(movementsDeleted > 0)) return null
+  return 'Transakcija je obrisana. Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: '
+    + `${movementsDeleted}. Dug tih linija vraćen je na iznos pre te stavke, ali njihov plan otplate `
+    + 'kamate to još ne zna — otvorite svaku na stranici Krediti i pritisnite „Napravi plan otplate“.'
 }
 
 /**
@@ -413,7 +509,8 @@ export async function confirmDeleteText(
   client: SupabaseLike,
   row: { id: string; type?: string | null; pl_impact?: boolean | null },
 ): Promise<string> {
-  if (!(row.type === 'credit_payment' && row.pl_impact !== true)) return deleteConfirmText(row, 0)
+  const movements = await rowMovements(client, row)
+  if (!(row.type === 'credit_payment' && row.pl_impact !== true)) return deleteConfirmText(row, 0, null, movements)
   let settled: number | null
   try {
     const { count, error } = await client.from('credit_installments')
@@ -422,8 +519,8 @@ export async function confirmDeleteText(
   } catch {
     settled = null
   }
-  if (settled === 0) return deleteConfirmText(row, 0)
-  return deleteConfirmText(row, settled, await countLegs(client, row.id))
+  if (settled === 0) return deleteConfirmText(row, 0, null, movements)
+  return deleteConfirmText(row, settled, await countLegs(client, row.id), movements)
 }
 
 /** The legs beside a credit bank line, or null when they cannot be told. */

@@ -40,6 +40,8 @@ jest.mock('../supabase', () => {
   const chain = (table: string) => {
     const st = { head: false, from: 0 }
     const result = () => {
+      const failed = ((global as any).__ledgerFail || {})[table]
+      if (failed) return { data: null, count: null, error: { message: failed } }
       const rows = rowsOf(table)
       if (st.head) return { count: rows.length, data: null, error: null }
       return { data: st.from > 0 ? [] : rows, error: null }
@@ -53,7 +55,10 @@ jest.mock('../supabase', () => {
     c.then = (ok: any, err: any) => Promise.resolve(result()).then(ok, err)
     return c
   }
-  return { supabase: { from: (table: string) => chain(table) } }
+  return { supabase: {
+    from: (table: string) => chain(table),
+    rpc: () => Promise.resolve((global as any).__ledgerRpc ?? { data: {}, error: null }),
+  } }
 })
 
 const tx = (id: string, note: string, over: Record<string, any>) => ({
@@ -64,8 +69,8 @@ const tx = (id: string, note: string, over: Record<string, any>) => ({
   ...over,
 })
 
-const openTransactions = async (rows: any[], instalments: any[]) => {
-  ;(global as any).__ledgerDb = { transactions: rows, v_invoice_status: [], credit_installments: instalments }
+const openTransactions = async (rows: any[], instalments: any[], more: Record<string, any[]> = {}) => {
+  ;(global as any).__ledgerDb = { transactions: rows, v_invoice_status: [], credit_installments: instalments, ...more }
   render(<Transactions />)
   fireEvent.click(await screen.findByText(/Transakcije/, { selector: 'button, button *' }))
   await screen.findByText(rows[0].note)
@@ -121,5 +126,45 @@ describe('deleting a credit payment’s bank line alone', () => {
   it('asks the plain question for a credit bank line that settled nothing', async () => {
     await openTransactions([tx('t-line', 'KREDIT RATA 5', { type: 'credit_payment', pl_impact: false })], [])
     expect(await askedOnDelete('KREDIT RATA 5')).toBe('Obrisati ovu transakciju?')
+  })
+})
+
+// ── A movement on a revolving line (Mintflow 3122e03 + 555e321) ────────────
+
+describe('deleting a row that carries a movement on a revolving line', () => {
+  afterEach(() => { delete (global as any).__ledgerFail; delete (global as any).__ledgerRpc })
+
+  const repayment = { kind: 'repay', amount: 1000, credits: { name: 'Linija Primer', currency: 'RSD' } }
+
+  it('names the line and says it owes the repayment again, before confirm', async () => {
+    await openTransactions([tx('t-line', 'POVRACAJ LINIJA', { type: 'credit_payment', pl_impact: false })], [],
+      { credit_movements: [repayment] })
+    const text = await askedOnDelete('POVRACAJ LINIJA')
+    expect(text).toContain('Ova stavka je upisala povraćaj glavnice od 1.000,00 RSD na liniji „Linija Primer“.')
+    expect(text).toContain('linija ponovo duguje taj iznos')
+    expect(text).toContain('Red glavnice koji je proknjižen uz povraćaj ostaje u P&L-u')
+  })
+
+  it('says the movements could not be checked when the read fails', async () => {
+    ;(global as any).__ledgerFail = { credit_movements: 'Failed to fetch' }
+    await openTransactions([tx('t-x', 'UPLATA SA LINIJE', { type: 'direct', pl_impact: true })], [])
+    const text = await askedOnDelete('UPLATA SA LINIJE')
+    expect(text).not.toBe('Obrisati ovu transakciju?')
+    expect(text).toContain('Nije bilo moguće proveriti da li je ova stavka upisala povlačenje ili povraćaj glavnice')
+  })
+
+  it('says how many movements the delete removed, afterwards', async () => {
+    ;(global as any).__ledgerRpc = { data: { movements_deleted: 1 }, error: null }
+    await openTransactions([tx('t-line', 'POVRACAJ LINIJA', { type: 'credit_payment', pl_impact: false })], [],
+      { credit_movements: [repayment] })
+    const confirm = jest.spyOn(window, 'confirm').mockImplementation(() => true)
+    const alert = jest.spyOn(window, 'alert').mockImplementation(() => {})
+    const tr = screen.getByText('POVRACAJ LINIJA').closest('tr') as HTMLElement
+    fireEvent.click(within(tr).getByText('···'))
+    fireEvent.click(within(tr).getByText('🗑 Obriši'))
+    await waitFor(() => expect(alert).toHaveBeenCalled())
+    expect(String(alert.mock.calls[0][0]))
+      .toContain('Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: 1.')
+    confirm.mockRestore(); alert.mockRestore()
   })
 })

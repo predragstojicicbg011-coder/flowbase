@@ -8,6 +8,9 @@
 // afterwards. Two copies of that warning would drift, and the one that
 // drifted would be the one somebody read.
 
+import { fmtMoney } from '../utils/formatters'
+import { toLineMovements, type LineMovement } from './writeOrder'
+
 export interface DeletionCounts {
   /**
    * The statement's own lines in `transactions` -- NOT counting the principal
@@ -38,6 +41,13 @@ export interface DeletionCounts {
    * they existed still reads.
    */
   statementLines?: number | null
+  /**
+   * The drawdowns and repayments the statement recorded on revolving lines
+   * (`credit_movements` whose bank line is in the batch): the cascade deletes
+   * them, and each one moves its line's balance back. null when they could
+   * not be read; optional so a count built before they existed still reads.
+   */
+  movements?: LineMovement[] | null
   /** Distinct invoices this statement allocated against. */
   invoiceIds: string[]
   /** Those of them that currently read as paid, by invoice number. */
@@ -89,9 +99,48 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
     lines.push('')
     lines.push(LINES_UNKNOWN)
   }
+  const moved = movementLines(c.movements)
+  if (moved.length > 0) {
+    lines.push('')
+    lines.push(...moved)
+  }
   lines.push('')
   lines.push('Ovo se ne može poništiti odavde.')
   return lines.join('\n')
+}
+
+/** The statement's movements on revolving lines could not be read. */
+export const MOVEMENTS_UNKNOWN = 'Nije bilo moguće proveriti povlačenja i povraćaje glavnice koje je ovaj '
+  + 'izvod upisao na revolving linijama. Ako ih ima, brisanje ih uklanja i dug tih linija se vraća na '
+  + 'iznos pre ovog izvoda.'
+
+/**
+ * The revolving lines whose balance the delete moves, by name, with what goes
+ * back on each (Mintflow 3122e03 + 555e321): a repayment is owed again, a
+ * drawdown is no longer owed. The interest schedule is the one thing the
+ * delete cannot put back, so the owner is told where to make it again.
+ */
+function movementLines(movements: LineMovement[] | null | undefined): string[] {
+  if (movements === null) return [MOVEMENTS_UNKNOWN]
+  if (!movements || movements.length === 0) return []
+  const byLine = new Map<string, { name: string; currency: string; repay: number; draw: number }>()
+  for (const m of movements) {
+    const key = `${m.name}|${m.currency}`
+    const line = byLine.get(key) || { name: m.name, currency: m.currency, repay: 0, draw: 0 }
+    line[m.kind] += m.amount
+    byLine.set(key, line)
+  }
+  const money = (n: number, currency: string) => fmtMoney(Math.round(n * 100) / 100, currency).trim()
+  const out = [`Revolving linije čiji se dug menja ovim brisanjem (${byLine.size}):`]
+  byLine.forEach(l => {
+    const what: string[] = []
+    if (l.repay > 0) what.push(`povraćaj glavnice ${money(l.repay, l.currency)} se poništava — linija ponovo duguje taj iznos`)
+    if (l.draw > 0) what.push(`povlačenje ${money(l.draw, l.currency)} se poništava — linija više ne duguje taj iznos`)
+    out.push(`· „${l.name}“: ${what.join('; ')}`)
+  })
+  out.push('Plan otplate kamate tih linija to još ne zna — posle brisanja otvorite svaku na stranici Krediti '
+    + 'i pritisnite „Napravi plan otplate“.')
+  return out
 }
 
 /** The statement's lines could not be counted. *(plan wording)* */
@@ -174,12 +223,14 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
     : { data: [] as any[] }
 
   const creditLegs = legErr ? 0 : Math.min(legCount ?? 0, txCount ?? 0)
+  const movements = await batchMovements(supabase, batchId)
   return {
     transactions: (txCount ?? 0) - creditLegs,
     creditLegs,
     unlinkedCreditLines: await countUnlinkedCreditLines(supabase, batchId),
     passthroughs: ptCount ?? 0,
     statementLines: lineCount,
+    movements,
     invoiceIds,
     closing: (affected || [])
       .filter((i: any) => i.calculated_status === 'paid')
@@ -220,6 +271,24 @@ async function countUnlinkedCreditLines(supabase: any, batchId: string): Promise
     const key = (r: any) => `${r.transaction_date ?? ''}|${r.bank_id ?? ''}|${r.partner_id ?? ''}`
     const stamped = new Set(((legs || []) as any[]).map(key))
     return unlinked.filter(l => !stamped.has(key(l))).length
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The movements `delete_statement_cascade` will delete: those whose
+ * transaction is in the batch (joined on the transaction, as the cascade
+ * joins; a movement carries no batch). null when the read fails -- said, not
+ * read as none.
+ */
+async function batchMovements(supabase: any, batchId: string): Promise<LineMovement[] | null> {
+  try {
+    const { data, error } = await supabase.from('credit_movements')
+      .select('kind, amount, credits(name, currency), transactions!inner(import_batch_id)')
+      .eq('transactions.import_batch_id', batchId)
+    if (error || !Array.isArray(data)) return null
+    return toLineMovements(data)
   } catch {
     return null
   }
