@@ -167,6 +167,24 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   const rowIsCreditLeg: boolean =
     !!rowId && rowType === 'credit_payment' && transaction?.pl_impact === true
 
+  /**
+   * The import batch of the bank line being corrected, carried onto every leg
+   * written beside it.
+   *
+   * "Obriši izvod" (`delete_statement_cascade`) takes what carries the
+   * statement's batch. A leg written here without it outlived the delete: the
+   * bank line went, the repayment's movement went with it and the line owed the
+   * amount again, and the principal expense stayed in the P&L — to be booked a
+   * second time by the re-import. The statement dialog and Bulk import have
+   * always stamped their legs; this is the third door doing the same.
+   *
+   * Spread, not written as null: a payment typed in fresh has no bank line and
+   * no batch, and its legs are written exactly as they always were.
+   */
+  const legBatch: { import_batch_id?: string } =
+    rowTable === 'transactions' && transaction?.import_batch_id
+      ? { import_batch_id: transaction.import_batch_id } : {}
+
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState(false)
@@ -1595,6 +1613,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
           if (!alreadyRecorded) {
             const { error: legErr } = await supabase.from('transactions').insert({
+              // The bank line's batch, so "Obriši izvod" takes this leg with it.
+              ...legBatch,
               company_id: companyId || null,
               bank_id: bankId || null,
               partner_id: finalPartnerId || null,
@@ -1700,6 +1720,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             instPaid  += paidPrincipal
 
             const { data: txP, error: txPErr } = await supabase.from('transactions').insert({
+              ...legBatch,
               company_id: companyId || null,
               bank_id: bankId || null,
               partner_id: finalPartnerId || null,
@@ -1727,6 +1748,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             instPaid  += paidInterest
 
             const { error: txIErr } = await supabase.from('transactions').insert({
+              ...legBatch,
               company_id: companyId || null,
               bank_id: bankId || null,
               partner_id: finalPartnerId || null,

@@ -589,6 +589,19 @@ describe('a posted row corrected into a principal repayment', () => {
     })
   })
 
+  it('stamps the leg with the bank line’s import batch, so deleting the statement takes it too', async () => {
+    // Final review I1: without the batch, "Obriši izvod" removed the bank line
+    // and its movement and left this principal expense in the P&L.
+    await correctIntoARepayment({ import_batch_id: 'batch-izvod-7' })
+    expect(creditLegs()).toHaveLength(1)
+    expect(creditLegs()[0].import_batch_id).toBe('batch-izvod-7')
+  })
+
+  it('writes no batch on the leg of a posted row that came from no import', async () => {
+    await correctIntoARepayment()
+    expect(creditLegs()[0]).not.toHaveProperty('import_batch_id')
+  })
+
   it('does not mark an ad-hoc repayment a recurring monthly cost', async () => {
     // A revolving line is repaid when the owner decides to. `recurring` would
     // put the repayment into every following month of the cash forecast.
