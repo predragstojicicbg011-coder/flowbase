@@ -99,6 +99,13 @@ describe('creditNote', () => {
       expect(creditNote('principal', 'Kredit', 1, 10, n)).not.toContain('|')
     }
   })
+
+  it('prints no # for a leg that paid no instalment, as a revolving principal repayment does', () => {
+    for (const n of [null, undefined, '']) {
+      expect(creditNote('principal', 'Revolving A', n, 4000, null, 'RSD'))
+        .toBe('Glavnica — Revolving A (4.000,00 RSD)')
+    }
+  })
 })
 
 describe('allocatePayment', () => {

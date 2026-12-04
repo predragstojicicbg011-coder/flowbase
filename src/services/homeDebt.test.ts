@@ -97,8 +97,10 @@ describe('a revolving line', () => {
 
   it('has interest every month at the margin plus the benchmark, and the principal at maturity', () => {
     const d = run({ credits: [line()], resets })
-    // 600.000 at 6% a year is 3.000 a month.
-    expect(d.months.map(m => m.interestDue)).toEqual([0, 3000, 3000])
+    // Interest is accrued day by day on 365 (revolvingCredit.accruedInterest),
+    // not a twelfth a month: 600.000 at 6% is 3.057,53 for the 31 days from
+    // Jan 10 to Feb 10 and 2.761,64 for the 28 days from Feb 10 to Mar 10.
+    expect(d.months.map(m => m.interestDue)).toEqual([0, 3057.53, 2761.64])
     expect(d.months.map(m => m.principalDue)).toEqual([0, 0, 600000])
   })
 

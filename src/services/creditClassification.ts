@@ -71,11 +71,16 @@ export function creditLegsOrNull(map: SystemCategoryMap | null | undefined): Cre
  * principal row reads "Naplata redovne kamate…" — the bank's word for interest,
  * on a row that is principal — and the reader has no way to tell that the
  * classification is right and the prefix is just where the line came from.
+ *
+ * A NULL INSTALMENT NUMBER IS A REAL CASE AND PRINTS NO `#` (Mintflow
+ * a486e4a). A principal repayment on a revolving line pays no scheduled row —
+ * a facility has none — so there is no number to quote. "#null", "#undefined"
+ * or "#0" would each name an instalment that does not exist.
  */
 export function creditNote(
   leg: 'principal' | 'interest',
   creditName: string,
-  installmentNo: number | string,
+  installmentNo: number | string | null | undefined,
   amount: number,
   userNote?: string | null,
   /**
@@ -85,7 +90,9 @@ export function creditNote(
   currency: string = 'EUR',
 ): string {
   const label = leg === 'principal' ? 'Glavnica' : 'Kamata'
-  const detail = `${label} — ${creditName} #${installmentNo} (${fmtMoney(amount, currency)})`
+  const which = installmentNo === null || installmentNo === undefined || installmentNo === ''
+    ? '' : ` #${installmentNo}`
+  const detail = `${label} — ${creditName}${which} (${fmtMoney(amount, currency)})`
   const typed = (userNote || '').trim()
   return typed ? `${detail} | stavka izvoda: ${typed}` : detail
 }

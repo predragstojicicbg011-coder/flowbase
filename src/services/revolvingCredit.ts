@@ -12,16 +12,35 @@
 // ── The rate is a series ────────────────────────────────────────────────────
 //
 // 3M EURIBOR + 2.95%: the margin is fixed for the life of the line, the
-// benchmark resets quarterly. The rate in force for a month is the margin plus
-// the most recent reset on or before that month — never the latest reset
+// benchmark resets quarterly. The rate in force on a day is the margin plus
+// the most recent reset on or before that day — never the latest reset
 // applied backwards, which would reprice interest that was already paid.
+//
+// ── Interest is owed per day, on what was owed that day ─────────────────────
+//
+// A revolving line is drawn and repaid in tranches, so "principal × rate ÷ 12"
+// has no principal to use: a month in which the balance moved cannot be billed
+// at a twelfth of anything. Interest is the sum, over the days of a billing
+// period, of that day's balance × that day's rate ÷ the day count. Over a
+// whole year with no movements that is the same total as twelve twelfths
+// (365 days of 365) — only the split between months changes, a 31-day month
+// costing more than a 30-day one. A 360 divisor is another matter: it bills a
+// year 365/360 times a twelfths year, which is the point of recording it.
 //
 // ── An unknown rate is not zero ─────────────────────────────────────────────
 //
-// With no benchmark recorded, the monthly interest is UNKNOWN, and everything
-// here returns null or an empty schedule rather than a figure. A 50.000 EUR
+// With no benchmark recorded, the interest is UNKNOWN, and everything here
+// returns null or an empty schedule rather than a figure. A 50.000 EUR
 // obligation showing 0,00 EUR of interest reads as a cheap line of credit; one
-// showing "—" reads as a question, which is what it is.
+// showing "—" reads as a question, which is what it is. The same holds for a
+// single day: a day that carries a balance and has no rate makes the whole
+// period unknown, not a period priced on the days that could be.
+//
+// What IS known is a balance of nothing. It costs nothing at any rate, so a
+// zero balance is priced at zero even where the rate is missing, and a line
+// repaid in full reads as owing nothing rather than as unpriced.
+
+import { balanceOn, balanceSeries, type CreditMovement } from './creditMovements'
 
 export interface RateReset {
   /** 'YYYY-MM-DD' — the first day this benchmark applies. */
@@ -61,10 +80,108 @@ export function rateOn(
   return Math.round((margin + latest.reference_rate) * 10000) / 10000
 }
 
-/** One month's interest on a principal, at an annual percentage rate. */
-export function monthlyInterest(principal: number, annualRatePct: number): number {
-  if (!(principal > 0) || !Number.isFinite(annualRatePct)) return 0
-  return r2((principal * (annualRatePct / 100)) / 12)
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** Days since the epoch for 'YYYY-MM-DD', or NaN. UTC, so no clock change moves a day. */
+function dayNumber(iso: string): number {
+  if (!ISO_DATE.test(iso)) return NaN
+  const [y, m, d] = iso.split('-').map(Number)
+  return Date.UTC(y, m - 1, d) / 86_400_000
+}
+
+/** 'YYYY-MM-DD' plus n days. */
+function addDays(iso: string, n: number): string {
+  return new Date((dayNumber(iso) + n) * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * Interest accrued between two dates, exclusive of `from` and inclusive of
+ * `to`, on the balance in force each day at the rate in force each day.
+ *
+ * ── Which day a movement changes ────────────────────────────────────────────
+ *
+ * A day is charged on the balance AT THE CLOSE of it, so a movement dated d is
+ * already in force for d: a draw is charged from the day it is made, a
+ * repayment stops being charged from the day it is made. That is the usual
+ * bank count — the day money arrives costs, the day it is returned does not —
+ * and it is why the balance is looked up on each day itself, not the day
+ * before. It is a convention and the owner should check it against the loan
+ * agreement; both ends are pinned by tests so that changing it is a decision.
+ *
+ * A schedule cuts a line into contiguous periods, `to` of one being `from` of
+ * the next, so every day of the line is charged once and only once.
+ *
+ * ── Only the days a figure can change on are looked at ──────────────────────
+ *
+ * The balance changes only on movement dates and the rate only on reset dates,
+ * so between those the charge is constant. A period is therefore a handful of
+ * stretches, found from the dates that fall inside it, and not one step per
+ * day. `balanceSeries` answers them all in one pass over the movements, which
+ * is what its own comment asks for in place of a `balanceOn` per date.
+ *
+ * ── Rounded once ────────────────────────────────────────────────────────────
+ *
+ * The stretches are summed unrounded and the total rounded to the cent. Round
+ * each stretch and the error is up to half a cent per movement and per reset
+ * inside the period: not bounded, and not something to explain to the owner.
+ *
+ * ── Null, and what it is not ────────────────────────────────────────────────
+ *
+ * Null when a day with a balance has no rate, or when the day count is not one
+ * the database allows. Never zero for either — see the header. A day with no
+ * balance contributes nothing whatever its rate. A balance below zero is not
+ * clamped, for the reason `balanceOn` gives: it is a data fault, and a
+ * plausible figure over it would hide the signal.
+ */
+export function accruedInterest(req: {
+  /** The line's movements. An empty list means a flat `fallbackPrincipal`. */
+  movements: CreditMovement[]
+  /** What an EMPTY movement list stands for; ignored once there is a movement. */
+  fallbackPrincipal: number
+  margin: number | null | undefined
+  resets: RateReset[]
+  /** 'YYYY-MM-DD', not counted. */
+  from: string
+  /** 'YYYY-MM-DD', counted. */
+  to: string
+  /** 360 or 365. */
+  dayCount: number
+}): number | null {
+  const { movements, fallbackPrincipal, margin, resets, from, to, dayCount } = req
+  if (dayCount !== 360 && dayCount !== 365) return null
+
+  const fromDay = dayNumber(from)
+  const toDay = dayNumber(to)
+  if (Number.isNaN(fromDay) || Number.isNaN(toDay)) return null
+  if (toDay <= fromDay) return 0
+  if (movements.length === 0 && !Number.isFinite(fallbackPrincipal)) return null
+
+  // The first charged day, and every day inside the period something changes.
+  const starts = new Set<string>([addDays(from, 1)])
+  for (const m of movements) {
+    if (ISO_DATE.test(m.moved_on) && m.moved_on > from && m.moved_on <= to) starts.add(m.moved_on)
+  }
+  for (const r of resets) {
+    if (ISO_DATE.test(r.effective_from) && r.effective_from > from && r.effective_from <= to) {
+      starts.add(r.effective_from)
+    }
+  }
+  const days = Array.from(starts).sort()
+  const balances = movements.length > 0
+    ? balanceSeries(movements, days)
+    : days.map(() => fallbackPrincipal)
+
+  let total = 0
+  for (let i = 0; i < days.length; i++) {
+    const stretchEnd = i + 1 < days.length ? dayNumber(days[i + 1]) : toDay + 1
+    const length = stretchEnd - dayNumber(days[i])
+    const balance = balances[i]
+    if (balance === 0) continue
+    const rate = rateOn(margin, resets, days[i])
+    if (rate === null) return null
+    total += (balance * rate * length) / (100 * dayCount)
+  }
+  return r2(total)
 }
 
 /** Days in a month, so a due day of 30 does not fall off the end of February. */
@@ -105,10 +222,106 @@ export interface ScheduleRequest {
   billingDay?: number
   /** Where to number from, so a regenerated tail continues rather than restarts. */
   startNo?: number
+  /**
+   * The line's movements. An empty or absent list means a flat balance of
+   * `principal` — which is also what a line that has been given its opening
+   * draw as a movement comes to, so the two agree.
+   */
+  movements?: CreditMovement[]
+  /** 360 or 365: `credits.day_count`. Left out it is 365. */
+  dayCount?: number
 }
 
 /**
- * Interest every month to maturity, then the principal.
+ * The schedule, or null when this line cannot be scheduled at all — no
+ * maturity, past it, nothing drawn, or unpriced. An EMPTY list is a different
+ * answer: priced, and nothing falls due. `revolvingSchedule` flattens the two
+ * because its callers read an empty list as "not priced"; `outstandingOf`
+ * cannot, because for it a repaid line owes nothing and an unpriced one owes
+ * an unknown amount.
+ */
+function buildSchedule(req: ScheduleRequest): ScheduleRow[] | null {
+  const { principal, margin, resets, fromMonth, maturity } = req
+  const movements = req.movements ?? []
+  const dayCount = req.dayCount ?? 365
+  if (!maturity || !fromMonth) return null
+  if (movements.length === 0 && !(principal > 0)) return null
+
+  const maturityMonth = maturity.slice(0, 7)
+  if (maturityMonth < fromMonth) return null
+
+  const billingDay = req.billingDay && req.billingDay > 0
+    ? req.billingDay
+    : Number(maturity.slice(8, 10)) || 1
+
+  // Unpriced for the very first month means unpriced, full stop. A schedule
+  // half of which is guessed is not a schedule. Asked on the day the first
+  // period closes: a benchmark that begins on the draw day, the 30th, is in
+  // force by then, where the 28th — which this used to ask about — had not
+  // reached it. It is also what keeps a line with no benchmark unpriced when
+  // its first periods carry no balance, which the accrual alone would call 0.
+  const firstDue = fromMonth === maturityMonth ? maturity : dueDateIn(fromMonth, billingDay)
+  if (rateOn(margin, resets, firstDue) === null) return null
+
+  const accrue = (from: string, to: string) => accruedInterest({
+    movements, fallbackPrincipal: principal, margin, resets, from, to, dayCount,
+  })
+
+  const rows: ScheduleRow[] = []
+  let no = req.startNo ?? 1
+  let month = fromMonth
+  // The period of the first row begins where the month before it was billed,
+  // so a regenerated tail prices a month exactly as the schedule it continues.
+  let periodStart = dueDateIn(addMonths(fromMonth, -1), billingDay)
+
+  while (month < maturityMonth) {
+    const due = dueDateIn(month, billingDay)
+    const interest = accrue(periodStart, due)
+    // An unknown month is not a free one, and not a month to leave out of an
+    // otherwise priced schedule: the whole thing is unpriced.
+    if (interest === null) return null
+    rows.push({
+      installment_no: no++,
+      due_date: due,
+      principal_amount: 0,
+      interest_amount: interest,
+      total_amount: interest,
+    })
+    periodStart = due
+    month = addMonths(month, 1)
+  }
+
+  const finalInterest = accrue(periodStart, maturity)
+  if (finalInterest === null) return null
+
+  // What falls due is what is still owed ON the maturity day: a repayment made
+  // that day is made, and one dated after it is not part of the line.
+  const balance = r2(movements.length > 0 ? balanceOn(movements, maturity) : principal)
+
+  // Nothing to fall due, and no interest in the last period either: no row. A
+  // balance of zero with interest still in the last period is a row that
+  // carries only that interest — the bank bills it, and leaving it out would
+  // drop money that is owed in the direction that flatters.
+  if (balance !== 0 || finalInterest !== 0) {
+    rows.push({
+      installment_no: no,
+      due_date: maturity,
+      principal_amount: balance,
+      interest_amount: finalInterest,
+      total_amount: r2(balance + finalInterest),
+    })
+  }
+
+  return rows
+}
+
+/**
+ * Interest every month to maturity, then the balance.
+ *
+ * Each month's interest is accrued day by day over the billing period it
+ * closes — from the previous billing day, not counted, to this one, counted —
+ * on the balance in force each day. The balance is the line's movements, or a
+ * flat `principal` where there are none.
  *
  * ── Why it starts at a month you choose ─────────────────────────────────────
  *
@@ -120,75 +333,49 @@ export interface ScheduleRequest {
  *
  * ── The final row ───────────────────────────────────────────────────────────
  *
- * The maturity row carries the principal AND that period's interest, because
- * that is one payment to the bank on one day. Split across two rows the
- * payment matching would have to decide which of two same-day instalments a
- * single bank line belongs to, and `allocatePayment` is built to split one.
+ * The maturity row carries the balance in force at maturity AND that period's
+ * interest, because that is one payment to the bank on one day. Split across
+ * two rows the payment matching would have to decide which of two same-day
+ * instalments a single bank line belongs to, and `allocatePayment` is built to
+ * split one. A line repaid before maturity has no balance to fall due, and
+ * gets no maturity row unless its last period still carries interest.
+ *
+ * ── An empty schedule means unpriced ────────────────────────────────────────
+ *
+ * The pages read `[]` as "not priced". A line repaid in full still generates
+ * its monthly rows — of 0.00 — for that reason; a caller that writes them to
+ * the ledger is the one to leave the zero ones out.
  */
 export function revolvingSchedule(req: ScheduleRequest): ScheduleRow[] {
-  const { principal, margin, resets, fromMonth, maturity } = req
-  if (!(principal > 0) || !maturity || !fromMonth) return []
-
-  const maturityMonth = maturity.slice(0, 7)
-  if (maturityMonth < fromMonth) return []
-
-  // Unpriced for the very first month means unpriced, full stop. A schedule
-  // half of which is guessed is not a schedule.
-  if (rateOn(margin, resets, dueDateIn(fromMonth, 28)) === null) return []
-
-  const billingDay = req.billingDay && req.billingDay > 0
-    ? req.billingDay
-    : Number(maturity.slice(8, 10)) || 1
-
-  const rows: ScheduleRow[] = []
-  let no = req.startNo ?? 1
-  let month = fromMonth
-
-  while (month < maturityMonth) {
-    const due = dueDateIn(month, billingDay)
-    const rate = rateOn(margin, resets, due)
-    const interest = rate === null ? 0 : monthlyInterest(principal, rate)
-    rows.push({
-      installment_no: no++,
-      due_date: due,
-      principal_amount: 0,
-      interest_amount: interest,
-      total_amount: interest,
-    })
-    month = addMonths(month, 1)
-  }
-
-  const finalRate = rateOn(margin, resets, maturity)
-  const finalInterest = finalRate === null ? 0 : monthlyInterest(principal, finalRate)
-  rows.push({
-    installment_no: no,
-    due_date: maturity,
-    principal_amount: r2(principal),
-    interest_amount: finalInterest,
-    total_amount: r2(principal + finalInterest),
-  })
-
-  return rows
+  return buildSchedule(req) ?? []
 }
 
 /**
- * What a revolving line still owes: the principal, plus the interest to come.
+ * What a revolving line still owes: the balance today, plus the interest to
+ * come.
+ *
+ * `principal` is the balance as of `asOf` (today, from the clock, when left
+ * out) and not what fell due at maturity: they differ for a line that will be
+ * repaid or drawn on later. `interest` is the schedule's, from `fromMonth` on.
  *
  * `interest` is null when the line is unpriced, and the caller shows that as
  * "—" beside a principal that is known — which is the true state of the thing
- * and not something to average away into one number.
+ * and not something to average away into one number. A line that is priced and
+ * has been repaid in full is not that: it owes nothing, and says 0.
  */
-export function outstandingOf(req: ScheduleRequest): {
+export function outstandingOf(req: ScheduleRequest & { asOf?: string }): {
   principal: number
   interest: number | null
   total: number | null
 } {
-  const rows = revolvingSchedule(req)
-  if (rows.length === 0) {
-    return { principal: r2(req.principal || 0), interest: null, total: null }
-  }
+  const movements = req.movements ?? []
+  const asOf = req.asOf ?? new Date().toISOString().slice(0, 10)
+  const principal = r2(movements.length > 0 ? balanceOn(movements, asOf) : req.principal || 0)
+
+  const rows = buildSchedule(req)
+  if (rows === null) return { principal, interest: null, total: null }
+
   const interest = r2(rows.reduce((s, r) => s + r.interest_amount, 0))
-  const principal = r2(rows.reduce((s, r) => s + r.principal_amount, 0))
   return { principal, interest, total: r2(principal + interest) }
 }
 
