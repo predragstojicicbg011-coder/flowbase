@@ -27,13 +27,13 @@ import path from 'path'
  * third is the principal leg of a REPAYMENT ON A REVOLVING LINE, which pays no
  * instalment at all — a facility has no scheduled principal row — so it passes
  * `null` where the others pass an instalment number and the note prints no
- * `#`. The bulk import gains its third with the task that ports the same
- * repayment to it, and moves its count here when it does.
+ * `#`. The bulk import makes the same three since the revolving port
+ * reached it: the repayment is booked there as the statement books it.
  */
 const SETTLERS: [string, number][] = [
   ['src/components/TransactionDialog.tsx', 3],
   ['src/components/BankStatementDialog.tsx', 3],
-  ['src/components/BulkImport.tsx', 2],
+  ['src/components/BulkImport.tsx', 3],
 ]
 
 const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
@@ -120,11 +120,11 @@ describe('a movement on a revolving line', () => {
     // currency is converted, and the bank account's figure is never written
     // as the line's. The statement and the transaction dialog read the line's
     // share off the payment's book columns with `payableInCreditCurrency`,
-    // after checking the line's currency. (The bulk import joins this list
-    // with the task that ports the movement to it.)
+    // after checking the line's currency, and so does the bulk import.
     for (const file of [
       'src/components/BankStatementDialog.tsx',
       'src/components/TransactionDialog.tsx',
+      'src/components/BulkImport.tsx',
     ]) {
       const src = read(file)
       expect(src).toMatch(/payableInCreditCurrency\(\s*checkCreditCurrency\(/)

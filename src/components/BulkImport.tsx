@@ -22,7 +22,7 @@ import CreditInstallmentSelector from './CreditInstallmentSelector'
 import { DIALOG } from './dialogTheme'
 import IconPicker from './IconPicker'
 import SearchableSelect from './SearchableSelect'
-import { REVENUE_STREAMS } from '../services/revenueStreams'
+import { REVENUE_STREAM, REVENUE_STREAMS } from '../services/revenueStreams'
 import { decodeStatement, hasLostCharacters } from '../services/decodeUpload'
 import {
   isHalcomLines, isHalcomCover, parseHalcomLines, parseHalcomCover, halcomRows, checkHalcomCover,
@@ -60,7 +60,16 @@ import { creditLegsFrom, creditNote, allocatePayment, type CreditLegs } from '..
 import { CREDIT_ROLES } from '../services/systemCategories'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import SystemCategoryNotice from './SystemCategoryNotice'
-import { creditLegBooker, checkCreditCurrency, UnsupportedCreditCurrencyError } from '../services/creditPayment'
+import {
+  creditLegBooker, checkCreditCurrency, payableInCreditCurrency, UnsupportedCreditCurrencyError,
+} from '../services/creditPayment'
+import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
+import {
+  refuseMovement, identicalMovements, revolvingLineLabel, type CreditMovement,
+} from '../services/creditMovements'
+import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
+import { CreditDialog, type CreatedLine } from './CreditDialog'
+import { fmtDate } from './RevolvingCredits'
 import { fetchAllPartners } from '../services/allPartners'
 import { countOf } from '../utils/plural'
 import { fetchAllPages, fetchByIds } from '../utils/fetchAllPages'
@@ -186,6 +195,12 @@ interface ImportRow {
   override_note: string
   override_credit_id: string
   override_installment_ids: string[]
+  /**
+   * The revolving line this inflow was drawn on, or '' when it is not a
+   * drawdown. Only counts on a Direct revenue row on the loan stream
+   * ('Krediti') — see `drawdownOf`.
+   */
+  override_drawdown_credit_id: string
   /** An advance received (avans): kept only while the row is a direct revenue receipt. */
   override_is_advance: boolean
   /** Otisak reda, racunat pri parsiranju nad PUNOM listom. */
@@ -512,11 +527,28 @@ function makeImportRow(parsed: ParsedRow): ImportRow {
     override_note: '',
     override_credit_id: '',
     override_installment_ids: [],
+    override_drawdown_credit_id: '',
     override_is_advance: false,
     import_hash: '',
     already_imported: false,
   }
 }
+
+/**
+ * The revolving line this row draws on, or '' when it draws on none.
+ *
+ * A drawdown is booked as the bank statement books it: Direct, Revenue, on
+ * the loan stream ('Krediti'). The id alone does not make one — a row whose
+ * type or stream was changed after a line was chosen is no longer a drawdown,
+ * and the select says so rather than keeping a choice the posting would act
+ * on unseen (Mintflow 7db6c39).
+ */
+const drawdownOf = (r: ImportRow): string =>
+  r.override_tx_type === 'direct'
+  && r.override_tx_subtype === 'revenue'
+  && r.override_revenue_stream === REVENUE_STREAM.loans
+    ? r.override_drawdown_credit_id
+    : ''
 
 /** What recognition decides about a row: its type and classification, and why. */
 function classificationOf(row: ImportRow): Partial<ImportRow> {
@@ -659,6 +691,19 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   const [partnerAccounts, setPartnerAccounts] = useState<any[]>([])
   const [credits, setCredits] = useState<any[]>([])
   const [bulkInstallments, setBulkInstallments] = useState<Record<string, any[]>>({})
+  /** Each revolving line's movements, for the "raspoloživo" in the drawdown list. A label only: posting reads the ledger afresh. */
+  const [lineMovements, setLineMovements] = useState<Record<string, CreditMovement[]>>({})
+  /** The row a new revolving line is being opened from, while its form is up. */
+  const [newLineFor, setNewLineFor] = useState<{ rowId: string; date: string; bank: string; currency: string } | null>(null)
+  /** What a recorded movement or a credit payment left to act on: on the done screen. */
+  const [movementNotes, setMovementNotes] = useState<string[]>([])
+  /** What a recorded movement wrote into the schedule: to see, on the done screen. */
+  const [scheduleWrote, setScheduleWrote] = useState<string[]>([])
+  /**
+   * The movements whose duplicate question was asked last. Posting the same
+   * set again is the answer "yes, record it anyway" — the bank statement rule.
+   */
+  const acknowledgedDuplicates = useRef<string | null>(null)
 
   // ── Quick Fill Scripts ────────────────────────────────────────────────────
   interface QuickFillScript {
@@ -723,11 +768,31 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       if (dept) setDepartments(dept)
       if (pacc) setPartnerAccounts(pacc)
       const { data: creds } = await supabase
-        .from('credits').select('id,name,bank,rate_description,currency')
+        // `kind` tells a revolving line from an annuity; the limit and the two
+        // dates are what a movement is weighed against before anything is
+        // written, and the limit is what the drawdown list prints as
+        // "raspoloživo".
+        .from('credits').select('id,name,bank,rate_description,currency,kind,credit_limit,disbursement_date,maturity_date')
         .eq('status', 'active').order('name')
       // A credit's figures are in its own currency; a missing one reads as
       // RSD, as in useCreditPayment.
       if (creds) setCredits(creds.map((c: any) => ({ ...c, currency: c.currency || 'RSD' })))
+      // One read for every revolving line's movements, so each line in the
+      // drawdown list can say what is left of its limit on the row's date.
+      const lineIds = (creds || []).filter((c: any) => c.kind === 'revolving').map((c: any) => c.id)
+      if (lineIds.length > 0) {
+        try {
+          const all = await fetchAllPages<CreditMovement>((from, to) =>
+            supabase.from('credit_movements')
+              .select('id, credit_id, moved_on, kind, amount')
+              .in('credit_id', lineIds)
+              .order('moved_on').order('id')
+              .range(from, to))
+          const by: Record<string, CreditMovement[]> = {}
+          for (const m of all) if (m.credit_id) (by[m.credit_id] ||= []).push(m)
+          setLineMovements(by)
+        } catch { /* the label then reads as if nothing was drawn; posting still checks */ }
+      }
     }
     load()
   }, [])
@@ -1459,6 +1524,83 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     setRows(prev => prev.map(r => r.parsed.id === id ? { ...r, ...updates } : r))
   }, [])
 
+  // ── A row that moves a revolving line's balance ───────────────────────────
+  //
+  // Ported from Mintflow (7db6c39, 75605b0, 3901898, a21da84, bb08b4d). The
+  // owner books every statement through this import, so it records the same
+  // two movements the bank statement does, through the same write path
+  // (`recordCreditMovement`), the same currency rule (`creditPayment.ts`) and
+  // the same pre-flight: the two doors must not disagree.
+  //
+  //   A DRAWDOWN is recorded BESIDE the revenue row on the loan stream that
+  //   already books the money arriving, never instead of it.
+  //
+  //   A PRINCIPAL REPAYMENT is a credit payment on a revolving line that ticks
+  //   no instalment: a facility has no scheduled principal row to tick, so the
+  //   whole bank line is one `repay` movement plus one principal leg.
+
+  /** The revolving lines, which are the only ones a movement can be on. */
+  const revolvingCredits = useMemo(
+    () => credits.filter((c: any) => c.kind === 'revolving'), [credits])
+
+  /**
+   * The revolving line whose PRINCIPAL this row repays, or ''.
+   *
+   * A credit payment on a revolving line that ticks no instalment. On an
+   * annuity the same row pays nothing and is refused (`paysNothing`).
+   */
+  const repaysPrincipal = (r: ImportRow): string =>
+    r.override_tx_type === 'credit_payment'
+    && r.override_installment_ids.length === 0
+    && !!r.override_credit_id
+    && revolvingCredits.some((c: any) => c.id === r.override_credit_id)
+      ? r.override_credit_id
+      : ''
+
+  /** A row in a sentence: its date and what the bank wrote. */
+  const rowLabel = (r: ImportRow) => `${fmtDate(formatDate(r.parsed.date))} ${r.parsed.description || ''}`.trim()
+
+  /** "rata #3", or "rata" when its number is not on screen. */
+  const instalmentName = (r: ImportRow, id: string): string => {
+    const no = (bulkInstallments[r.parsed.id] || []).find((i: any) => i.id === id)?.installment_no
+    return no == null ? 'rata' : `rata #${no}`
+  }
+
+  /** The movements already on file for a line, paged — the read `refuseMovement` is weighed against. */
+  const movementsOf = (creditId: string) => fetchAllPages<CreditMovement>((from, to) =>
+    supabase.from('credit_movements')
+      .select('id, moved_on, kind, amount')
+      .eq('credit_id', creditId)
+      .order('moved_on').order('id')
+      .range(from, to))
+
+  /**
+   * A line opened from a row: added to the list and chosen on the row.
+   *
+   * Read back rather than taken from the form, so the list shows the line as
+   * it was saved. The form writes no draw; the row's posting records it, once.
+   *
+   * A read-back that fails is NOT papered over with guessed dates: the line
+   * is listed and chosen, marked `unread`, and the pre-flight refuses the row
+   * by name. (The pre-flight reads every line it weighs afresh anyway.)
+   */
+  const lineOpened = async (from: { rowId: string }, created?: CreatedLine) => {
+    if (!created) return
+    let saved: any = null
+    try {
+      const { data, error } = await supabase.from('credits')
+        .select('id,name,bank,rate_description,currency,kind,credit_limit,disbursement_date,maturity_date')
+        .eq('id', created.id).single()
+      if (!error && data && data.id === created.id) saved = { ...data, currency: data.currency || 'RSD' }
+    } catch { /* left unread; the pre-flight says so */ }
+    const theLine = saved ?? { ...created, rate_description: null, unread: true }
+    setCredits(prev => [...prev.filter((c: any) => c.id !== theLine.id), theLine]
+      .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name))))
+    updateRow(from.rowId, {
+      override_tx_type: 'direct', override_revenue_stream: REVENUE_STREAM.loans, override_drawdown_credit_id: theLine.id,
+    })
+  }
+
   const toggleExpand = (id: string) => setExpandedRow(prev => prev === id ? null : id)
   const acceptRow = (id: string) => updateRow(id, { status: 'accepted' })
   const rejectRow = (id: string) => updateRow(id, { status: 'rejected' })
@@ -1537,6 +1679,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 
   const postAccepted = async () => {
     setStep('posting'); setProgress(0); setAnalyzeError(''); setDoneNote(''); setRecordRefusal('')
+    setMovementNotes([]); setScheduleWrote([])
     // Idempotentnost — vidi 20260826100000_import_idempotency.sql. First, so
     // the statement lines and every booking of this post share it.
     const importBatchId = crypto.randomUUID()
@@ -1581,10 +1724,32 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         return
       }
     }
+    // ── The silent no-op, closed ──────────────────────────────────────────
+    //
+    // A credit payment that names a credit and ticks no instalment used to be
+    // posted as a bare bank line that touched nothing on the credit, and
+    // nothing on screen said so. On a REVOLVING line such a row is a principal
+    // repayment (`repaysPrincipal`) and is booked as one. On an annuity it
+    // still pays nothing, and is refused here, by name, before the first write
+    // (Mintflow a486e4a, 75605b0).
+    const paysNothing = accepted.find(r =>
+      r.override_tx_type === 'credit_payment'
+      && r.override_credit_id
+      && r.override_installment_ids.length === 0
+      && !repaysPrincipal(r))
+    if (paysNothing) {
+      const creditName = credits.find((c: any) => c.id === paysNothing.override_credit_id)?.name || 'koji je izabran'
+      setAnalyzeError(
+        `${rowLabel(paysNothing)} navodi kredit ${creditName} i ništa na njemu ne plaća: nije izabrana nijedna rata. `
+        + 'Označite rate koje je ova uplata zatvorila. Ništa nije proknjiženo.')
+      setStep('review')
+      return
+    }
     // The credit legs' headings, before the first write: an import with a
     // credit payment and no system category for it is refused whole.
     let creditHeads: CreditLegs | null = null
-    if (accepted.some(r => r.override_tx_type === 'credit_payment' && r.override_installment_ids.length > 0)) {
+    if (accepted.some(r => r.override_tx_type === 'credit_payment'
+      && (r.override_installment_ids.length > 0 || repaysPrincipal(r)))) {
       try {
         creditHeads = creditLegsFrom(systemCategories.map)
       } catch (err: any) {
@@ -1613,8 +1778,15 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       for (const row of accepted) {
         const p = row.parsed
         await bookFor(p, Math.abs(p.debit || p.credit || 0))
-        if (row.override_tx_type === 'credit_payment' && row.override_installment_ids.length > 0) {
-          const credit = credits.find((c: any) => c.id === row.override_credit_id)
+        // The credit whose own currency this row is paid in or moves: the one
+        // whose instalments it pays, the revolving line whose principal it
+        // repays, or the revolving line it draws on.
+        const creditId = row.override_tx_type === 'credit_payment'
+          && (row.override_installment_ids.length > 0 || repaysPrincipal(row))
+          ? row.override_credit_id
+          : drawdownOf(row)
+        if (creditId) {
+          const credit = credits.find((c: any) => c.id === creditId)
           checkCreditCurrency(credit?.currency, credit?.name)
         }
       }
@@ -1629,6 +1801,191 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       setStep('review')
       return
     }
+
+    // ── The movements this import would record, weighed first ─────────────
+    //
+    // `recordCreditMovement` asks `refuseMovement` again against what the
+    // database holds when it writes, and it stays the only write path. This
+    // asks the SAME pure function, with the same bounds (the limit with its
+    // name and currency, Mintflow 3901898), before the first row is written:
+    // a draw over the limit refused halfway through the run would stop it
+    // with the statement half in.
+    //
+    // ONE LIST OF PLANNED MOVEMENTS, taken in date order (the file's order
+    // within a day), each weighed against its line's ledger as read once PLUS
+    // the movements planned before it here. So two draws that each fit alone
+    // and not together are caught, and the row named is the one that breaks
+    // the limit, whatever order the file lists them in.
+    const refuse = (sentence: string) => { setAnalyzeError(sentence); setStep('review') }
+    type Planned = { row: ImportRow; movement: CreditMovement & { credit_id: string } }
+    const planned: Planned[] = []
+    /**
+     * The lines this import moves, as they are NOW, read when Proknjiži is
+     * pressed. The list on screen was read when the dialog opened, and a limit
+     * lowered or a date corrected on Krediti since then is what the database
+     * will weigh the movement against (Mintflow a21da84).
+     */
+    const fresh: Record<string, any> = {}
+    try {
+      // ── Every ticked instalment is still on file, for its own credit ──────
+      //
+      // A payment whose instalment is gone would post its bank line and settle
+      // nothing. Asked once, here, so it is never found out mid-run.
+      const ticked = accepted.filter(r => !r.already_imported
+        && r.override_tx_type === 'credit_payment' && r.override_installment_ids.length > 0)
+      const tickedIds = Array.from(new Set(ticked.flatMap(r => r.override_installment_ids)))
+      if (tickedIds.length > 0) {
+        const onFile = await fetchByIds<any>(tickedIds, chunk =>
+          supabase.from('credit_installments').select('id, credit_id, installment_no').in('id', chunk))
+        const byId = new Map(onFile.map(i => [i.id, i]))
+        for (const r of ticked) {
+          for (const id of r.override_installment_ids) {
+            const found = byId.get(id)
+            if (found && (!found.credit_id || found.credit_id === r.override_credit_id)) continue
+            refuse(`${rowLabel(r)}: ${instalmentName(r, id)} označena na ovoj stavci više nije u evidenciji kredita `
+              + `${credits.find((c: any) => c.id === r.override_credit_id)?.name || 'koji je izabran'}. `
+              + 'Izaberite kredit ponovo da se njegove rate učitaju iznova. Ništa nije proknjiženo.')
+            return
+          }
+        }
+      }
+
+      const involved = Array.from(new Set(accepted
+        .filter(r => !r.already_imported)
+        .map(r => drawdownOf(r) || repaysPrincipal(r))
+        .filter(Boolean)))
+      if (involved.length > 0) {
+        const { data: lines, error: linesErr } = await supabase.from('credits')
+          .select('id,name,bank,currency,kind,status,credit_limit,disbursement_date,maturity_date')
+          .in('id', involved)
+        if (linesErr) throw linesErr
+        // A missing currency reads as RSD, as in the list above.
+        for (const c of lines || []) fresh[c.id] = { ...c, currency: c.currency || 'RSD' }
+      }
+
+      for (const row of accepted) {
+        // A row already in the database is refused by it and posts nothing,
+        // so its movement is not counted against the line either.
+        if (row.already_imported) continue
+        // A drawdown (money in) or a principal repayment (money out).
+        const drawsOn = drawdownOf(row)
+        const lineId = drawsOn || repaysPrincipal(row)
+        if (!lineId) continue
+        const kind: 'draw' | 'repay' = drawsOn ? 'draw' : 'repay'
+        const p = row.parsed
+        // A line opened from a row whose read-back failed: the dates it was
+        // saved with are not known here, and guessing them is how a draw the
+        // pre-flight accepted gets refused mid-run.
+        const listed = revolvingCredits.find((c: any) => c.id === lineId)
+        if (listed?.unread) {
+          refuse(`${rowLabel(row)}, ${listed.name}: nova linija nije mogla da se pročita posle čuvanja, `
+            + 'pa se ne zna sa kojim datumima je sačuvana. Zatvorite Bulk import i otvorite ga ponovo: '
+            + 'linija je sačuvana i biće na listi. Ništa nije proknjiženo.')
+          return
+        }
+        const theLine = fresh[lineId]
+        if (!theLine || theLine.kind !== 'revolving' || (theLine.status && theLine.status !== 'active')) {
+          refuse(`${rowLabel(row)}: linija ${kind === 'draw' ? 'sa koje se povlači' : 'kojoj se vraća glavnica'} `
+            + 'nije aktivna revolving linija. Ništa nije proknjiženo.')
+          return
+        }
+        // Which way the money went is the movement's kind, so it has to agree:
+        // a repayment leaves the account, a drawdown arrives on it.
+        if (kind === 'draw' && (p.debit || 0) > 0) {
+          refuse(`${rowLabel(row)}, ${theLine.name}: povlačenje sa revolving linije je uplata na račun, a ova stavka je isplata. Ništa nije proknjiženo.`)
+          return
+        }
+        if (kind === 'repay' && (p.credit || 0) > 0) {
+          refuse(`${rowLabel(row)}, ${theLine.name}: povraćaj glavnice je isplata sa računa, a ova stavka je uplata. Ništa nije proknjiženo.`)
+          return
+        }
+        // ── A movement is always in the line's currency ──────────────────
+        //
+        // Read off the row's book columns by the same rule an instalment is
+        // paid by (`payableInCreditCurrency`): the dinar figure for a dinar
+        // line, the euro figure for a euro one. A euro bank line against a
+        // dinar line moves the line by dinars; the bank account's figure is
+        // never written as the line's (Review Focus 2). The principal leg of
+        // a repayment books the same figure (`creditLegBooker`).
+        const own = (kind === 'draw' ? p.credit : p.debit) || 0
+        const rowBook = await bookFor(p, own)
+        let amount: number
+        try {
+          amount = payableInCreditCurrency(checkCreditCurrency(theLine.currency, theLine.name), rowBook)
+        } catch (err: any) {
+          refuse(`${rowLabel(row)}: ${err.message}. Ništa nije proknjiženo.`)
+          return
+        }
+        planned.push({
+          row,
+          movement: { credit_id: lineId, moved_on: formatDate(p.date), kind, amount: Math.round(amount * 100) / 100 },
+        })
+      }
+      // Stable: rows of one date keep the file's order.
+      planned.sort((a, b) => a.movement.moved_on.localeCompare(b.movement.moved_on))
+
+      const ledger: Record<string, CreditMovement[]> = {}
+      const today = new Date().toISOString().slice(0, 10)
+      const duplicates: string[] = []
+      for (const { row, movement } of planned) {
+        const theLine = fresh[movement.credit_id]
+        if (!ledger[movement.credit_id]) ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+        const refused = refuseMovement(movement, ledger[movement.credit_id], {
+          drawnOn: theLine?.disbursement_date,
+          maturity: theLine?.maturity_date,
+          today,
+          limit: theLine?.credit_limit == null ? null : Number(theLine.credit_limit),
+          name: theLine?.name ?? undefined,
+          currency: theLine?.currency ?? undefined,
+        })
+        if (refused) {
+          refuse(`${rowLabel(row)}, ${theLine?.name || 'linija'}: ${refused} Ništa nije proknjiženo.`)
+          return
+        }
+        const same = identicalMovements(movement, ledger[movement.credit_id])
+        if (same.length > 0) {
+          duplicates.push(
+            `${rowLabel(row)}: ${theLine?.name || 'linija'} već ima `
+            + `${same.length === 1 ? 'kretanje' : `${same.length} kretanja`} od `
+            + `${fmtMoney(Number(movement.amount), theLine?.currency || 'RSD')} `
+            + `(${movement.kind === 'draw' ? 'povlačenje' : 'povraćaj glavnice'}) na dan ${fmtDate(movement.moved_on)}`)
+        }
+        ledger[movement.credit_id] = [...ledger[movement.credit_id], movement]
+      }
+
+      // ── A duplicate is a QUESTION, not a refusal ────────────────────────
+      //
+      // A line may legitimately be drawn twice for the same sum on one day, so
+      // this cannot be a rule. It is asked before anything is written, because
+      // afterwards both rows are individually legitimate and nothing about
+      // them reads as wrong. Posting the same movements again is the answer.
+      const signature = JSON.stringify(planned.map(x => x.movement))
+      if (duplicates.length > 0 && acknowledgedDuplicates.current !== signature) {
+        acknowledgedDuplicates.current = signature
+        // Each sentence ends on its date, which `fmtDate` writes with its dot.
+        refuse(`${duplicates.join(' ')} Ništa nije proknjiženo — pritisnite „Proknjiži“ ponovo da `
+          + `${duplicates.length === 1 ? 'ga' : 'ih'} ipak upišete.`)
+        return
+      }
+    } catch (err: any) {
+      refuse('Kreditne linije, njihova kretanja ili označene rate nisu mogli da se pročitaju, pa ništa nije '
+        + `proknjiženo: ${withoutStop(err?.message || String(err))}.`)
+      return
+    }
+    const movementOfRow = new Map(planned.map(x => [x.row, x.movement] as const))
+    /** What the post leaves the owner to act on; the done screen shows it. */
+    const notesToActOn: string[] = []
+    /** What a recorded movement wrote into its schedule: to see. */
+    const notesToSee: string[] = []
+    /** The lines a movement of this post was recorded on, and its schedule rewritten. */
+    const linesMoved: string[] = []
+    /**
+     * Rows whose bank line IS written and whose credit work (a movement, a
+     * principal leg, the instalments it settles) is not yet. A stop whose
+     * take-back fails must not leave the owner to "post again": that line
+     * would be recognised and skipped, and what it carries never written.
+     */
+    const halfPosted = new Set<string>()
 
     // ── The statement's lines, before any booking ─────────────────────────
     //
@@ -1762,6 +2119,55 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 
     let skippedDuplicates = 0
 
+    /**
+     * A movement on a revolving line, beside the bank line that carries it,
+     * through the one write path.
+     *
+     * NOT stored, it stops the post and the post is taken back, the bank line
+     * with it. STORED, with only the schedule rewrite failed (`recorded`,
+     * Mintflow 3901898, a21da84), it does not: the money moved, the movement
+     * says so, and what is booked beside it must be booked too — a re-import
+     * would skip this bank line and never finish it. The sentence — "do not
+     * enter it again", and where to make the schedule — goes on the done
+     * screen instead.
+     */
+    const moveLine = async (row: ImportRow, movement: CreditMovement & { credit_id: string }, txId: string | null) => {
+      const name = fresh[movement.credit_id]?.name || 'linija'
+      const done = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
+      if (!done.ok) {
+        if (!done.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${done.message}`)
+        linesMoved.push(name)
+        notesToActOn.push(`${rowLabel(row)}, ${name}: ${done.message}`)
+        return
+      }
+      linesMoved.push(name)
+      // Two channels on purpose: a note is something to act on, and a count of
+      // rows written asks nothing of anybody.
+      sayWhatTheScheduleDid(notesToActOn, name, done)
+      sayWhatTheScheduleWrote(notesToSee, name, done)
+    }
+    /**
+     * ── The movements are recorded after the bank lines, in date order ────
+     *
+     * As the bank statement records them (Task 4). Two reasons:
+     *
+     *   The pre-flight weighed them in the order the money moved, and they are
+     *   written in that same order, so the database is asked exactly what the
+     *   pre-flight answered: a repayment listed above the drawdown that funds
+     *   it would otherwise reach `recordCreditMovement` first and be refused.
+     *
+     *   Recording a movement REWRITES the line's schedule from its month on,
+     *   which deletes the unpaid instalments there and writes new ones with
+     *   new ids. A row of this same import that ticked one of them would then
+     *   find nothing to settle (Mintflow a21da84, Review Focus 3). Every row's
+     *   instalments are paid in the loop, before any movement: paid, an
+     *   instalment holds money and is kept by the rewrite (`replaceableFrom`).
+     *
+     * Each row's job is queued when its bank line is written; a row skipped as
+     * already imported queues none, and records no movement a second time.
+     */
+    const movementJobs = new Map<ImportRow, () => Promise<void>>()
+
     try {
     for (let rowIndex = 0; rowIndex < accepted.length; rowIndex++) {
       const row = accepted[rowIndex]
@@ -1880,6 +2286,68 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           supabase, 'transaction', newTx.id, splitParent, splitLines)
         if (!outcome.ok) throw new Error(`${formatDate(p.date)}: ${outcome.message}`)
       }
+
+      // ── A drawdown or a principal repayment, recorded BESIDE the row ──
+      //
+      // A drawdown: the transaction just written IS the money arriving,
+      // booked as revenue on the loan stream, and it is left exactly as it
+      // was. The home page draws its "drawn" bars from those rows and its
+      // balance from the movements: one event, two books.
+      //
+      // A principal repayment: the `repay` movement is what moves the
+      // balance and reprices the interest schedule from that month on; one
+      // expense leg on the principal heading books it where an annuity's
+      // principal lands. Both are the line's share of this bank line, read
+      // off the same book columns. Queued, and written after the loop in date
+      // order (see `movementJobs`).
+      const moved = movementOfRow.get(row)
+      if (moved) {
+        const thisRow = row
+        const txId: string | null = newTx?.id ?? null
+        const label = rowLabel(row)
+        halfPosted.add(label)
+        if (moved.kind === 'draw') {
+          movementJobs.set(row, async () => {
+            await moveLine(thisRow, moved, txId)
+            halfPosted.delete(label)
+          })
+        } else {
+          const line = fresh[moved.credit_id]
+          const lineName = line?.name || 'linija'
+          const legs = creditLegBooker(line?.currency, rowBook, lineName)
+          const repayPartner = partnerId
+          movementJobs.set(row, async () => {
+            await moveLine(thisRow, moved, txId)
+            const { error: legErr } = await supabase.from('transactions').insert({
+              // The import's batch, so "Obriši izvod" takes this leg with the
+              // bank line it came from.
+              import_batch_id: importBatchId,
+              company_id: company, bank_id: bank,
+              partner_id: repayPartner, transaction_date: formatDate(thisRow.parsed.date),
+              statement_number: thisRow.parsed.statement_number || null,
+              type: 'credit_payment', tx_subtype: 'expense',
+              ...legs.book(legs.payable),
+              pl_impact: true, ...creditHeads!.principal,
+              // NOT `recurring`. A revolving line is repaid when the owner
+              // decides to, and a repayment marked monthly would put this
+              // figure into every following month of the cash forecast.
+              cf_type: 'one_time', cf_frequency: null,
+              note: creditNote('principal', lineName, null, legs.payable, thisRow.override_note || thisRow.parsed.description, legs.currency),
+              status: 'posted',
+            })
+            if (legErr) {
+              throw new Error(`${label}, ${lineName}: povraćaj glavnice JE upisan na liniju, ali stavka glavnice nije mogla da se proknjiži: ${withoutStop(legErr.message)}`)
+            }
+            bookingsWritten++
+            // No instalment is settled, and the line is NOT closed: a
+            // revolving facility repaid to nothing is still a line that may be
+            // drawn on again (`closeCreditIfSettled` would leave it open).
+            halfPosted.delete(label)
+          })
+        }
+        done++; setProgress(Math.round((done / accepted.length) * 100)); continue
+      }
+
       if (row.override_tx_type === 'credit_payment' && row.override_installment_ids.length > 0) {
         // Rate kredita su u valuti kredita (RSD ili EUR). Svaki deo se knjizi
         // u toj valuti po kursevima ovog reda izvoda, a poslednji deo nosi
@@ -1887,6 +2355,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         const credit = credits.find((c: any) => c.id === row.override_credit_id)
         const creditName = credit?.name || 'Kredit'
         const legs = creditLegBooker(credit?.currency, rowBook, creditName)
+        // The bank line is in; the instalments it settles are not yet.
+        const label = rowLabel(row)
+        halfPosted.add(label)
 
         // Ukupan plaćeni iznos u EUR — amount_eur reda (tačno `amount` za EUR red)
         // (amount_rsd za RSD kredit, amount_eur za EUR kredit)
@@ -1899,7 +2370,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             .from('credit_installments')
             .select('id, installment_no, principal_amount, interest_amount, total_amount, paid_amount, status')
             .eq('id', instId).single()
-          if (!inst) continue
+          // Never `continue` past it: the bank line is in, and a payment that
+          // settles nothing without saying so is the silent no-op. The
+          // pre-flight checked it was on file, so something removed it in the
+          // meantime; the post stops and is taken back.
+          if (!inst) {
+            throw new Error(`${label}, ${creditName}: ${instalmentName(row, instId)} koju plaća više nije u evidenciji, pa uplata na njoj ništa nije zatvorila`)
+          }
 
           // Uzmi u obzir već plaćeni iznos (partial iz prethodnih plaćanja)
           const alreadyPaid = inst.paid_amount || 0
@@ -1972,15 +2449,23 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           }).eq('id', instId)
         }
 
-        // Zatvori kredit samo ako su sve rate plaćene
+        // ── Closed once nothing is outstanding — but never a revolving line ──
+        //
+        // An annuity whose last instalment is paid is finished. A revolving
+        // line whose only outstanding instalment was just paid is NOT: it may
+        // be drawn on again, by a later row of this very import. The rule is
+        // `closeCreditIfSettled`'s, as the bank statement uses it; the copy
+        // that was here closed a line under its own drawdown (Mintflow bb08b4d).
+        //
+        // A failure is a note, not a stop: the payment is posted and its
+        // instalments are settled, and a stop would take all of it back.
         if (row.override_credit_id) {
-          const { data: rem } = await supabase.from('credit_installments').select('id')
-            .eq('credit_id', row.override_credit_id).eq('status', 'outstanding')
-          if (rem && rem.length === 0)
-            await supabase.from('credits')
-              .update({ status: 'closed', updated_at: new Date().toISOString() })
-              .eq('id', row.override_credit_id)
+          const { error: closeErr } = await closeCreditIfSettled(row.override_credit_id)
+          if (closeErr) {
+            notesToActOn.push(`${label}, ${creditName}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${withoutStop(closeErr.message)}.`)
+          }
         }
+        halfPosted.delete(label)
         done++; setProgress(Math.round((done / accepted.length) * 100)); continue
       }
 
@@ -2228,13 +2713,47 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       }
       done++; setProgress(Math.round((done / accepted.length) * 100))
     }
+
+    // The movements, in the order the pre-flight weighed them: by date, after
+    // every row's instalments are paid.
+    for (const { row } of planned) {
+      const job = movementJobs.get(row)
+      if (job) await job()
+    }
     } catch (err: any) {
       // A booking refused partway: what this post wrote is taken back, and
       // no statement record is written (controller's ruling 2) -- unless the
       // taking back is refused.
-      await failAndRecord(problems => stopped(err?.message || String(err), problems))
+      //
+      // A movement this post recorded goes with its bank line: the statement
+      // delete removes it and the trigger puts the line's principal back. Its
+      // interest schedule does NOT go back — it is priced in the application,
+      // not in the database — so the owner is told where to make it again.
+      // Only when everything was taken back: otherwise the movement is still
+      // there and the schedule agrees with it.
+      //
+      // When the taking back is refused, the rows whose bank line is in and
+      // whose credit work is not are named: posting the file again would
+      // recognise those lines and skip them, and what they carry on the
+      // credit would never be written (Mintflow a21da84). The record written
+      // for the batch then says to delete it with „Obriši izvod“ first.
+      await failAndRecord(problems => stopped(err?.message || String(err), problems)
+        + (linesMoved.length > 0 && problems.length === 0
+          ? ` Kretanje na ${Array.from(new Set(linesMoved)).map(n => `liniji ${n}`).join(', ')} uklonjeno je sa ostatkom izvoda, `
+            + 'ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, '
+            + 'dugmetom „Napravi plan otplate“.'
+          : '')
+        + (halfPosted.size > 0 && problems.length > 0
+          ? ` ${Array.from(halfPosted).join('; ')}: ${halfPosted.size === 1
+            ? 'stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije — ponovni uvoz istog fajla '
+              + 'bi tu stavku prepoznao kao već uvezenu i preskočio je, pa je nikad ne bi završio.'
+            : 'stavke izvoda JESU proknjižene, ali ono što upisuju na kreditu nije — ponovni uvoz istog fajla '
+              + 'bi te stavke prepoznao kao već uvezene i preskočio ih, pa ih nikad ne bi završio.'}`
+          : ''))
       return
     }
+    setMovementNotes(notesToActOn)
+    setScheduleWrote(notesToSee)
 
     // ── The statement record, last ──────────────────────────────────────
     //
@@ -2432,6 +2951,23 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             ⚠ {settlementWarning}
           </div>
         )}
+        {/* What a recorded movement or a credit payment left to act on, and
+          * what a movement wrote into the schedule — which Budžet i prognoza
+          * and Novčani tok read now. */}
+        {movementNotes.map((note, i) => (
+          <div key={i} role="alert" style={{
+            fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
+            border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '10px 14px',
+            maxWidth: '560px', textAlign: 'left' as const,
+          }}>
+            ⚠ {note}
+          </div>
+        ))}
+        {scheduleWrote.map((note, i) => (
+          <div key={i} style={{ fontSize: '12px', lineHeight: 1.5, color: DIALOG.dim, maxWidth: '560px', textAlign: 'left' as const }}>
+            {note}
+          </div>
+        ))}
         <button style={s.btnPrimary} onClick={() => { onImported(); onClose() }}>Prikaži transakcije</button>
       </div>
     </div>
@@ -2960,7 +3496,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                 selectedTotal={(bulkInstallments[p.id] || [])
                                   .filter((i: any) => row.override_installment_ids.includes(i.id))
                                   .reduce((s: number, i: any) => s + i.total_amount, 0)}
+                                // A revolving line with no interest instalment
+                                // outstanding has nothing to tick, and "Sve rate
+                                // su već plaćene" would not be what is
+                                // happening: its principal is repaid.
+                                asksForInstallments={!(revolvingCredits.some((c: any) => c.id === row.override_credit_id)
+                                  && (bulkInstallments[p.id] || []).length === 0)}
                               />
+                              {repaysPrincipal(row) && (
+                                <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
+                                  Nije označena nijedna rata: ceo iznos stavke je povraćaj glavnice linije, a kamata se od tog meseca obračunava ponovo.
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -3522,10 +4069,56 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                               })()}
                               <div style={s.editField}>
                                 <label style={s.editLbl}>Vrsta prihoda</label>
-                                <select style={s.editSelect} value={row.override_revenue_stream} onChange={e => updateRow(p.id, { override_revenue_stream: e.target.value })}>
+                                <select style={s.editSelect} value={row.override_revenue_stream} onChange={e => updateRow(p.id, {
+                                  override_revenue_stream: e.target.value,
+                                  // A drawdown is only asked on the loan stream,
+                                  // so the answer does not survive the stream
+                                  // being changed (as in the bank statement).
+                                  override_drawdown_credit_id: e.target.value === REVENUE_STREAM.loans ? row.override_drawdown_credit_id : '',
+                                })}>
                                   <option value="">Izaberite vrstu prihoda…</option>
                                   {REVENUE_STREAMS.map(r => <option key={r}>{r}</option>)}
                                 </select>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* ── Is this inflow a drawdown, and on which line? ──
+                            *
+                            * Asked where the money arrives, because that is
+                            * where it is known. Choosing a line books the row
+                            * as the bank statement books a drawdown — Direct,
+                            * Revenue, the loan stream — and the draw is
+                            * recorded beside it when the import is posted.
+                            * Only revolving lines: an annuity is drawn once,
+                            * by its schedule, and has no movements.
+                            */}
+                          {row.override_tx_type !== 'passthrough' && row.override_tx_subtype === 'revenue' && (p.credit || 0) > 0 && (
+                            <div style={{ marginTop: '8px' }}>
+                              <div style={s.editSectionTitle}>Povlačenje sa revolving linije</div>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                <select style={{ ...s.editSelect, flex: 1 }} value={drawdownOf(row)}
+                                  onChange={e => updateRow(p.id, e.target.value
+                                    ? { override_tx_type: 'direct', override_revenue_stream: REVENUE_STREAM.loans, override_drawdown_credit_id: e.target.value }
+                                    : { override_drawdown_credit_id: '' })}>
+                                  <option value="">Nije povlačenje</option>
+                                  {revolvingCredits.map((c: any) => (
+                                    <option key={c.id} value={c.id}>{revolvingLineLabel(c, lineMovements[c.id] || [], formatDate(p.date))}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '6px 10px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '6px', background: 'transparent', color: '#00D47E', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                  onClick={() => setNewLineFor({
+                                    rowId: p.id, date: formatDate(p.date),
+                                    bank: row.override_partner_name || p.partner_name || '', currency: p.currency,
+                                  })}>
+                                  + Nova revolving linija
+                                </button>
+                              </div>
+                              <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
+                                {drawdownOf(row)
+                                  ? 'Prihod se knjiži tačno kao i do sada; povlačenje se upisuje pored njega i povećava dug linije.'
+                                  : 'Izaberite liniju samo ako je novac povučen sa revolving linije.'}
                               </div>
                             </div>
                           )}
@@ -3707,6 +4300,16 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             </div>
           </div>
         </div>
+      )}
+
+      {/* A revolving line opened from a row: no opening draw is written — the
+        * row's own posting records it, so it is never written twice. */}
+      {newLineFor && (
+        <CreditDialog
+          fromStatement={{ date: newLineFor.date, bank: newLineFor.bank, currency: newLineFor.currency }}
+          onClose={() => setNewLineFor(null)}
+          onSaved={created => { void lineOpened(newLineFor, created) }}
+        />
       )}
 
       {partnerDialogRow && (
