@@ -3,6 +3,7 @@
 // See src/arrival.ts.
 import './arrival'
 import { createClient } from '@supabase/supabase-js'
+import { trackedFetch } from './services/inflight'
 
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL!
 const supabaseKey = process.env.REACT_APP_SUPABASE_ANON_KEY!
@@ -27,5 +28,8 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     autoRefreshToken: true,
     persistSession: true,
-  }
+  },
+  // Svaki zahtjev se broji dok traje; pocetni logo ceka da brojac stane na nulu
+  // (src/services/inflight.ts, OpeningLogo.tsx).
+  global: { fetch: trackedFetch() },
 })

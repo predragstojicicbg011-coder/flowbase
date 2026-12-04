@@ -7,6 +7,7 @@ import { ProjectsProvider } from './contexts/ProjectsContext'
 import { SystemCategoriesProvider } from './contexts/SystemCategoriesContext'
 import { DisplayCurrencyProvider } from './contexts/DisplayCurrencyContext'
 import { brand } from './config/brand'
+import OpeningLogo from './components/OpeningLogo'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Transactions from './pages/Transactions'
@@ -155,6 +156,12 @@ function ArrivalGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** The opening logo, once per page load, until auth and the first data are in. */
+function Opening() {
+  const { loading } = useAuth()
+  return <OpeningLogo authLoading={loading} />
+}
+
 function App() {
   // HashRouter: URL-ovi su oblika /#/transactions. Rade bez ikakve konfiguracije
   // servera — refresh i deep link nikad ne daju 404, i na statickom hostingu.
@@ -163,6 +170,7 @@ function App() {
     <>
       <NewVersionNotice />
     <AuthProvider>
+      <Opening />
       <ArrivalGate>
         <HashRouter>
           <CompaniesProvider>
