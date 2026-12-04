@@ -82,12 +82,12 @@ export default function CustomerAdvancesSection({ companyId }: {
                     <td style={rs.td}>
                       {r.partner_name || '—'}
                       {without > EPS && (
-                        <div style={{ ...rs.subCell, color: '#F5A623' }}>
+                        <div style={{ ...rs.subCell, color: 'var(--amber)' }}>
                           {`Primljeno po predračunima, a još nije zatvoreno avansnim računom ni fakturom: ${money(without, r.currency)}`}
                         </div>
                       )}
                       {open > EPS && (
-                        <div style={{ ...rs.subCell, color: '#F5A623' }}>
+                        <div style={{ ...rs.subCell, color: 'var(--amber)' }}>
                           {`Avans čeka konačnu fakturu: ${money(open, r.currency)}`}
                         </div>
                       )}

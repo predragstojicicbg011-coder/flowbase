@@ -20,23 +20,30 @@
 
 import type { CSSProperties } from 'react'
 
+// Every value is a theme token (src/theme.css), so a dialog follows the page
+// into Light. Each one is a `var()` string: it can be dropped into a style
+// object or joined into a shorthand (`'1px solid ' + DIALOG.border`), but NOT
+// given a hex alpha (`${DIALOG.accent}55` is not a colour) and NOT put in an
+// SVG `fill=`/`stroke=` attribute, where var() does not paint: use
+// `style={{ stroke: DIALOG.accent }}`.
+
 export const DIALOG = {
-  overlay: 'rgba(0,0,0,0.65)',
+  overlay: 'var(--shade-a65)',
 
-  panel: '#0D1B2C',        // the dialog surface
-  panelDeep: '#0A1525',    // header and footer bands
-  raised: '#111F30',       // inputs, cards, subtle fills
+  panel: 'var(--surface)',          // the dialog surface
+  panelDeep: 'var(--surface-deep)', // header and footer bands
+  raised: 'var(--surface-2)',       // inputs, cards, subtle fills
 
-  border: 'rgba(255,255,255,0.10)',
-  borderSoft: 'rgba(255,255,255,0.06)',
+  border: 'var(--ink-a10)',
+  borderSoft: 'var(--ink-a06)',
 
-  text: '#DCE9F6',
-  dim: '#7A9BB8',
-  faint: 'rgba(255,255,255,0.30)',
+  text: 'var(--text-1)',
+  dim: 'var(--text-2)',
+  faint: 'var(--text-3)',
 
-  accent: '#00D47E',
-  accentFill: 'rgba(0,212,126,0.12)',
-  accentSoft: 'rgba(0,212,126,0.35)',
+  accent: 'var(--green)',
+  accentFill: 'var(--green-bg)',
+  accentSoft: 'var(--green-a35)',
   /**
    * The accent laid down a whole column of a table rather than behind one
    * control. `accentFill` at 0.12 is sized for a badge or a pressed button;
@@ -46,20 +53,20 @@ export const DIALOG = {
    * The same green, nothing new — named here so a second place that needs a
    * wash of the accent uses this value rather than guessing another alpha.
    */
-  accentTint: 'rgba(0,212,126,0.05)',
-  onAccent: '#060E1A',
+  accentTint: 'var(--green-a05)',
+  onAccent: 'var(--on-accent)',
 
-  blue: '#4EA8FF',
-  blueFill: 'rgba(78,168,255,0.12)',
+  blue: 'var(--blue)',
+  blueFill: 'var(--blue-a12)',
 
-  red: '#FF5B5A',
-  redFill: 'rgba(255,91,90,0.10)',
-  redSoft: 'rgba(255,91,90,0.35)',
+  red: 'var(--red)',
+  redFill: 'var(--red-a10)',
+  redSoft: 'var(--red-a35)',
 
-  amber: '#F5A623',
-  amberFill: 'rgba(245,166,35,0.12)',
+  amber: 'var(--amber)',
+  amberFill: 'var(--amber-a12)',
 
-  shadow: '0 24px 60px rgba(0,0,0,0.6)',
+  shadow: '0 24px 60px var(--shade-a60)',
 
   /**
    * Edit dialogs sit above every other overlay.
@@ -79,7 +86,7 @@ export const DIALOG = {
 
 export const chrome: Record<string, CSSProperties> = {
   overlay: {
-    position: 'fixed', inset: 0, colorScheme: 'dark',
+    position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)',
     background: DIALOG.overlay, backdropFilter: 'blur(4px)',
     display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z,
   },
@@ -91,7 +98,7 @@ export const chrome: Record<string, CSSProperties> = {
   headerSub: { color: DIALOG.dim, fontSize: '12px', marginTop: '2px' },
   logoText: { color: DIALOG.accent, fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '14px' },
   closeBtn: {
-    background: 'rgba(255,255,255,0.05)', border: `1px solid ${DIALOG.border}`,
+    background: 'var(--ink-a05)', border: `1px solid ${DIALOG.border}`,
     color: DIALOG.dim, fontSize: '20px', cursor: 'pointer', padding: 0,
     width: '28px', height: '28px', borderRadius: '8px', lineHeight: 1, flexShrink: 0,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -102,6 +109,6 @@ export const chrome: Record<string, CSSProperties> = {
   },
   cashBadge: {
     fontSize: '10px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px',
-    background: DIALOG.blueFill, color: DIALOG.blue, border: '0.5px solid rgba(78,168,255,0.3)',
+    background: DIALOG.blueFill, color: DIALOG.blue, border: '0.5px solid var(--blue-a30)',
   },
 }

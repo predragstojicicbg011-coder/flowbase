@@ -18,10 +18,10 @@ import type { DebtMonth } from '../services/homeDebt'
 // draws them and adds nothing to them. Principal is blue and interest amber,
 // the pair the Credits page uses for the same two things.
 
-const DRAWN = '#2B9C74'
-const PRINCIPAL = '#3585D0'
-const INTEREST = '#C08020'
-const BALANCE = '#4EA8FF'
+const DRAWN = 'var(--chart-annuity)'
+const PRINCIPAL = 'var(--spend-left)'
+const INTEREST = 'var(--spend-right)'
+const BALANCE = 'var(--blue)'
 
 const PAD = { l: 64, r: 16 }
 
@@ -92,8 +92,8 @@ export default function DebtFlowsChart({ months, currency }: {
     const hp = Math.min(Math.max(per(Math.min(paid, due)), 0), h)
     return (
       <>
-        <rect x={x} y={y0} width={barW} height={h} rx="2" fill={colour} opacity="0.32" />
-        {hp > 0 && <rect x={x} y={y0} width={barW} height={hp} rx="2" fill={colour} opacity="0.92" />}
+        <rect x={x} y={y0} width={barW} height={h} rx="2" style={{ fill: colour }} opacity="0.32" />
+        {hp > 0 && <rect x={x} y={y0} width={barW} height={hp} rx="2" style={{ fill: colour }} opacity="0.92" />}
       </>
     )
   }
@@ -103,12 +103,12 @@ export default function DebtFlowsChart({ months, currency }: {
       <div ref={ref} style={{ position: 'relative' }} onMouseLeave={() => setTip(null)}>
         <svg width="100%" height={FH} style={{ display: 'block' }} role="img"
           aria-label={`Povučeno i dospelo po mesecima, u ${currency}`}>
-          <text x={PAD.l - 9} y={ft + 4} textAnchor="end" fontSize="10" fill={C.faint}>{upMax > 0 ? axis(span) : ''}</text>
-          <text x={PAD.l - 9} y={zero + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>0</text>
+          <text x={PAD.l - 9} y={ft + 4} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>{upMax > 0 ? axis(span) : ''}</text>
+          <text x={PAD.l - 9} y={zero + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>0</text>
           {downMax > 0 && (
-            <text x={PAD.l - 9} y={ft + fih} textAnchor="end" fontSize="10" fill={C.faint}>−{axis(span)}</text>
+            <text x={PAD.l - 9} y={ft + fih} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>−{axis(span)}</text>
           )}
-          <line x1={PAD.l} x2={w - PAD.r} y1={zero} y2={zero} stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+          <line x1={PAD.l} x2={w - PAD.r} y1={zero} y2={zero} style={{ stroke: 'var(--ink-line-a18)' }} strokeWidth="1" />
           {months.map((m, i) => {
             const x = cx(i) - barW / 2
             const ph = m.principalDue > 0 ? Math.max(per(m.principalDue), 1) : 0
@@ -118,7 +118,7 @@ export default function DebtFlowsChart({ months, currency }: {
                 <rect x={PAD.l + band * i} y={0} width={band} height={FH} fill="transparent" />
                 {m.drawn > 0 && (
                   <rect x={x} y={zero - Math.max(per(m.drawn), 1)} width={barW} height={Math.max(per(m.drawn), 1)}
-                    rx="2" fill={DRAWN} opacity="0.92" />
+                    rx="2" style={{ fill: DRAWN }} opacity="0.92" />
                 )}
                 {dueBar(x, zero + 0.5, m.principalDue, m.principalPaid, PRINCIPAL)}
                 {dueBar(x, zero + 0.5 + ph + (ph > 0 ? 1.5 : 0), m.interestDue, m.interestPaid, INTEREST)}
@@ -131,19 +131,19 @@ export default function DebtFlowsChart({ months, currency }: {
           aria-label={`Preostala glavnica na kraju meseca, u ${currency}`}>
           {bTicks.map(t => (
             <g key={t}>
-              <line x1={PAD.l} x2={w - PAD.r} y1={by(t)} y2={by(t)} stroke={C.grid} strokeWidth="1" />
-              <text x={PAD.l - 9} y={by(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>{axis(t)}</text>
+              <line x1={PAD.l} x2={w - PAD.r} y1={by(t)} y2={by(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+              <text x={PAD.l - 9} y={by(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>{axis(t)}</text>
             </g>
           ))}
-          <path d={area} fill={BALANCE} opacity="0.14" />
-          <path d={line} fill="none" stroke={BALANCE} strokeWidth="2" strokeLinejoin="round" />
+          <path d={area} style={{ fill: BALANCE }} opacity="0.14" />
+          <path d={line} fill="none" style={{ stroke: BALANCE }} strokeWidth="2" strokeLinejoin="round" />
           {months.map((m, i) => (
             <g key={m.month} onMouseMove={tipFor(m)}
               aria-label={`${monthLabel(m.month, true)}: dug na kraju meseca ${money(m.balance)}`}>
               <rect x={PAD.l + band * i} y={0} width={band} height={BH} fill="transparent" />
-              <circle cx={cx(i)} cy={by(m.balance)} r="3" fill={BALANCE} stroke={C.bg} strokeWidth="1.5" />
+              <circle cx={cx(i)} cy={by(m.balance)} r="3" style={{ fill: BALANCE, stroke: C.bg }} strokeWidth="1.5" />
               {i % every === 0 && (
-                <text x={cx(i)} y={BH - 8} textAnchor="middle" fontSize="10" fill={C.dim}>
+                <text x={cx(i)} y={BH - 8} textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>
                   {monthLabel(m.month, crossesYear)}
                 </text>
               )}

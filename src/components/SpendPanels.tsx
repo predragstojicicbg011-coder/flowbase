@@ -30,8 +30,8 @@ import {
 // cell and a small one are not the same thing.
 
 /** Sequential, one hue. Validated --ordinal against #0D1B2C. */
-const HEAT = ['#39608C', '#4A82B8', '#5EA3DC', '#82C4F0', '#B4E0F9']
-const HEAT_EMPTY = 'rgba(255,255,255,0.035)'
+const HEAT = ['var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)', 'var(--heat-5)']
+const HEAT_EMPTY = 'var(--ink-a035)'
 
 /**
  * The panels' money, in the viewer's display currency: whole units in the
@@ -100,8 +100,8 @@ export function MoversChart({ compared, depth, limit, w, onTip, onSelect, priorL
       {ticks.map(t => (
         <g key={t}>
           <line x1={x(t)} x2={x(t)} y1={PAD.t - 8} y2={h - PAD.b + 2}
-            stroke={t === 0 ? 'rgba(255,255,255,0.22)' : C.grid} strokeWidth="1" />
-          <text x={x(t)} y={PAD.t - 13} textAnchor="middle" fontSize="9.5" fill={C.faint}>
+            style={{ stroke: t === 0 ? 'var(--ink-line-a22)' : C.grid }} strokeWidth="1" />
+          <text x={x(t)} y={PAD.t - 13} textAnchor="middle" fontSize="9.5" style={{ fill: C.faint }}>
             {t === 0 ? '0' : shortMoney(Math.abs(t))}
           </text>
         </g>
@@ -109,10 +109,10 @@ export function MoversChart({ compared, depth, limit, w, onTip, onSelect, priorL
       {/* A caption only where there is something to caption. "spent less" over
           an empty strip reads as a finding, and it is the absence of one. */}
       {axis.down > 0 && (
-        <text x={x(-axis.down)} y={h - 8} textAnchor="start" fontSize="10" fill={C.down}>◀ manje potrošeno</text>
+        <text x={x(-axis.down)} y={h - 8} textAnchor="start" fontSize="10" style={{ fill: C.down }}>◀ manje potrošeno</text>
       )}
       {axis.up > 0 && (
-        <text x={x(axis.up)} y={h - 8} textAnchor="end" fontSize="10" fill={C.up}>više potrošeno ▶</text>
+        <text x={x(axis.up)} y={h - 8} textAnchor="end" fontSize="10" style={{ fill: C.up }}>više potrošeno ▶</text>
       )}
 
       {bars.map((b, i) => {
@@ -145,16 +145,16 @@ export function MoversChart({ compared, depth, limit, w, onTip, onSelect, priorL
             <rect x={PAD.l} y={PAD.t + i * ROW} width={Math.max(w - PAD.l - 4, 10)} height={ROW}
               fill="transparent" />
 
-            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 1} fontSize="11.5" fill={C.text}>
+            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 1} fontSize="11.5" style={{ fill: C.text }}>
               {clip(b.label, chars)}
             </text>
             {b.parent.length > 0 && (
-              <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 12} fontSize="9" fill={C.faint}>
+              <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 12} fontSize="9" style={{ fill: C.faint }}>
                 {clip(b.parent.join(' › '), chars + 4)}
               </text>
             )}
 
-            <rect x={x0} y={yTop} width={bw} height={BAR} rx="3.5" fill={col} opacity="0.9" />
+            <rect x={x0} y={yTop} width={bw} height={BAR} rx="3.5" style={{ fill: col }} opacity="0.9" />
 
             {/* The figure on the mark. This is the secondary encoding that
                 makes the green/red pair legal, and it is also just useful. */}
@@ -162,7 +162,7 @@ export function MoversChart({ compared, depth, limit, w, onTip, onSelect, priorL
               x={rising ? x(b.delta) + 7 : x(b.delta) - 7}
               y={yTop + BAR - 3.5}
               textAnchor={rising ? 'start' : 'end'}
-              fontSize="10.5" fill={col} fontFamily="'DM Mono', monospace">
+              fontSize="10.5" style={{ fill: col }} fontFamily="'DM Mono', monospace">
               {signed(b.delta)}
             </text>
           </g>
@@ -213,11 +213,11 @@ export function HeatChart({ tree, months, depth, limit, byRow, w, onTip, onSelec
     <svg width="100%" height={h} style={{ display: 'block' }}>
       {months.map((m, i) => (
         <text key={m} x={labelW + cellW * i + cellW / 2} y={PAD.t - 10}
-          textAnchor="middle" fontSize="10" fill={C.dim}>
+          textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>
           {monthLabel(m, crossesYear)}
         </text>
       ))}
-      <text x={w - 4} y={PAD.t - 10} textAnchor="end" fontSize="9.5" fill={C.faint}>UKUPNO</text>
+      <text x={w - 4} y={PAD.t - 10} textAnchor="end" fontSize="9.5" style={{ fill: C.faint }}>UKUPNO</text>
 
       {grid.rows.map((r, ri) => {
         const y = PAD.t + ri * ROW
@@ -225,14 +225,14 @@ export function HeatChart({ tree, months, depth, limit, byRow, w, onTip, onSelec
         return (
           <g key={r.key}>
             {isOn && (
-              <rect x={0} y={y} width={w} height={ROW - GAP} fill="rgba(0,212,126,0.07)" rx="4" />
+              <rect x={0} y={y} width={w} height={ROW - GAP} style={{ fill: 'var(--green-a07)' }} rx="4" />
             )}
             <text x={2} y={y + ROW / 2 + (r.parent.length > 0 ? -2 : 2)}
-              fontSize="11.5" fill={r.label === OTHER ? C.dim : C.text}>
+              fontSize="11.5" style={{ fill: r.label === OTHER ? C.dim : C.text }}>
               {clip(r.label, chars)}
             </text>
             {r.parent.length > 0 && (
-              <text x={2} y={y + ROW / 2 + 9} fontSize="9" fill={C.faint}>
+              <text x={2} y={y + ROW / 2 + 9} fontSize="9" style={{ fill: C.faint }}>
                 {clip(r.parent.join(' › '), chars + 4)}
               </text>
             )}
@@ -244,8 +244,8 @@ export function HeatChart({ tree, months, depth, limit, byRow, w, onTip, onSelec
                 <rect key={months[i]} data-testid={`heat-cell-${r.label}-${months[i]}`}
                   x={labelW + cellW * i} y={y}
                   width={Math.max(cellW - GAP, 1)} height={ROW - GAP}
-                  rx="3" fill={fill}
-                  style={{ cursor: r.node ? 'pointer' : 'default' }}
+                  rx="3"
+                  style={{ fill, cursor: r.node ? 'pointer' : 'default' }}
                   onClick={() => r.node && onSelect(r.key)}
                   onMouseMove={ev => onTip({
                     x: ev.nativeEvent.offsetX, y: ev.nativeEvent.offsetY,
@@ -266,10 +266,10 @@ export function HeatChart({ tree, months, depth, limit, byRow, w, onTip, onSelec
             })}
 
             <text x={w - 4} y={y + ROW / 2 + 2} textAnchor="end" fontSize="10.5"
-              fill={C.text} fontFamily="'DM Mono', monospace">
+              style={{ fill: C.text }} fontFamily="'DM Mono', monospace">
               {shortMoney(r.total)}
             </text>
-            <text x={w - 4} y={y + ROW / 2 + 11} textAnchor="end" fontSize="8.5" fill={C.faint}
+            <text x={w - 4} y={y + ROW / 2 + 11} textAnchor="end" fontSize="8.5" style={{ fill: C.faint }}
               data-testid={`heat-share-${r.label}`}>
               {r.drawnTotal > 0 && grandTotal > 0 ? `${(r.drawnTotal / grandTotal * 100).toFixed(1).replace('.', ',')}%` : ''}
             </text>

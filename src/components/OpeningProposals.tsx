@@ -74,11 +74,11 @@ export default function OpeningProposals({ refreshKey = 0, onLinked }: { refresh
 
   return (
     <div style={{ marginTop: '18px' }} data-testid="opening-proposals">
-      <div style={{ fontSize: '12px', color: '#DCE9F6', fontWeight: 500 }}>
+      <div style={{ fontSize: '12px', color: 'var(--text-1)', fontWeight: 500 }}>
         {rows && rows.length > 0 ? proposalsCount(rows.length) : PROPOSALS_TEXT.title}
       </div>
       {notice && (
-        <div role={notice.ok ? 'status' : 'alert'} style={{ fontSize: '12px', marginTop: '4px', color: notice.ok ? '#00D47E' : '#FF5B5A' }}>
+        <div role={notice.ok ? 'status' : 'alert'} style={{ fontSize: '12px', marginTop: '4px', color: notice.ok ? 'var(--green)' : 'var(--red)' }}>
           {notice.text}
         </div>
       )}
@@ -142,23 +142,23 @@ export default function OpeningProposals({ refreshKey = 0, onLinked }: { refresh
   )
 }
 
-const muted: React.CSSProperties = { color: '#7A9BB8', fontSize: '12px', lineHeight: 1.5 }
-const danger: React.CSSProperties = { color: '#FF5B5A', fontSize: '12px', lineHeight: 1.5 }
+const muted: React.CSSProperties = { color: 'var(--text-2)', fontSize: '12px', lineHeight: 1.5 }
+const danger: React.CSSProperties = { color: 'var(--red)', fontSize: '12px', lineHeight: 1.5 }
 const row: React.CSSProperties = {
-  display: 'flex', gap: '14px', flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '12px',
+  display: 'flex', gap: '14px', flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid var(--ink-a06)', fontSize: '12px',
 }
 const side: React.CSSProperties = { flex: '0 0 260px', minWidth: '220px' }
 const sideLabel: React.CSSProperties = {
-  fontSize: '10px', fontWeight: 500, color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '2px',
+  fontSize: '10px', fontWeight: 500, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '2px',
 }
 const candidate: React.CSSProperties = {
   display: 'flex', gap: '10px', alignItems: 'center', padding: '6px 10px', marginBottom: '6px',
-  background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px',
+  background: 'var(--ink-a03)', border: '1px solid var(--ink-a06)', borderRadius: '8px',
 }
 const linkBtn: React.CSSProperties = {
   fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '5px 12px', border: 'none', borderRadius: '7px',
-  background: '#00D47E', color: '#060E1A', cursor: 'pointer', whiteSpace: 'nowrap',
+  background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', whiteSpace: 'nowrap',
 }
 const rejectBtn: React.CSSProperties = {
-  ...linkBtn, background: 'transparent', color: '#FF5B5A', border: '1px solid rgba(255,91,90,0.4)',
+  ...linkBtn, background: 'transparent', color: 'var(--red)', border: '1px solid var(--red-a40)',
 }

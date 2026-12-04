@@ -181,8 +181,8 @@ export default function SplitScriptBuilder({
 
 const s: Record<string, React.CSSProperties> = {
   wrap: {
-    border: `1px solid ${DIALOG.accent}44`, borderRadius: '10px',
-    padding: '12px 13px', background: 'rgba(0,212,126,0.04)', margin: '2px 0 10px',
+    border: '1px solid var(--green-a267)', borderRadius: '10px',
+    padding: '12px 13px', background: 'var(--green-a04)', margin: '2px 0 10px',
   },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' },
   title: {
@@ -206,7 +206,7 @@ const s: Record<string, React.CSSProperties> = {
   save: {
     fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', fontWeight: 600,
     padding: '7px 15px', borderRadius: '8px', border: 'none',
-    background: DIALOG.accent, color: '#060E1A', cursor: 'pointer',
+    background: DIALOG.accent, color: 'var(--on-accent)', cursor: 'pointer',
   },
   ghost: {
     background: 'transparent', border: `1px solid ${DIALOG.border}`, borderRadius: '7px',

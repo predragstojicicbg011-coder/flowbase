@@ -280,7 +280,7 @@ export default function PassthroughDialog({ onClose, passthrough }: Props) {
     <div style={s.overlay}>
       <div style={{ ...s.dialog, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1rem', minHeight: '220px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.blueFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={DIALOG.blue} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.blue }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>Prolazna stavka je proknjižena.</div>
         <div style={{ fontSize: '13px', color: DIALOG.dim }}>
@@ -539,7 +539,7 @@ export default function PassthroughDialog({ onClose, passthrough }: Props) {
                         onChange={e => { setEurRate(e.target.value); touch('exRate') }} onBlur={() => touch('exRate')}
                         placeholder="RSD za 1 EUR" aria-label="RSD za 1 EUR" />
                     )}
-                    {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? '#FF5B5A' : DIALOG.blue, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
+                    {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? 'var(--red)' : DIALOG.blue, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
                     {fieldErr('exRate') && <span style={s.errorMsg}>{fieldErr('exRate')}</span>}
                   </div>
                 </div>
@@ -647,14 +647,14 @@ export default function PassthroughDialog({ onClose, passthrough }: Props) {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
   dialog: { background: DIALOG.panel, borderRadius: '16px', width: '800px', maxWidth: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
   header: { background: DIALOG.panelDeep, padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: DIALOG.text, fontSize: '15px', fontWeight: '500' },
-  headerSub: { color: 'rgba(255,255,255,0.45)', fontSize: '12px', marginTop: '2px' },
+  headerSub: { color: 'var(--ink-a45)', fontSize: '12px', marginTop: '2px' },
   logoText: { color: DIALOG.accent, fontFamily: 'Georgia,serif', fontSize: '14px' },
-  closeBtn: { background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
-  ptBadge: { fontSize: '10px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px', background: 'rgba(12,68,124,0.2)', color: DIALOG.blue, border: '0.5px solid rgba(12,68,124,0.3)' },
+  closeBtn: { background: 'none', border: 'none', color: 'var(--ink-a50)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
+  ptBadge: { fontSize: '10px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px', background: 'var(--chip-blue-fg-a20)', color: DIALOG.blue, border: '0.5px solid var(--chip-blue-fg-a30)' },
   stepsBar: { display: 'flex', alignItems: 'center', padding: '0.75rem 1.5rem', borderBottom: '0.5px solid ' + DIALOG.border, gap: 0, overflowX: 'auto' },
   stepItem: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '4px 8px', borderRadius: '8px', whiteSpace: 'nowrap' },
   stepNum: { width: '22px', height: '22px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '500', background: DIALOG.raised, color: DIALOG.dim, border: '0.5px solid ' + DIALOG.border, flexShrink: 0 },
@@ -678,7 +678,7 @@ const s: Record<string, React.CSSProperties> = {
   inputError: { border: '1.5px solid ' + DIALOG.red, background: DIALOG.redFill },
   errorMsg: { fontSize: '11px', color: DIALOG.red, marginTop: '2px' },
   textarea: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', background: DIALOG.panel, color: DIALOG.text, outline: 'none', resize: 'vertical' as const, minHeight: '70px', width: '100%', boxSizing: 'border-box' as const },
-  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.08)', marginTop: '2px' },
+  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px var(--shade-a08)', marginTop: '2px' },
   dropdownItem: { padding: '8px 12px', fontSize: '13px', color: DIALOG.text, cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft },
   linkBtn: { background: 'none', border: 'none', color: DIALOG.accent, fontSize: '12px', cursor: 'pointer', padding: '4px 0', fontFamily: 'system-ui,sans-serif' },
   infoBox: { background: DIALOG.blueFill, border: '0.5px solid ' + DIALOG.blue, borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: DIALOG.blue },

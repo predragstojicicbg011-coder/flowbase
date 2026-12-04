@@ -161,8 +161,8 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
           {[up, up / 2, 0, -down / 2, -down].map(v => (
             <g key={v}>
               <line x1={PAD.l} x2={w - PAD.r} y1={yOf(v)} y2={yOf(v)}
-                stroke={v === 0 ? C.line : C.grid} strokeWidth={1} />
-              <text x={PAD.l - 8} y={yOf(v) + 3.5} textAnchor="end" fontSize={10} fill={C.dim}
+                style={{ stroke: v === 0 ? C.line : C.grid }} strokeWidth={1} />
+              <text x={PAD.l - 8} y={yOf(v) + 3.5} textAnchor="end" fontSize={10} style={{ fill: C.dim }}
                 fontFamily="'DM Mono', monospace">{shortMoney(Math.abs(v))}</text>
             </g>
           ))}
@@ -254,7 +254,7 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
                   </>
                 )}
                 <text x={cx} y={H - 26} textAnchor="middle" fontSize={10}
-                  fill={r.basis === 'projected' ? C.faint : C.dim}>{monthTick(r.month)}</text>
+                  style={{ fill: r.basis === 'projected' ? C.faint : C.dim }}>{monthTick(r.month)}</text>
               </g>
             )
           })}
@@ -268,7 +268,7 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
           )}
           {rows.map((r, i) => r.closing === null ? null : (
             <circle key={r.month} cx={cxOf(i)} cy={yOf(r.closing)} r={4}
-              fill={r.closing < 0 ? OUT : BALANCE} stroke={C.bg} strokeWidth={2}
+              fill={r.closing < 0 ? OUT : BALANCE} style={{ stroke: C.bg }} strokeWidth={2}
               pointerEvents="none" />
           ))}
         </svg>

@@ -39,15 +39,15 @@ import { countOf } from '../utils/plural'
 
 const BEHAVIOUR: Record<CostBehaviour, { fill: string; label: string; says: string }> = {
   fixed: {
-    fill: '#3987E5', label: 'Fiksni',
+    fill: 'var(--branch-blue)', label: 'Fiksni',
     says: 'Gotovo se ne menja iz meseca u mesec — duguje se šta god da se desi.',
   },
   variable: {
-    fill: '#C98500', label: 'Menja se iz meseca u mesec',
+    fill: 'var(--branch-amber)', label: 'Menja se iz meseca u mesec',
     says: 'Varira iz meseca u mesec, pa je to deo na koji se može uticati.',
   },
   unknown: {
-    fill: '#5A7691', label: 'Premalo istorije',
+    fill: 'var(--chart-muted)', label: 'Premalo istorije',
     says: 'Manje od tri meseca u knjizi — o tome se još ništa ne može reći.',
   },
 }
@@ -205,7 +205,7 @@ export default function ExpenseBranches({
             const tone = BEHAVIOUR[(child.node as ExpenseBranchNode).behaviour]
             return (
               <path key={`${l.from}-${l.to}`} d={branchPath(l)}
-                fill="none" stroke={tone.fill} strokeWidth={l.width}
+                fill="none" style={{ stroke: tone.fill }} strokeWidth={l.width}
                 strokeOpacity={0.4} strokeLinecap="round" />
             )
           })}
@@ -246,19 +246,19 @@ export default function ExpenseBranches({
                     a solid block per node at forty nodes is a wall of colour,
                     and the branch already carries the hue. */}
                 <rect x={n.x} y={n.y - ROW / 2 + 4} width={NODE_W} height={ROW - 8} rx={5}
-                  fill="rgba(255,255,255,0.035)" />
+                  style={{ fill: 'var(--ink-a035)' }} />
                 <rect x={n.x} y={n.y - ROW / 2 + 4} width={3} height={ROW - 8}
-                  rx={1.5} fill={tone.fill} />
-                <text x={n.x + 12} y={n.y - 1} fontSize={11.5} fill={C.text}
+                  rx={1.5} style={{ fill: tone.fill }} />
+                <text x={n.x + 12} y={n.y - 1} fontSize={11.5} style={{ fill: C.text }}
                   pointerEvents="none">
                   {n.hasChildren ? (n.open ? '▾ ' : '▸ ') : ''}{fit(n.label, NODE_W - (n.hasChildren ? 12 : 0))}
                 </text>
-                <text x={n.x + 12} y={n.y + 12} fontSize={10.5} fill={C.dim}
+                <text x={n.x + 12} y={n.y + 12} fontSize={10.5} style={{ fill: C.dim }}
                   fontFamily="'DM Mono', monospace" pointerEvents="none">
                   {money(n.amount)}
-                  <tspan fill={C.faint}>{'  '}{pct(n.share)}</tspan>
+                  <tspan style={{ fill: C.faint }}>{'  '}{pct(n.share)}</tspan>
                   {n.hasChildren && !n.open && (
-                    <tspan fill={C.faint}>{'  '}+{under}</tspan>
+                    <tspan style={{ fill: C.faint }}>{'  '}+{under}</tspan>
                   )}
                 </text>
               </g>
@@ -266,7 +266,7 @@ export default function ExpenseBranches({
           })}
 
           {layout.nodes.length === 0 && (
-            <text x={w / 2} y={H / 2} textAnchor="middle" fontSize={12.5} fill={C.dim}>
+            <text x={w / 2} y={H / 2} textAnchor="middle" fontSize={12.5} style={{ fill: C.dim }}>
               {emptyText || 'Za ovaj mesec ništa nije budžetirano.'}
             </text>
           )}
@@ -309,5 +309,5 @@ const tipS: Record<string, React.CSSProperties> = {
 const bareWrap: React.CSSProperties = { marginTop: '2px' }
 
 const note: React.CSSProperties = {
-  fontSize: '11px', color: '#5C7894', lineHeight: 1.55, marginTop: '9px', maxWidth: '820px',
+  fontSize: '11px', color: 'var(--text-4)', lineHeight: 1.55, marginTop: '9px', maxWidth: '820px',
 }

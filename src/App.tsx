@@ -50,7 +50,7 @@ function AppContent() {
   const { user, loading } = useAuth()
 
   if (loading) return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', fontFamily: "'Inter', system-ui, sans-serif", color: '#888' }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', fontFamily: "'Inter', system-ui, sans-serif", color: 'var(--neutral-500)' }}>
       Učitavanje {brand.appName}…
     </div>
   )

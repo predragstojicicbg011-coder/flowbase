@@ -141,9 +141,9 @@ function Ring({ pct }: { pct: number }) {
   return (
     <svg width="48" height="48" viewBox="0 0 48 48" style={{ flexShrink: 0 }}>
       <circle cx="24" cy="24" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
-      <circle cx="24" cy="24" r={r} fill="none" stroke={pct > 5 ? '#F5A623' : C.down} strokeWidth="5"
+      <circle cx="24" cy="24" r={r} fill="none" style={{ stroke: pct > 5 ? '#F5A623' : C.down }} strokeWidth="5"
         strokeDasharray={`${on} ${circ}`} strokeLinecap="round" transform="rotate(-90 24 24)" />
-      <text x="24" y="28" textAnchor="middle" fontSize="11.5" fontWeight="600" fill={C.text}>
+      <text x="24" y="28" textAnchor="middle" fontSize="11.5" fontWeight="600" style={{ fill: C.text }}>
         {pct.toFixed(0)}%
       </text>
     </svg>
@@ -167,13 +167,13 @@ function Sparkline({ values, months }: { values: number[]; months: string[] }) {
         role="img" aria-label="Ukupni troškovi po mesecima">
         <defs>
           <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={C.accent} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={C.accent} stopOpacity="0" />
+            <stop offset="0%" style={{ stopColor: C.accent }} stopOpacity="0.28" />
+            <stop offset="100%" style={{ stopColor: C.accent }} stopOpacity="0" />
           </linearGradient>
         </defs>
         <path d={area} fill="url(#sparkFill)" />
-        <path d={line} fill="none" stroke={C.accent} strokeWidth="1.6" strokeLinejoin="round" />
-        <circle cx={x(last)} cy={y(values[last])} r="2.8" fill={C.accent} />
+        <path d={line} fill="none" style={{ stroke: C.accent }} strokeWidth="1.6" strokeLinejoin="round" />
+        <circle cx={x(last)} cy={y(values[last])} r="2.8" style={{ fill: C.accent }} />
       </svg>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: C.faint, marginTop: '2px' }}>
         <span>{months[0] ? monthLabel(months[0], true) : ''}</span>
@@ -428,8 +428,8 @@ function TrendChart({ series, w, h, normalized, onTip, onSelect, tree, muted }: 
     <svg width="100%" height={h} style={{ display: 'block' }}>
       {ticks.map(t => (
         <g key={t}>
-          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth="1" />
-          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>
+          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>
             {normalized ? `${t}%` : shortMoney(t)}
           </text>
         </g>
@@ -449,8 +449,8 @@ function TrendChart({ series, w, h, normalized, onTip, onSelect, tree, muted }: 
               return (
                 <rect key={k} data-testid={`band-${k}-${pt.month}`}
                   x={cx(i) - barW / 2} y={y1} width={barW} height={Math.max(y0 - y1, 0.6)}
-                  fill={colorFor(k, ki)} opacity={muted && muted !== k ? 0.16 : 0.88}
-                  style={{ cursor: 'pointer', transition: 'opacity 120ms ease' }}
+                  opacity={muted && muted !== k ? 0.16 : 0.88}
+                  style={{ fill: colorFor(k, ki), cursor: 'pointer', transition: 'opacity 120ms ease' }}
                   onClick={() => onSelect(keyOf(k))}
                   onMouseMove={ev => onTip({
                     x: ev.nativeEvent.offsetX, y: ev.nativeEvent.offsetY,
@@ -464,7 +464,7 @@ function TrendChart({ series, w, h, normalized, onTip, onSelect, tree, muted }: 
                   })} />
               )
             })}
-            <text x={cx(i)} y={h - 12} textAnchor="middle" fontSize="10.5" fill={C.dim}>
+            <text x={cx(i)} y={h - 12} textAnchor="middle" fontSize="10.5" style={{ fill: C.dim }}>
               {monthLabel(pt.month, crossesYear)}
             </text>
           </g>
@@ -475,10 +475,10 @@ function TrendChart({ series, w, h, normalized, onTip, onSelect, tree, muted }: 
           eight bands in your head to find it. */}
       {!normalized && n > 1 && (
         <>
-          <path d={totalLine} fill="none" stroke={C.text} strokeWidth="1.5" opacity="0.55"
+          <path d={totalLine} fill="none" style={{ stroke: C.text }} strokeWidth="1.5" opacity="0.55"
             strokeDasharray="4 3" strokeLinejoin="round" />
           {series.points.map((pt, i) => (
-            <circle key={pt.month} cx={cx(i)} cy={y(drawn(pt.total))} r="3" fill={C.bgDeep} stroke={C.text} strokeWidth="1.3" opacity="0.8" />
+            <circle key={pt.month} cx={cx(i)} cy={y(drawn(pt.total))} r="3" style={{ fill: C.bgDeep, stroke: C.text }} strokeWidth="1.3" opacity="0.8" />
           ))}
         </>
       )}
@@ -523,8 +523,8 @@ function BridgeChart({ steps, w, h, onTip, onSelect, priorLabel, periodLabel }: 
     <svg width="100%" height={h} style={{ display: 'block' }}>
       {scale.ticks.map(t => (
         <g key={t}>
-          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth="1" />
-          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>{shortMoney(t)}</text>
+          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>{shortMoney(t)}</text>
         </g>
       ))}
       {/* Say it out loud when the axis does not start at zero. */}
@@ -544,14 +544,14 @@ function BridgeChart({ steps, w, h, onTip, onSelect, priorLabel, periodLabel }: 
           <g key={`${st.label}-${i}`}>
             {i < n - 1 && (
               <line x1={cx(i) + barW / 2} x2={cx(i + 1) - barW / 2} y1={y(after)} y2={y(after)}
-                stroke={C.faint} strokeWidth="1" strokeDasharray="3 3" />
+                style={{ stroke: C.faint }} strokeWidth="1" strokeDasharray="3 3" />
             )}
             {/* An anchor that is a net at or below zero draws nothing; its figure
                 is still printed above the axis, signed. */}
             {(!anchor || st.end > 0) && <rect data-testid={`bridge-${st.kind}`}
               x={cx(i) - barW / 2} y={y0} width={barW} height={Math.max(y1 - y0, 2)}
-              rx="2" fill={fill(st.kind)} opacity={anchor ? 0.9 : 0.8}
-              style={{ cursor: st.key ? 'pointer' : 'default' }}
+              rx="2" opacity={anchor ? 0.9 : 0.8}
+              style={{ fill: fill(st.kind), cursor: st.key ? 'pointer' : 'default' }}
               onClick={() => st.key && onSelect(st.key)}
               onMouseMove={ev => onTip({
                 x: ev.nativeEvent.offsetX, y: ev.nativeEvent.offsetY,
@@ -575,15 +575,15 @@ function BridgeChart({ steps, w, h, onTip, onSelect, priorLabel, periodLabel }: 
             {anchor && st.end > 0 && scale.zoomed && (
               <path data-testid={`bridge-break-${st.kind}`}
                 d={`M${cx(i) - barW / 2},${PAD.t + ih - 7} l${barW / 4},-5 l${barW / 4},10 l${barW / 4},-10 l${barW / 4},5`}
-                fill="none" stroke={C.bgDeep} strokeWidth="4.5" strokeLinejoin="round" />
+                fill="none" style={{ stroke: C.bgDeep }} strokeWidth="4.5" strokeLinejoin="round" />
             )}
             <text x={cx(i)} y={y0 - 7} textAnchor="middle" fontSize="10" fontWeight="600"
-              fill={anchor ? C.text : fill(st.kind)}>
+              style={{ fill: anchor ? C.text : fill(st.kind) }}>
               {anchor ? shortMoney(st.end) : `${st.delta > 0 ? '+' : ''}${shortMoney(st.delta)}`}
             </text>
-            <text x={cx(i)} y={h - 26} textAnchor="middle" fontSize="10" fill={C.dim}>{label}</text>
+            <text x={cx(i)} y={h - 26} textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>{label}</text>
             {anchor && (
-              <text x={cx(i)} y={h - 13} textAnchor="middle" fontSize="9" fill={C.faint}>
+              <text x={cx(i)} y={h - 13} textAnchor="middle" fontSize="9" style={{ fill: C.faint }}>
                 {st.kind === 'start' ? priorLabel : periodLabel}
               </text>
             )}
@@ -633,12 +633,12 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
     <svg width="100%" height={h} style={{ display: 'block' }}>
       {axisTicks(peak, 4).map(t => (
         <g key={t}>
-          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth="1" />
-          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>{shortMoney(t)}</text>
+          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>{shortMoney(t)}</text>
         </g>
       ))}
       {[0, 50, 100].map(t => (
-        <text key={t} x={w - PAD.r + 9} y={yPct(t) + 3.5} fontSize="10" fill={C.faint}>{t}%</text>
+        <text key={t} x={w - PAD.r + 9} y={yPct(t) + 3.5} fontSize="10" style={{ fill: C.faint }}>{t}%</text>
       ))}
 
       {/* The 80% line is the whole point of a Pareto: everything left of where
@@ -663,10 +663,10 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
           })}>
           <rect x={cx(i) - barW / 2} y={y(p.amount)} width={barW}
             height={Math.max(PAD.t + ih - y(p.amount), 1)} rx="2"
-            fill={inShortlist(i) ? C.accent : MUTED}
+            style={{ fill: inShortlist(i) ? C.accent : MUTED }}
             opacity={inShortlist(i) ? 0.8 : 0.5} />
           <g transform={`translate(${cx(i)}, ${PAD.t + ih + 10}) rotate(-38)`}>
-            <text textAnchor="end" fontSize="9.5" fill={C.dim}>{clip(p.label, 96, 5.2)}</text>
+            <text textAnchor="end" fontSize="9.5" style={{ fill: C.dim }}>{clip(p.label, 96, 5.2)}</text>
           </g>
         </g>
       ))}
@@ -674,7 +674,7 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
       <path d={curve} fill="none" stroke="#F5A623" strokeWidth="1.8" strokeLinejoin="round" />
       {points.map((p, i) => (
         <circle key={p.key} cx={cx(i)} cy={yPct(p.cumulativePct)} r="2.6"
-          fill={C.bgDeep} stroke="#F5A623" strokeWidth="1.3" />
+          style={{ fill: C.bgDeep }} stroke="#F5A623" strokeWidth="1.3" />
       ))}
     </svg>
   )

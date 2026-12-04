@@ -9,7 +9,7 @@ import { invoiceCount, srDateShort } from '../../services/revenuePage'
 type Fmt = (n: number | null | undefined, decimals?: number) => string
 
 const BUCKET_COLOUR: Record<AgingBucket, string> = {
-  notDue: '#00D47E', d0_30: '#DCE9F6', d31_60: '#F5A623', d61_90: '#FF8A4C', d90plus: '#FF5B5A',
+  notDue: 'var(--green)', d0_30: 'var(--text-1)', d31_60: 'var(--amber)', d61_90: 'var(--orange)', d90plus: 'var(--red)',
 }
 
 export default function ReceivablesAgingPanel({ aging, format, projectName, currency }: {
@@ -43,17 +43,17 @@ export default function ReceivablesAgingPanel({ aging, format, projectName, curr
               aria-label={`${AGING_LABEL[b]}: ${invoiceCount(x.count)}`}
               style={{
                 ...rs.summaryCard, textAlign: 'left', cursor: x.count ? 'pointer' : 'default',
-                borderColor: on ? BUCKET_COLOUR[b] : 'rgba(255,255,255,0.075)',
+                borderColor: on ? BUCKET_COLOUR[b] : 'var(--border)',
               }}>
               <div style={rs.summaryLabel}>{AGING_LABEL[b]}</div>
-              <div style={{ ...rs.summaryVal, fontSize: '19px', color: x.total > 0 ? BUCKET_COLOUR[b] : '#7A9BB8' }}>
+              <div style={{ ...rs.summaryVal, fontSize: '19px', color: x.total > 0 ? BUCKET_COLOUR[b] : 'var(--text-2)' }}>
                 {format(x.total, 0)}
               </div>
               <div style={rs.summarySub}>{invoiceCount(x.count)}{x.count ? (on ? ' · sakrij' : ' · prikaži') : ''}</div>
             </button>
           )
         })}
-        <div style={{ ...rs.summaryCard, background: '#060E1A' }}>
+        <div style={{ ...rs.summaryCard, background: 'var(--page-bg)' }}>
           <div style={rs.summaryLabel}>Ukupno za naplatu</div>
           <div style={{ ...rs.summaryVal, fontSize: '19px' }}>{format(aging.total, 0)}</div>
           <div style={rs.summarySub}>{invoiceCount(aging.items.length)}</div>
@@ -80,7 +80,7 @@ export default function ReceivablesAgingPanel({ aging, format, projectName, curr
                   <td style={{ ...rs.td, fontFamily: 'monospace', fontSize: '12px' }}>{i.invoiceNumber || '—'}</td>
                   <td style={rs.td}><span style={rs.smallCell}>{projectName(i.projectId)}</span></td>
                   <td style={rs.td}>{srDateShort(i.due)}</td>
-                  <td style={{ ...rs.td, ...rs.num, color: i.daysPastDue > 0 ? BUCKET_COLOUR[i.bucket] : '#7A9BB8' }}>
+                  <td style={{ ...rs.td, ...rs.num, color: i.daysPastDue > 0 ? BUCKET_COLOUR[i.bucket] : 'var(--text-2)' }}>
                     {i.daysPastDue < 0 ? `za ${-i.daysPastDue}` : i.daysPastDue}
                   </td>
                   <td style={{ ...rs.td, ...rs.num, fontWeight: 600 }}>{format(i.amount)}</td>

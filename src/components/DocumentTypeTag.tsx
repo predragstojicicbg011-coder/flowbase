@@ -11,16 +11,16 @@ export default function DocumentTypeTag({ documentType, unlinked, priorPeriod }:
   const credit = documentType === 'credit_note'
   return (
     <span style={{ display: 'inline-flex', gap: '4px', marginLeft: '6px', verticalAlign: 'middle' }}>
-      <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: credit ? 'rgba(0,212,126,0.15)' : 'rgba(255,91,90,0.15)', color: credit ? '#00D47E' : '#FF5B5A' }}>
+      <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: credit ? 'var(--green-a15)' : 'var(--red-a15)', color: credit ? 'var(--green)' : 'var(--red)' }}>
         {DOCUMENT_TYPE_LABEL[documentType]}
       </span>
       {priorPeriod && (
-        <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: 'rgba(122,155,184,0.15)', color: '#7A9BB8' }}>
+        <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: 'var(--text-2-a15)', color: 'var(--text-2)' }}>
           iz ranijeg perioda
         </span>
       )}
       {unlinked && (
-        <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: 'rgba(245,166,35,0.15)', color: '#F5A623' }}>
+        <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '20px', whiteSpace: 'nowrap', background: 'var(--amber-a15)', color: 'var(--amber)' }}>
           nije vezano
         </span>
       )}

@@ -21,8 +21,8 @@ export default function DisplayCurrencyToggle() {
             onClick={() => setCurrency(c)}
             style={{
               ...s.option,
-              background: on ? 'rgba(0,212,126,0.14)' : 'transparent',
-              color: on ? '#00D47E' : 'rgba(255,255,255,0.44)',
+              background: on ? 'var(--green-a14)' : 'transparent',
+              color: on ? 'var(--green)' : 'var(--ink-a44)',
               fontWeight: on ? 600 : 400,
             }}
           >
@@ -40,7 +40,7 @@ const s: Record<string, React.CSSProperties> = {
     gap: '2px',
     padding: '2px',
     borderRadius: '8px',
-    border: '1px solid rgba(255,255,255,0.10)',
+    border: '1px solid var(--ink-a10)',
   },
   option: {
     flex: 1,

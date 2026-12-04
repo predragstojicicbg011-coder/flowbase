@@ -768,9 +768,9 @@ export default function SefSalesInboxDialog({ onClose, onImported }: Props) {
                 <button key={f.key} onClick={() => setFilter(f.key)}
                   style={{
                     ...s.chip,
-                    background: filter === f.key ? 'rgba(255,255,255,0.08)' : 'transparent',
+                    background: filter === f.key ? 'var(--ink-a08)' : 'transparent',
                     color: filter === f.key ? DIALOG.text : DIALOG.faint,
-                    borderColor: filter === f.key ? 'rgba(255,255,255,0.15)' : 'transparent',
+                    borderColor: filter === f.key ? 'var(--ink-line-a15)' : 'transparent',
                   }}>
                   <span>{f.label}</span>
                   <span style={{ marginLeft: '6px', opacity: 0.7 }}>{counts[f.key]}</span>

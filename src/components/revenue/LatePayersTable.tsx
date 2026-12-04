@@ -54,7 +54,7 @@ export default function LatePayersTable({ payers, rows, today, flags, format }: 
                   {p.partnerName} {voided(p) && <SefFlagBadge flag="voided" />}
                   {p.count > 1 && <span style={rs.smallCell}> · {p.count} faktura</span>}
                 </td>
-                <td style={{ ...rs.td, ...rs.num, color: '#FF5B5A', fontWeight: 600 }}>{format(p.amount, 0)}</td>
+                <td style={{ ...rs.td, ...rs.num, color: 'var(--red)', fontWeight: 600 }}>{format(p.amount, 0)}</td>
                 <td style={{ ...rs.td, whiteSpace: 'nowrap' }}>{srDateShort(p.oldestDue)}</td>
                 <td style={{ ...rs.td, ...rs.num }}>{p.daysLate}</td>
                 <td style={{ ...rs.td, whiteSpace: 'nowrap', textAlign: 'right' }}>

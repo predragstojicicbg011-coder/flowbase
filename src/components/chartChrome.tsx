@@ -15,26 +15,32 @@ import { OTHER } from '../services/expenseCharts'
 // had touched. So the shared layer is its own module, and it imports nothing
 // from the modules that use it — the cycle cannot come back by accident.
 
+// Every colour here is a theme token (src/theme.css), a `var()` string. In an
+// SVG it goes in `style={{ fill: C.dim }}`, never in a `fill={C.dim}`
+// attribute, where var() does not paint; and it takes no hex alpha.
 export const C = {
-  bg: '#0D1B2C',
-  bgDeep: '#060E1A',
-  line: 'rgba(255,255,255,0.075)',
-  grid: 'rgba(255,255,255,0.055)',
-  text: '#DCE9F6',
-  dim: '#7A9BB8',
-  faint: 'rgba(255,255,255,0.30)',
-  up: '#FF5B5A',      // cost rising — bad news is red
-  down: '#00D47E',
-  accent: '#00D47E',
+  bg: 'var(--surface)',
+  bgDeep: 'var(--page-bg)',
+  line: 'var(--border)',
+  grid: 'var(--ink-a055)',
+  text: 'var(--text-1)',
+  dim: 'var(--text-2)',
+  faint: 'var(--text-3)',
+  up: 'var(--red)',      // cost rising — bad news is red
+  down: 'var(--green)',
+  accent: 'var(--green)',
 }
 
 /** Sequential, not a rainbow: it has to stay readable at eight bands. */
-const RAMP = ['#00D47E', '#2FBDB4', '#4EA8FF', '#8B8BFF', '#C77DFF', '#F5A623', '#FF7A5C', '#D4537E']
-export const MUTED = '#5A7691'   // Other, and anything deliberately de-emphasised
+const RAMP = [
+  'var(--green)', 'var(--chart-teal)', 'var(--blue)', 'var(--periwinkle)',
+  'var(--chart-orchid)', 'var(--amber)', 'var(--chart-coral)', 'var(--entity-social)',
+]
+export const MUTED = 'var(--chart-muted)'   // Other, and anything deliberately de-emphasised
 
 export function colorFor(key: string, index: number): string {
   if (key === OTHER) return MUTED
-  if (key === UNASSIGNED) return '#F5A623'
+  if (key === UNASSIGNED) return 'var(--amber)'
   return RAMP[index % RAMP.length]
 }
 
@@ -80,15 +86,15 @@ export const deck: Record<string, React.CSSProperties> = {
   head: { display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '10px', flexWrap: 'wrap' },
   tabs: { display: 'flex', gap: '2px', background: C.bgDeep, padding: '3px', borderRadius: '8px' },
   tab: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', padding: '6px 13px', border: 'none', background: 'transparent', color: C.dim, cursor: 'pointer', borderRadius: '6px' },
-  tabOn: { background: 'rgba(0,212,126,0.14)', color: C.accent, fontWeight: 600 },
+  tabOn: { background: 'var(--green-a14)', color: C.accent, fontWeight: 600 },
   hint: { fontSize: '11px', color: C.faint },
   switch: { fontSize: '11px', color: C.dim, display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
-  tip: { position: 'absolute', pointerEvents: 'none', background: 'rgba(6,14,26,0.97)', border: `1px solid ${C.line}`, borderRadius: '7px', padding: '8px 10px', minWidth: '150px', maxWidth: '230px', boxShadow: '0 10px 28px rgba(0,0,0,0.5)', zIndex: 20 },
+  tip: { position: 'absolute', pointerEvents: 'none', background: 'var(--page-bg-a97)', border: `1px solid ${C.line}`, borderRadius: '7px', padding: '8px 10px', minWidth: '150px', maxWidth: '230px', boxShadow: '0 10px 28px var(--shade-a50)', zIndex: 20 },
   legend: { display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '8px', paddingTop: '9px', borderTop: `1px solid ${C.line}` },
   legendItem: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10.5px', color: C.dim },
   legendBtn: { background: 'transparent', border: 'none', padding: '2px 0', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif", transition: 'opacity 120ms ease' },
   seg: { display: 'flex', gap: '2px', background: C.bgDeep, padding: '2px', borderRadius: '7px' },
   segBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '10.5px', padding: '4px 9px', border: 'none', background: 'transparent', color: C.dim, cursor: 'pointer', borderRadius: '5px' },
-  segOn: { background: 'rgba(255,255,255,0.08)', color: C.text, fontWeight: 600 },
+  segOn: { background: 'var(--ink-a08)', color: C.text, fontWeight: 600 },
   swatch: { width: '9px', height: '9px', borderRadius: '2px', display: 'inline-block' },
 }

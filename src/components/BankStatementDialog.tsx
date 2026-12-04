@@ -2955,7 +2955,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     <div style={s.overlay}>
       <div style={{ ...s.dialog, alignItems: 'center', justifyContent: 'center', gap: '16px', minHeight: '220px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         {/* *(plan wording)* for the refused record and the post that wrote nothing */}
         <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>
@@ -3187,7 +3187,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           {/* Editing a posted statement */}
           {editing && (
             <div style={{ ...s.section, marginTop: '-8px' }}>
-              <div style={{ background: DIALOG.blueFill, border: '0.5px solid rgba(78,168,255,0.3)', borderRadius: '10px', padding: '12px 14px' }}>
+              <div style={{ background: DIALOG.blueFill, border: '0.5px solid var(--blue-a30)', borderRadius: '10px', padding: '12px 14px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '10px' }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: '13px', fontWeight: '600', color: DIALOG.blue }}>✎ Izmena: {editing.label}</div>
@@ -3294,7 +3294,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                           onBlur={() => setPartnerFieldFocus(f => (f === row.id ? null : f))}
                           placeholder="Naziv partnera" />
                         {!row.partner_id && (partnerFieldFocus === row.id || (partnerSearch[row.id] ?? '').length > 0) && (
-                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 200, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: '240px', overflowY: 'auto' as const }}>
+                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 200, boxShadow: '0 8px 24px var(--shade-a15)', maxHeight: '240px', overflowY: 'auto' as const }}>
                             {partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? row.partner_name).toLowerCase())).slice(0, 8).map(p => (
                               <div key={p.id} style={{ padding: '7px 10px', fontSize: '12px', cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft, display: 'flex', flexDirection: 'column' as const }}
                                 onMouseDown={e => {
@@ -3304,7 +3304,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                 }}>
                                 <span style={{ fontWeight: '500', color: DIALOG.text }}>{p.name}</span>
                                 {allPartnerAccounts.filter(pa => pa.partner_id === p.id).length > 0 && (
-                                  <span style={{ fontSize: '10px', color: '#7A9BB8' }}>
+                                  <span style={{ fontSize: '10px', color: 'var(--text-2)' }}>
                                     računa: {allPartnerAccounts.filter(pa => pa.partner_id === p.id).length}
                                   </span>
                                 )}
@@ -3780,7 +3780,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                   <div style={{ flex: 1, position: 'relative' as const }}>
                                     <div style={{ position: 'relative' as const }}>
                                       <input
-                                        style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 28px 7px 10px', border: `1px solid ${qfOpen === row.id ? DIALOG.accent : 'rgba(29,158,117,0.3)'}`, borderRadius: '8px', background: 'rgba(29,158,117,0.05)', color: DIALOG.accent, outline: 'none' }}
+                                        style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 28px 7px 10px', border: `1px solid ${qfOpen === row.id ? DIALOG.accent : 'var(--entity-constel-a30)'}`, borderRadius: '8px', background: 'var(--entity-constel-a05)', color: DIALOG.accent, outline: 'none' }}
                                         value={qfSearch[row.id] || ''}
                                         onChange={e => setQfSearch(prev => ({ ...prev, [row.id]: e.target.value }))}
                                         onFocus={() => setQfOpen(row.id)}
@@ -3792,7 +3792,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                       </span>
                                     </div>
                                     {qfOpen === row.id && (
-                                      <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 300, maxHeight: '200px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+                                      <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 300, maxHeight: '200px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px var(--shade-a12)' }}>
                                         {(() => {
                                           const filtered = quickFillScripts.filter(sc =>
                                             !(qfSearch[row.id]) ||
@@ -3820,7 +3820,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                     )}
                                   </div>
                                   <button
-                                    style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid rgba(29,158,117,0.3)', borderRadius: '6px', background: 'rgba(29,158,117,0.08)', color: DIALOG.accent, cursor: 'pointer', whiteSpace: 'nowrap' as const, flexShrink: 0 }}
+                                    style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid var(--entity-constel-a30)', borderRadius: '6px', background: 'var(--entity-constel-a08)', color: DIALOG.accent, cursor: 'pointer', whiteSpace: 'nowrap' as const, flexShrink: 0 }}
                                     onClick={e => { e.stopPropagation(); setQfEditing({ ...EMPTY_SCRIPT, id: `script_${Date.now()}` }); setQfDialogOpen(true) }}>
                                     + Novi
                                   </button>
@@ -3918,7 +3918,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                       onChange={e => updateRow(row.id, { cf_next_month_est: e.target.value })}
                                       placeholder={row.debit ? `Automatski: ${fmtNum(parseFloat(row.debit))}` : '0.00'} />
                                     {!row.cf_next_month_est && row.debit && (
-                                      <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid rgba(29,158,117,0.3)', borderRadius: '6px', background: 'transparent', color: DIALOG.accent, cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                      <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid var(--entity-constel-a30)', borderRadius: '6px', background: 'transparent', color: DIALOG.accent, cursor: 'pointer', whiteSpace: 'nowrap' as const }}
                                         onClick={() => updateRow(row.id, { cf_next_month_est: row.debit })}>
                                         Preuzmi ovaj iznos
                                       </button>
@@ -4229,13 +4229,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       {qfDialogOpen && (
         <div style={{ position: 'fixed', inset: 0, background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}
           onClick={() => setQfDialogOpen(false)}>
-          <div style={{ background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '14px', width: '660px', maxWidth: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column' as const, overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,0.2)' }}
+          <div style={{ background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '14px', width: '660px', maxWidth: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column' as const, overflow: 'hidden', boxShadow: '0 20px 60px var(--shade-a20)' }}
             onClick={e => e.stopPropagation()}>
             <div style={{ background: DIALOG.panelDeep, padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ color: DIALOG.text, fontSize: '14px', fontWeight: '500' }}>
                 {qfEditing && qfEditing.name === '' ? '➕ Novi šablon' : qfEditing ? `✎ Izmena: ${qfEditing.name}` : '⚡ Šabloni za brzu popunu'}
               </div>
-              <button style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '20px', cursor: 'pointer' }}
+              <button style={{ background: 'none', border: 'none', color: 'var(--ink-a50)', fontSize: '20px', cursor: 'pointer' }}
                 onClick={() => { setQfDialogOpen(false); setQfEditing(null) }}>×</button>
             </div>
             <div style={{ flex: 1, overflowY: 'auto' as const, padding: '16px 20px' }}>

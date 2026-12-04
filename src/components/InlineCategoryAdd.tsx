@@ -145,7 +145,7 @@ export default function InlineCategoryAdd({
         title={disabled ? 'Prvo izaberite nadređenu kategoriju' : 'Dodaj novu kategoriju'}
         style={{
           background: 'none',
-          border: `1px solid ${disabled ? 'rgba(255,255,255,0.10)' : DIALOG.accentSoft}`,
+          border: `1px solid ${disabled ? 'var(--ink-a10)' : DIALOG.accentSoft}`,
           borderRadius: '6px',
           color: disabled ? DIALOG.faint : DIALOG.accent,
           cursor: disabled ? 'not-allowed' : 'pointer',

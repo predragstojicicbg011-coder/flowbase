@@ -380,7 +380,7 @@ const ml: Record<string, React.CSSProperties> = {
   note: { fontSize: '11.5px', color: DIALOG.dim, margin: '0 0 10px 2px' },
   warn: {
     margin: '0 0 10px', padding: '7px 10px', borderRadius: '8px',
-    background: DIALOG.amberFill, border: `0.5px solid rgba(245,166,35,0.3)`,
+    background: DIALOG.amberFill, border: `0.5px solid var(--amber-a30)`,
     fontSize: '11px', color: DIALOG.amber, lineHeight: 1.5,
   },
   month: {
@@ -403,7 +403,7 @@ const ml: Record<string, React.CSSProperties> = {
   loading: { padding: '14px', color: DIALOG.dim, fontSize: '12px' },
   capNote: {
     marginTop: '8px', padding: '8px 10px', borderRadius: '8px',
-    background: DIALOG.amberFill, border: `0.5px solid rgba(245,166,35,0.3)`,
+    background: DIALOG.amberFill, border: `0.5px solid var(--amber-a30)`,
     fontSize: '11px', color: DIALOG.amber, lineHeight: 1.5,
   },
 }

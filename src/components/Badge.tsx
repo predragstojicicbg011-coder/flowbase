@@ -8,10 +8,10 @@ type AlertLevel = 'ok' | 'warn' | 'info'
 // ── Status Badge ──────────────────────────────────────────
 export function StatusBadge({ status }: { status: StatusType }) {
   const map: Record<StatusType, { bg: string; color: string; label: string }> = {
-    paid:    { bg: '#E1F5EE', color: '#085041', label: 'plaćeno' },
-    unpaid:  { bg: '#F0F0EE', color: '#666666', label: 'neplaćeno' },
-    partial: { bg: 'rgba(186,117,23,0.12)', color: '#633806', label: 'delimično' },
-    overdue: { bg: '#FCEBEB', color: '#A32D2D', label: 'u kašnjenju' },
+    paid:    { bg: 'var(--chip-green-bg)', color: 'var(--chip-green-fg)', label: 'plaćeno' },
+    unpaid:  { bg: 'var(--chip-gray-bg)', color: 'var(--chip-gray-fg)', label: 'neplaćeno' },
+    partial: { bg: 'var(--entity-const-a12)', color: 'var(--chip-amber-fg)', label: 'delimično' },
+    overdue: { bg: 'var(--chip-red-bg)', color: 'var(--chip-red-fg)', label: 'u kašnjenju' },
   }
   const v = map[status] ?? map.unpaid
   return <Pill bg={v.bg} color={v.color}>{v.label}</Pill>
@@ -20,9 +20,9 @@ export function StatusBadge({ status }: { status: StatusType }) {
 // ── Transaction Type Badge ────────────────────────────────
 export function TxBadge({ type }: { type: TxType }) {
   const map: Record<TxType, { bg: string; color: string; label: string }> = {
-    direct:          { bg: '#E1F5EE', color: '#085041', label: 'direktna' },
-    invoice_payment: { bg: '#E6F1FB', color: '#0C447C', label: 'plać. fakture' },
-    passthrough:     { bg: 'rgba(124,58,237,0.10)', color: '#5B21B6', label: 'prolazna' },
+    direct:          { bg: 'var(--chip-green-bg)', color: 'var(--chip-green-fg)', label: 'direktna' },
+    invoice_payment: { bg: 'var(--chip-blue-bg)', color: 'var(--chip-blue-fg)', label: 'plać. fakture' },
+    passthrough:     { bg: 'var(--purple-a10)', color: 'var(--chip-violet-fg)', label: 'prolazna' },
   }
   const v = map[type] ?? map.direct
   return <Pill bg={v.bg} color={v.color}>{v.label}</Pill>
@@ -31,9 +31,9 @@ export function TxBadge({ type }: { type: TxType }) {
 // ── Alert Dot ─────────────────────────────────────────────
 export function AlertDot({ level }: { level: AlertLevel }) {
   const colors: Record<AlertLevel, string> = {
-    ok:   '#1D9E75',
-    warn: '#BA7517',
-    info: '#185FA5',
+    ok:   'var(--entity-constel)',
+    warn: 'var(--entity-const)',
+    info: 'var(--entity-sfbc)',
   }
   return (
     <div style={{
@@ -48,8 +48,8 @@ export function TrendBadge({ pct, up }: { pct: number; up: boolean }) {
   return (
     <span style={{
       fontSize: '10px', fontWeight: '600', padding: '2px 7px', borderRadius: '9999px',
-      background: up ? '#E1F5EE' : '#FCEBEB',
-      color: up ? '#0B5E49' : '#A32D2D',
+      background: up ? 'var(--chip-green-bg)' : 'var(--chip-red-bg)',
+      color: up ? 'var(--chip-green-fg-3)' : 'var(--chip-red-fg)',
     }}>
       {up ? '↑' : '↓'} {Math.abs(pct)}%
     </span>
@@ -61,11 +61,11 @@ export function PortalBadge({ children }: { children: React.ReactNode }) {
   return (
     <div style={{
       display: 'inline-flex', alignItems: 'center', gap: '6px',
-      background: '#E1F5EE', color: '#0F6E56', fontSize: '11px',
+      background: 'var(--chip-green-bg)', color: 'var(--chip-green-fg-2)', fontSize: '11px',
       fontWeight: '500', padding: '4px 12px', borderRadius: '9999px',
       letterSpacing: '0.06em', textTransform: 'uppercase',
     }}>
-      <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#1D9E75' }}/>
+      <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--entity-constel)' }}/>
       {children}
     </div>
   )

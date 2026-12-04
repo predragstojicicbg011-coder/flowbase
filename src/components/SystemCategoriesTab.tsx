@@ -134,7 +134,7 @@ export default function SystemCategoriesTab({ canEdit }: { canEdit: boolean }) {
     <>
       {!canEdit && <div style={s.readOnlyBanner}>👁 Samo pregled — sistemske kategorije mogu da menjaju samo administratori.</div>}
 
-      <div style={{ ...s.readOnlyBanner, background: 'rgba(78,168,255,0.08)', border: '1px solid rgba(78,168,255,0.25)', color: '#9CC7F2' }}>
+      <div style={{ ...s.readOnlyBanner, background: 'var(--blue-a08)', border: '1px solid var(--blue-a25)', color: 'var(--blue-pale)' }}>
         Ovde se bira gde aplikacija sama knjiži: zarade, otplate kredita i dve stavke novčanog toka.
         Bira se iz vaše P&L strukture (prethodni tabovi). Dok kategorija nije podešena, knjiženje
         koje je koristi se odbija — ništa se ne knjiži pod praznim ili pogrešnim nazivom.
@@ -144,12 +144,12 @@ export default function SystemCategoriesTab({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {(error || system.error) && (
-        <div role="alert" style={{ ...s.readOnlyBanner, background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', color: '#FF5B5A' }}>
+        <div role="alert" style={{ ...s.readOnlyBanner, background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red)' }}>
           {error || system.error}
         </div>
       )}
       {notice && (
-        <div style={{ ...s.readOnlyBanner, background: 'rgba(0,212,126,0.10)', border: '1px solid rgba(0,212,126,0.3)', color: '#00D47E' }}>
+        <div style={{ ...s.readOnlyBanner, background: 'var(--green-a10)', border: '1px solid var(--green-a30)', color: 'var(--green)' }}>
           {notice}
         </div>
       )}
@@ -209,10 +209,10 @@ export default function SystemCategoriesTab({ canEdit }: { canEdit: boolean }) {
 }
 
 const st: Record<string, React.CSSProperties> = {
-  row: { padding: '12px 16px', borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  row: { padding: '12px 16px', borderBottom: '0.5px solid var(--ink-a05)' },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' },
-  desc: { fontSize: '12px', color: '#7A9BB8', margin: '4px 0 10px', lineHeight: 1.45 },
+  desc: { fontSize: '12px', color: 'var(--text-2)', margin: '4px 0 10px', lineHeight: 1.45 },
   pickers: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'flex-end' },
-  badgeOk: { fontSize: '11px', fontWeight: 500, padding: '2px 8px', borderRadius: '10px', background: 'rgba(0,212,126,0.12)', color: '#00D47E', whiteSpace: 'nowrap' },
-  badgeWarn: { fontSize: '11px', fontWeight: 500, padding: '2px 8px', borderRadius: '10px', background: 'rgba(245,166,35,0.14)', color: '#F5A623', whiteSpace: 'nowrap' },
+  badgeOk: { fontSize: '11px', fontWeight: 500, padding: '2px 8px', borderRadius: '10px', background: 'var(--green-bg)', color: 'var(--green)', whiteSpace: 'nowrap' },
+  badgeWarn: { fontSize: '11px', fontWeight: 500, padding: '2px 8px', borderRadius: '10px', background: 'var(--amber-a14)', color: 'var(--amber)', whiteSpace: 'nowrap' },
 }

@@ -44,14 +44,27 @@ Mintflow-ov `.mf-snapshot-refresh` nije prenet. To je dugme Revenue ekrana, a Fl
 
 ## Tokeni koje dodaje FlowBase
 
-Za sada nijedan. Batch koji naiđe na literal bez reda u Mintflow-ovoj mapi dodaje red ovde i token
-u oba bloka `theme.css`:
+Batch koji naiđe na literal bez reda u Mintflow-ovoj mapi dodaje red ovde i token u oba bloka
+`theme.css`:
 - tamna vrednost je sam literal;
 - svetla vrednost mora proći AA.
 
+Kontrast je računat skriptom (WCAG 2.x), na svetlim površinama `--surface` `#FFFFFF`, `--surface-2`
+`#EEF2F7` i `--surface-deep` `#E8EDF3`. Za tekst na sopstvenoj nijansi nijansa je prvo položena na
+površinu. Navedeni su najbolji i najlošiji par.
+
 | literal | token | tamna | svetla | kontrast (svetla) | za šta |
 |---|---|---|---|---|---|
-| | | | | | |
+| `rgba(155,109,255,0.14)` | `--advance-bg` | `rgba(155,109,255,0.14)` | `rgba(98,54,184,0.14)` | nijansa (podloga za `--advance-fg`) | podloga bedža „Avans” (`advanceReceipt.ts`, `ADVANCE_BADGE_STYLE`), Task 2 |
+| `#7C4DDB` | `--advance-fg` | `#7C4DDB` | `#6236B8` | 6,12 na nijansi preko `--surface`, 5,25 preko `--surface-deep` | tekst bedža „Avans”, Task 2. Mintflow-ov `#7C4DDB` bi dao 4,34 i 3,73, zato je svetla tamnija |
+| `rgba(245,166,35,0.14)` | `--amber-a14` | `rgba(245,166,35,0.14)` | `rgba(140,83,0,0.14)` | `--amber` na njoj: 5,11 (`--surface`), 4,39 (`--surface-deep`), kao Mintflow-ov `--amber-a15` | bedž „treba proveriti” (`SystemCategoriesTab` `badgeWarn`), Task 2 |
+| `rgba(78,168,255,0.25)` | `--blue-a25` | `rgba(78,168,255,0.25)` | `rgba(20,95,181,0.25)` | ivica, 1,47 (ukras; tekst nosi `--blue-pale`) | ivica plavog obaveštenja u `SystemCategoriesTab`, Task 2 |
+| `rgba(78,168,255,0.5)` | `--blue-line-a50` | `rgba(78,168,255,0.5)` | `rgba(20,95,181,0.75)` | 3,73 (`--surface`), 3,36 (`--surface-deep`): WCAG 1.4.11 | ivica pritisnute kartice potraživanja (`revenue/ReceivablesCards`, `aria-pressed`). To je jedini znak stanja, pa svetla ne zadržava alfu 0,5 (2,28) nego ide na 0,75. Ime je ulogno, kao `--ink-line-*`, da je neko ne uzme za običnu nijansu |
+| `#9CC7F2` | `--blue-pale` | `#9CC7F2` | `#1A5388` | 7,08 na `--blue-a08` preko `--surface`, 6,05 preko `--surface-deep` | tekst plavog obaveštenja u `SystemCategoriesTab`, Task 2. Mintflow-ov `--blue-soft` je `#9BC4EC`, nije isti literal |
+| `#E8C98F` | `--chip-amber-border` | `#E8C98F` | `#E8C98F` | fiksna, kao ostali `--chip-*`: ivica na `--chip-amber-bg` | ivica napomene o sistemskoj kategoriji (`SystemCategoryNotice`), Task 2 |
+| `rgba(255,255,255,0.42)` | `--ink-a42` | `rgba(255,255,255,0.42)` | `rgba(13,27,44,0.73)` | 7,17 (`--surface`), 6,58 (`--surface-deep`) | tekst napomena ispod kartice (`MetricCard` `notes`), Task 2. Svetla je između `--ink-a40` (0,72) i `--ink-a44` (0,74) |
+| `rgba(255,255,255,0.18)` | `--ink-line-a18` | `rgba(255,255,255,0.18)` | `rgba(13,27,44,0.23)` | linija, 1,64 (1,3 × alfa u teget, pravilo za `--ink-line-*`) | nulta linija grafikona dugova (`DebtFlowsChart`), Task 2 |
+| `#FF8A4C` | `--orange` | `#FF8A4C` | `#A8460F` | 5,92 (`--surface`), 5,03 (`--surface-deep`) | kofa „61–90 dana” u `revenue/ReceivablesAgingPanel` (tekst i ivica izabrane kartice), Task 2 |
 
 ## Ime čija se tamna vrednost razlikuje od Mintflow-ove
 

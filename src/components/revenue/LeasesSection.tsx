@@ -68,7 +68,7 @@ export default function LeasesSection({
         return (
           <div key={p.id} style={{ marginBottom: '1.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: '#DCE9F6' }}>{projectLabel(p)}</div>
+              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-1)' }}>{projectLabel(p)}</div>
               {!p.active && <span style={{ ...rs.badge, ...rs.badgeMuted }}>zatvoren</span>}
               <button style={{ ...rs.ghostBtn, marginLeft: 'auto' }} disabled={!companyId}
                 onClick={() => setDialog({ lease: null, projectId: p.id })}>+ Novi zakup</button>

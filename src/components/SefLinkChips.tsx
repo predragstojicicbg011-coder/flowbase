@@ -25,12 +25,12 @@ export default function SefLinkChips({ links }: { links: CreditSefLink[] }) {
           </button>
         )
         : <span key={l.inboxId} style={{ ...chip, cursor: 'default', opacity: 0.75 }}>{`${sefLinkLabel(l)} (PDF nije sačuvan)`}</span>)}
-      {refused && <span role="alert" style={{ fontSize: '11px', color: '#FF5B5A' }}>{refused}</span>}
+      {refused && <span role="alert" style={{ fontSize: '11px', color: 'var(--red)' }}>{refused}</span>}
     </div>
   )
 }
 
 const chip: React.CSSProperties = {
   fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: 500, padding: '3px 10px', borderRadius: '20px',
-  border: '1px solid rgba(139,139,255,0.35)', background: 'rgba(139,139,255,0.10)', color: '#A9A9FF', cursor: 'pointer',
+  border: '1px solid var(--periwinkle-a35)', background: 'var(--periwinkle-a10)', color: 'var(--periwinkle-soft)', cursor: 'pointer',
 }

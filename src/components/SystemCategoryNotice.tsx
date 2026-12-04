@@ -42,8 +42,8 @@ export default function SystemCategoryNotice({
 const s = {
   box: {
     fontFamily: 'system-ui,sans-serif', fontSize: '12.5px', lineHeight: 1.5,
-    background: '#FAEEDA', color: '#633806', border: '0.5px solid #E8C98F',
+    background: 'var(--chip-amber-bg)', color: 'var(--chip-amber-fg)', border: '0.5px solid var(--chip-amber-border)',
     borderRadius: '8px', padding: '10px 14px', margin: '0 0 12px',
   },
-  link: { color: '#633806', fontWeight: 600 },
+  link: { color: 'var(--chip-amber-fg)', fontWeight: 600 },
 }

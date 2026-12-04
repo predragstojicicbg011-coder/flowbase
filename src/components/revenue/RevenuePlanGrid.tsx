@@ -103,7 +103,7 @@ export default function RevenuePlanGrid({
   return (
     <>
       <div style={rs.filterBar}>
-        <div style={{ fontSize: '12.5px', color: '#7A9BB8' }}>
+        <div style={{ fontSize: '12.5px', color: 'var(--text-2)' }}>
           {rates
             ? <>Kurs na dan unosa: 1 EUR = {rates.eurRate.toLocaleString('sr-RS', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} RSD (NBS, {srDateShort(rates.date)}). Plan se ne preračunava kasnije.</>
             : <>Kurs na dan unosa: {rateError || 'učitava se…'}</>}
@@ -115,7 +115,7 @@ export default function RevenuePlanGrid({
         <table style={{ ...rs.table, fontSize: '12.5px' }} aria-label="Plan prihoda">
           <thead>
             <tr style={rs.thead}>
-              <th style={{ ...rs.th, position: 'sticky', left: 0, background: '#060E1A', zIndex: 1 }}>Projekat</th>
+              <th style={{ ...rs.th, position: 'sticky', left: 0, background: 'var(--page-bg)', zIndex: 1 }}>Projekat</th>
               <th style={rs.th}>Valuta</th>
               {months.map(m => <th key={m} style={rs.thNum}>{monthLabel(m)}</th>)}
             </tr>
@@ -123,7 +123,7 @@ export default function RevenuePlanGrid({
           <tbody>
             {projects.map((p, i) => (
               <tr key={p.id} style={{ ...rs.tr, ...(i % 2 ? rs.rowStripe1 : rs.rowStripe0) }}>
-                <td style={{ ...rs.td, position: 'sticky', left: 0, background: i % 2 ? '#111F30' : '#0D1B2C', zIndex: 1, minWidth: '160px' }}>
+                <td style={{ ...rs.td, position: 'sticky', left: 0, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)', zIndex: 1, minWidth: '160px' }}>
                   <div style={{ fontWeight: 500 }}>{projectLabel(p)}</div>
                   {p.kind === 'rental' && <div style={rs.subCell}>objekat u zakupu</div>}
                 </td>
@@ -144,7 +144,7 @@ export default function RevenuePlanGrid({
               </tr>
             ))}
             <tr style={{ ...rs.tr, ...rs.rowTotal }}>
-              <td style={{ ...rs.td, fontWeight: 600, position: 'sticky', left: 0, background: '#060E1A' }}>Ukupno · {currency}</td>
+              <td style={{ ...rs.td, fontWeight: 600, position: 'sticky', left: 0, background: 'var(--page-bg)' }}>Ukupno · {currency}</td>
               <td style={rs.td} />
               {months.map(m => (
                 <td key={m} style={{ ...rs.td, ...rs.num, fontWeight: 600 }}>{format(planned.byMonth[m] ?? 0, 0)}</td>
@@ -159,7 +159,7 @@ export default function RevenuePlanGrid({
         Prazno polje briše plan. Ukupno odbija ono što je u mesecu već fakturisano.
       </div>
       {planned.notes.length > 0 && (
-        <div style={{ ...rs.note, color: '#F5A623' }}>
+        <div style={{ ...rs.note, color: 'var(--amber)' }}>
           Deo plana ili zakupa nije uračunat u „Ukupno": nema iznos u {currency}, a kurs NBS za preračun nije dostupan.
         </div>
       )}
@@ -199,10 +199,10 @@ function PlanCellInput({ cell, projectName, month, busy, onCommit }: {
         style={{
           width: '92px', textAlign: 'right', fontSize: '12.5px', padding: '5px 7px', borderRadius: '6px', outline: 'none',
           fontVariantNumeric: 'tabular-nums', boxSizing: 'border-box',
-          border: `1px solid ${cell.plan ? 'rgba(0,212,126,0.35)' : rentOnly ? 'rgba(78,168,255,0.35)' : 'rgba(255,255,255,0.08)'}`,
-          background: rentOnly ? 'rgba(78,168,255,0.08)' : '#0A1525', color: '#DCE9F6',
+          border: `1px solid ${cell.plan ? 'var(--green-a35)' : rentOnly ? 'var(--blue-a35)' : 'var(--ink-a08)'}`,
+          background: rentOnly ? 'var(--blue-a08)' : 'var(--surface-deep)', color: 'var(--text-1)',
         }} />
-      <span style={{ fontSize: '10px', color: cell.plan ? '#00D47E' : '#4EA8FF', minHeight: '12px' }}>
+      <span style={{ fontSize: '10px', color: cell.plan ? 'var(--green)' : 'var(--blue)', minHeight: '12px' }}>
         {cell.plan ? `plan · ${cell.plan.currency}` : rentOnly ? 'zakup' : ''}
       </span>
     </div>

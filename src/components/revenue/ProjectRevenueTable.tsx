@@ -69,18 +69,18 @@ function Row({ r, format, striped }: { r: ProjectRevenueRow; format: Fmt; stripe
   const f = (n: number | null) => (n === null ? '—' : format(n, 0))
   return (
     <tr style={{ ...rs.tr, ...bg }}>
-      <td style={{ ...rs.td, fontWeight: total ? 600 : 500, color: muted ? '#7A9BB8' : '#DCE9F6', fontStyle: muted ? 'italic' : 'normal' }}>
+      <td style={{ ...rs.td, fontWeight: total ? 600 : 500, color: muted ? 'var(--text-2)' : 'var(--text-1)', fontStyle: muted ? 'italic' : 'normal' }}>
         {r.label}
       </td>
       <td style={{ ...rs.td, ...rs.num }}>{f(r.contractValue)}</td>
       <td style={{ ...rs.td, ...rs.num, fontWeight: 600 }}>{f(r.billed)}</td>
-      <td style={{ ...rs.td, ...rs.num, color: '#7A9BB8' }}>{pct(r.billedPct)}</td>
+      <td style={{ ...rs.td, ...rs.num, color: 'var(--text-2)' }}>{pct(r.billedPct)}</td>
       <td style={{ ...rs.td, ...rs.num }}>{f(r.remainingToBill)}</td>
       <td style={{ ...rs.td, ...rs.num }}>{muted ? '—' : f(r.advanceReceived)}</td>
       <td style={{ ...rs.td, ...rs.num }}>{muted ? '—' : f(r.advanceDeducted)}</td>
-      <td style={{ ...rs.td, ...rs.num, color: r.advanceRemaining > 0 ? '#F5A623' : undefined }}>{muted ? '—' : f(r.advanceRemaining)}</td>
-      <td style={{ ...rs.td, ...rs.num, color: '#00D47E' }}>{f(r.collected)}</td>
-      <td style={{ ...rs.td, ...rs.num, color: r.outstanding > 0 ? '#FF5B5A' : undefined }}>{f(r.outstanding)}</td>
+      <td style={{ ...rs.td, ...rs.num, color: r.advanceRemaining > 0 ? 'var(--amber)' : undefined }}>{muted ? '—' : f(r.advanceRemaining)}</td>
+      <td style={{ ...rs.td, ...rs.num, color: 'var(--green)' }}>{f(r.collected)}</td>
+      <td style={{ ...rs.td, ...rs.num, color: r.outstanding > 0 ? 'var(--red)' : undefined }}>{f(r.outstanding)}</td>
     </tr>
   )
 }

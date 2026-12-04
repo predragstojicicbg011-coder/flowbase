@@ -17,24 +17,24 @@ const CSS = `
 @keyframes nv-fade { from { opacity: 0 } to { opacity: 1 } }
 .nv-card { animation: nv-fade 0.25s ease-out }
 @media (prefers-reduced-motion: reduce) { .nv-card { animation: none } }
-.nv-card button:focus-visible { outline: 2px solid #00D47E; outline-offset: 2px }
+.nv-card button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
 `
 
 const S: Record<string, React.CSSProperties> = {
   card: {
     position: 'fixed', right: '16px', bottom: '16px', zIndex: Z, maxWidth: '320px',
-    background: '#0D1B2C', border: '1px solid rgba(0,212,126,0.35)', borderRadius: '10px',
-    boxShadow: '0 8px 24px rgba(0,0,0,0.5)', padding: '14px 40px 14px 16px',
-    fontFamily: "'Inter', system-ui, sans-serif", color: '#DCE9F6', fontSize: '13px', lineHeight: 1.45,
+    background: 'var(--surface)', border: '1px solid var(--green-a35)', borderRadius: '10px',
+    boxShadow: '0 8px 24px var(--shade-a50)', padding: '14px 40px 14px 16px',
+    fontFamily: "'Inter', system-ui, sans-serif", color: 'var(--text-1)', fontSize: '13px', lineHeight: 1.45,
   },
   text: { margin: '0 0 10px' },
   refresh: {
-    background: '#00D47E', color: '#06121F', border: 'none', borderRadius: '6px',
+    background: 'var(--green)', color: 'var(--on-accent-2)', border: 'none', borderRadius: '6px',
     padding: '6px 14px', fontSize: '13px', fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
   },
   close: {
     position: 'absolute', top: '8px', right: '8px', width: '24px', height: '24px',
-    background: 'transparent', border: 'none', borderRadius: '4px', color: '#7A9BB8',
+    background: 'transparent', border: 'none', borderRadius: '4px', color: 'var(--text-2)',
     fontSize: '14px', lineHeight: 1, cursor: 'pointer', fontFamily: 'inherit',
   },
 }

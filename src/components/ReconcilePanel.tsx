@@ -465,7 +465,7 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
     <div style={s.overlay}>
       <div style={{ ...s.panel, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', minHeight: '220px' }}>
         <div style={{ width: '52px', height: '52px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2.2"><path d="M5 13l4 4L19 7" /></svg>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2.2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>Upareno.</div>
         <div style={{ fontSize: '13px', color: DIALOG.dim, textAlign: 'center' }}>
@@ -762,7 +762,7 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
 
         {/* Footer */}
         {saveError && (
-          <div style={{ margin: '0 1.5rem 1rem', background: 'rgba(255,91,90,0.10)', border: '0.5px solid rgba(255,91,90,0.35)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: '#FF5B5A' }}>
+          <div style={{ margin: '0 1.5rem 1rem', background: 'var(--red-a10)', border: '0.5px solid var(--red-a35)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: 'var(--red)' }}>
             ⚠️ {saveError}
           </div>
         )}
@@ -791,12 +791,12 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
 }
 
 const s: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
   panel: { background: DIALOG.panel, borderRadius: '16px', width: '860px', maxWidth: '96vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
   header: { background: DIALOG.panelDeep, padding: '1rem 1.5rem', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' },
   headerTitle: { color: DIALOG.text, fontSize: '15px', fontWeight: '500', marginBottom: '3px' },
-  headerSub: { color: 'rgba(255,255,255,0.45)', fontSize: '12px', lineHeight: '1.4' },
-  closeBtn: { background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1, flexShrink: 0 },
+  headerSub: { color: 'var(--ink-a45)', fontSize: '12px', lineHeight: '1.4' },
+  closeBtn: { background: 'none', border: 'none', color: 'var(--ink-a50)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1, flexShrink: 0 },
   body: { padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 },
   footer: { padding: '1rem 1.5rem', borderTop: '0.5px solid ' + DIALOG.border, display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: DIALOG.raised },
   sourceCard: { background: DIALOG.raised, border: '0.5px solid ' + DIALOG.border, borderRadius: '10px', padding: '12px 14px', marginBottom: '12px' },
@@ -808,7 +808,7 @@ const s: Record<string, React.CSSProperties> = {
   sourceCardBook: { fontSize: '12px', color: DIALOG.accent, fontWeight: '500' },
   existingLinks: { marginTop: '10px', paddingTop: '10px', borderTop: '0.5px solid ' + DIALOG.border },
   existingLinksLabel: { fontSize: '10px', fontWeight: '500', color: DIALOG.dim, textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: '6px' },
-  existingLinkRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0', borderBottom: '0.5px solid #ececec' },
+  existingLinkRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0', borderBottom: '0.5px solid var(--neutral-150)' },
   allocBar: { display: 'flex', alignItems: 'center', background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '10px', padding: '10px 16px', marginBottom: '12px', gap: '0' },
   allocBarItem: { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', flex: 1 },
   allocBarLabel: { fontSize: '10px', color: DIALOG.faint, textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: '3px' },
@@ -830,7 +830,7 @@ const s: Record<string, React.CSSProperties> = {
   removeBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '5px 14px', border: '0.5px solid ' + DIALOG.red, borderRadius: '6px', background: 'transparent', color: DIALOG.red, cursor: 'pointer', whiteSpace: 'nowrap' as const, flexShrink: 0 },
   allocationSection: { background: DIALOG.raised, border: '0.5px solid ' + DIALOG.border, borderRadius: '10px', padding: '12px 14px' },
   allocationTitle: { fontSize: '10px', fontWeight: '500', color: DIALOG.dim, textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '0.5px solid ' + DIALOG.border },
-  allocationRow: { display: 'flex', alignItems: 'center', gap: '12px', paddingBottom: '8px', marginBottom: '8px', borderBottom: '0.5px solid #ececec' },
+  allocationRow: { display: 'flex', alignItems: 'center', gap: '12px', paddingBottom: '8px', marginBottom: '8px', borderBottom: '0.5px solid var(--neutral-150)' },
   allocInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', background: DIALOG.panel, color: DIALOG.text, outline: 'none', width: '110px', textAlign: 'right' as const },
   maxBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 8px', border: '0.5px solid ' + DIALOG.border, borderRadius: '6px', background: DIALOG.panel, color: DIALOG.dim, cursor: 'pointer' },
   btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '0.5px solid ' + DIALOG.border, background: 'transparent', color: DIALOG.dim, cursor: 'pointer' },

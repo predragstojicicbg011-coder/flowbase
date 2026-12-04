@@ -31,8 +31,8 @@ export const ADVANCE_LABEL = 'Avans'
 
 /** The badge colours for an advance row, wherever a dialog lists one. */
 export const ADVANCE_BADGE_STYLE = {
-  background: 'rgba(155,109,255,0.14)',
-  color: '#7C4DDB',
+  background: 'var(--advance-bg)',
+  color: 'var(--advance-fg)',
   fontSize: '10px',
   fontWeight: 600,
   padding: '1px 7px',

@@ -282,7 +282,7 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
               </table>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', padding: '10px 12px', borderRadius: '8px', fontSize: '14px', fontWeight: 600, color: DIALOG.text,
-                background: card.closing > 0.005 ? 'rgba(255,91,90,0.12)' : card.closing < -0.005 ? 'rgba(0,212,126,0.12)' : DIALOG.raised }}>
+                background: card.closing > 0.005 ? 'var(--red-a12)' : card.closing < -0.005 ? 'var(--green-bg)' : DIALOG.raised }}>
                 <span>{card.verdict}{to ? ` na ${dateSr(to)}` : ''}</span>
                 <span>{money(Math.abs(card.closing))}</span>
               </div>

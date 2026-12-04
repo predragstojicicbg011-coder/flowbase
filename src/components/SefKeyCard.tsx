@@ -16,14 +16,14 @@ import {
 interface CompanyLite { id: string; name: string }
 
 const card: React.CSSProperties = {
-  background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px',
-  padding: '14px 16px', marginBottom: '16px', fontSize: '13px', color: '#DCE9F6',
+  background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px',
+  padding: '14px 16px', marginBottom: '16px', fontSize: '13px', color: 'var(--text-1)',
 }
-const muted: React.CSSProperties = { color: '#7A9BB8', fontSize: '12px', lineHeight: 1.5 }
+const muted: React.CSSProperties = { color: 'var(--text-2)', fontSize: '12px', lineHeight: 1.5 }
 // Inside a function: `settingsStyles` comes from a module that imports this
 // one, so it is not there yet when this module is first evaluated.
 const ghostBtn = (): React.CSSProperties => ({
-  ...s.addBtn, background: 'transparent', color: '#00D47E', border: '1px solid rgba(0,212,126,0.4)',
+  ...s.addBtn, background: 'transparent', color: 'var(--green)', border: '1px solid var(--green-a40)',
 })
 
 export default function SefKeyCard({ canSetKey }: { canSetKey: boolean }) {
@@ -93,7 +93,7 @@ export default function SefKeyCard({ canSetKey }: { canSetKey: boolean }) {
           <span style={muted}> · fakture se vode na firmu {status.companyName}</span>
         )}
       </div>
-      {loadError && <div style={{ ...muted, color: '#FF5B5A' }}>{loadError}</div>}
+      {loadError && <div style={{ ...muted, color: 'var(--red)' }}>{loadError}</div>}
 
       <div style={{ ...muted, marginBottom: canSetKey ? '12px' : 0 }}>
         Ključ se pravi na SEF portalu <strong>ove firme</strong> (Podešavanja → API upravljanje) i važi
@@ -142,7 +142,7 @@ export default function SefKeyCard({ canSetKey }: { canSetKey: boolean }) {
       )}
 
       {notice && (
-        <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: notice.ok ? '#00D47E' : '#FF5B5A' }}>
+        <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: notice.ok ? 'var(--green)' : 'var(--red)' }}>
           {notice.text}
         </div>
       )}

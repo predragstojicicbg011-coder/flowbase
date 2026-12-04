@@ -27,8 +27,8 @@ export default function ReceivablesCards({ totals, rows, today, currency, format
   const [open, setOpen] = useState<ReceivableBucket | null>(null)
   const cards: { bucket: ReceivableBucket; value: number; color?: string }[] = [
     { bucket: 'all', value: totals.total },
-    { bucket: 'dueSoon', value: totals.dueSoon, color: totals.dueSoon > 0 ? '#F5A623' : undefined },
-    { bucket: 'overdue', value: totals.overdue, color: totals.overdue > 0 ? '#FF5B5A' : undefined },
+    { bucket: 'dueSoon', value: totals.dueSoon, color: totals.dueSoon > 0 ? 'var(--amber)' : undefined },
+    { bucket: 'overdue', value: totals.overdue, color: totals.overdue > 0 ? 'var(--red)' : undefined },
   ]
   const listed = open ? receivablesIn(rows, open, today) : []
   const pa = totals.proformasAwaiting
@@ -40,7 +40,7 @@ export default function ReceivablesCards({ totals, rows, today, currency, format
           <button key={c.bucket} type="button" aria-pressed={open === c.bucket}
             onClick={() => setOpen(open === c.bucket ? null : c.bucket)}
             style={{ ...rs.summaryCard, textAlign: 'left', cursor: 'pointer', font: 'inherit',
-              ...(open === c.bucket ? { borderColor: 'rgba(78,168,255,0.5)' } : {}) }}>
+              ...(open === c.bucket ? { borderColor: 'var(--blue-line-a50)' } : {}) }}>
             <div style={rs.summaryLabel}>{BUCKET_TITLE[c.bucket]}</div>
             <div style={{ ...rs.summaryVal, ...(c.color ? { color: c.color } : {}) }}>{format(c.value, 0)}</div>
             <div style={rs.summarySub}>{invoiceCount(totals.counts[c.bucket])}</div>

@@ -3,13 +3,13 @@ import React from 'react'
 type Color = 'green' | 'red' | 'amber' | 'blue' | 'purple' | 'pink' | 'neutral'
 
 const palette: Record<Color, [string, string]> = {
-  green:   ['#00D47E', 'rgba(0,212,126,0.12)'],
-  red:     ['#FF5B5A', 'rgba(255,91,90,0.12)'],
-  amber:   ['#F5A623', 'rgba(245,166,35,0.12)'],
-  blue:    ['#4EA8FF', 'rgba(78,168,255,0.12)'],
-  purple:  ['#A78BFA', 'rgba(167,139,250,0.12)'],
-  pink:    ['#F472B6', 'rgba(244,114,182,0.12)'],
-  neutral: ['rgba(255,255,255,0.45)', 'rgba(255,255,255,0.06)'],
+  green:   ['var(--pill-green-fg)', 'var(--pill-green-bg)'],
+  red:     ['var(--pill-red-fg)', 'var(--pill-red-bg)'],
+  amber:   ['var(--pill-amber-fg)', 'var(--pill-amber-bg)'],
+  blue:    ['var(--pill-blue-fg)', 'var(--pill-blue-bg)'],
+  purple:  ['var(--pill-purple-fg)', 'var(--pill-purple-bg)'],
+  pink:    ['var(--pill-pink-fg)', 'var(--pill-pink-bg)'],
+  neutral: ['var(--pill-neutral-fg)', 'var(--pill-neutral-bg)'],
 }
 
 export function Pill({ children, color = 'blue', size = 'sm' }: {

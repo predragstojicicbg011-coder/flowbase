@@ -1379,7 +1379,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     <div style={s.overlay}>
       <div style={{ ...s.dialog, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1rem', minHeight: '220px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{invoice ? 'Faktura je izmenjena.' : 'Faktura je proknjižena.'}</div>
         <div style={{ fontSize: '13px', color: DIALOG.dim }}>{linkedTxId ? 'Uparena — P&L je usklađen sa direktnom transakcijom.' : 'Uspešno sačuvano u P&L.'}</div>
@@ -1625,7 +1625,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
               onChange={e => { setDocType(e.target.value as DocumentType); setDocTypeChosen(true); touch('amount') }}>
               {DOCUMENT_TYPES.map(t => <option key={t} value={t}>{DOCUMENT_TYPE_LABEL[t]}</option>)}
             </select>
-            <div style={{ ...s.invBadge, ...(linkedTxId ? { background: 'rgba(12,68,124,0.2)', color: DIALOG.blue, borderColor: 'rgba(12,68,124,0.3)' } : {}) }}>
+            <div style={{ ...s.invBadge, ...(linkedTxId ? { background: 'var(--chip-blue-fg-a20)', color: DIALOG.blue, borderColor: 'var(--chip-blue-fg-a30)' } : {}) }}>
               {linkedTxId ? '🔗 Uparena' : noPl ? 'Bez P&L' : 'Utiče na P&L'}
             </div>
             <span style={s.logoText}>{brand.appName}</span>
@@ -2052,7 +2052,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                       onChange={e => { setEurRate(e.target.value); touch('exRate') }} onBlur={() => touch('exRate')}
                       placeholder="RSD za 1 EUR" aria-label="RSD za 1 EUR" />
                   )}
-                  {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? '#FF5B5A' : DIALOG.accent, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
+                  {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? 'var(--red)' : DIALOG.accent, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
                   {fieldErr('exRate') && <span style={s.errorMsg}>{fieldErr('exRate')}</span>}
                 </div>
               </div>
@@ -2117,7 +2117,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                       <div style={{ marginBottom: '12px', position: 'relative' as const }}>
                         <div style={{ position: 'relative' as const }}>
                           <input
-                            style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 28px 8px 10px', border: `1px solid ${qfOpen ? DIALOG.accent : 'rgba(29,158,117,0.3)'}`, borderRadius: '8px', background: 'rgba(29,158,117,0.05)', color: DIALOG.accent, outline: 'none' }}
+                            style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 28px 8px 10px', border: `1px solid ${qfOpen ? DIALOG.accent : 'var(--entity-constel-a30)'}`, borderRadius: '8px', background: 'var(--entity-constel-a05)', color: DIALOG.accent, outline: 'none' }}
                             value={qfSearch}
                             onChange={e => setQfSearch(e.target.value)}
                             onFocus={() => setQfOpen(true)}
@@ -2130,7 +2130,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                           </span>
                         </div>
                         {qfOpen && (
-                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 200, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+                          <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 200, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px var(--shade-a12)' }}>
                             {(() => {
                               const filtered = quickFillScripts.filter(sc =>
                                 !qfSearch ||
@@ -2404,7 +2404,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
               <div style={{ fontWeight: '500' }}>Brisanje fakture {delPreview.invoice_number || ''}</div>
               {deleteConsequences(delPreview).map((line, i) => <div key={i} style={{ marginTop: '4px' }}>{line}</div>)}
               <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
-                <button style={{ ...s.btnPrimary, background: DIALOG.red, color: '#fff' }} disabled={delBusy} onClick={confirmDelete}>
+                <button style={{ ...s.btnPrimary, background: DIALOG.red, color: 'var(--white)' }} disabled={delBusy} onClick={confirmDelete}>
                   {delBusy ? 'Brisanje…' : 'Obriši'}
                 </button>
                 <button style={s.btnGhost} disabled={delBusy} onClick={() => setDelPreview(null)}>Odustani</button>
@@ -2474,7 +2474,7 @@ const s: Record<string, React.CSSProperties> = {
 
   dialog: { background: DIALOG.panel, borderRadius: '16px', width: '800px', maxWidth: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
 
-  invBadge: { fontSize: '10px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px', background: 'rgba(29,158,117,0.2)', color: DIALOG.accent, border: '0.5px solid rgba(29,158,117,0.3)' },
+  invBadge: { fontSize: '10px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px', background: 'var(--entity-constel-a20)', color: DIALOG.accent, border: '0.5px solid var(--entity-constel-a30)' },
   stepsBar: { display: 'flex', alignItems: 'center', padding: '0.75rem 1.5rem', borderBottom: '0.5px solid ' + DIALOG.border, gap: 0, overflowX: 'auto' },
   stepItem: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '4px 8px', borderRadius: '8px', whiteSpace: 'nowrap' as const },
   stepNum: { width: '22px', height: '22px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '500', background: DIALOG.raised, color: DIALOG.dim, border: '0.5px solid ' + DIALOG.border, flexShrink: 0 },
@@ -2514,7 +2514,7 @@ const s: Record<string, React.CSSProperties> = {
   inputError: { border: '1.5px solid ' + DIALOG.red, background: DIALOG.redFill },
   errorMsg: { fontSize: '11px', color: DIALOG.red, marginTop: '2px' },
   textarea: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', background: DIALOG.panel, color: DIALOG.text, outline: 'none', resize: 'vertical' as const, minHeight: '60px' },
-  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.08)', marginTop: '2px', maxHeight: '200px', overflowY: 'auto' as const },
+  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px var(--shade-a08)', marginTop: '2px', maxHeight: '200px', overflowY: 'auto' as const },
   dropdownItem: { padding: '8px 12px', fontSize: '13px', color: DIALOG.text, cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft },
   linkBtn: { background: 'none', border: 'none', color: DIALOG.accent, fontSize: '12px', cursor: 'pointer', padding: '4px 0', fontFamily: 'system-ui,sans-serif' },
   typeRow: { display: 'flex', gap: '8px' },

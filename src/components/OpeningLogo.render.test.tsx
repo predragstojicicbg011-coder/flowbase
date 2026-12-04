@@ -69,7 +69,11 @@ describe('OpeningLogo', () => {
     expect(el.style.backgroundColor).toBe('')
     const css = el.querySelector('style')!.textContent!
     expect(css).toMatch(/@supports[^{]*backdrop-filter[^{]*\{\s*\.ol-overlay\s*\{[^}]*backdrop-filter:\s*blur\(10px\)/)
-    expect(css).toMatch(/\.ol-overlay \{ background-color: var\(--page-bg/)
+    expect(css).toMatch(/\.ol-overlay \{ background-color: var\(--page-bg\) \}/)
+    // The tint and the logo's shadow are theme tokens too, not literals.
+    expect(css).toMatch(/\.ol-overlay\s*\{[^}]*background-color:\s*var\(--page-bg-a12\)/)
+    expect(css).toMatch(/drop-shadow\([^)]*var\(--shade-a35\)\)/)
+    expect(css).not.toMatch(/#[0-9A-Fa-f]{3,8}\b|rgba?\(/)
   })
 
   it('shows the logo and wordmark, hidden from assistive tech, blocking the pointer, with nothing focusable', () => {

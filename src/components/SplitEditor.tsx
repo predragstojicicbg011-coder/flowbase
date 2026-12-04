@@ -379,7 +379,7 @@ const s: Record<string, React.CSSProperties> = {
   filed: { fontSize: '10.5px', color: DIALOG.dim, marginTop: '3px', paddingLeft: '2px' },
   newScript: {
     flexShrink: 0, width: '32px', height: '34px', borderRadius: '8px', cursor: 'pointer',
-    border: `1px solid ${DIALOG.accent}55`, background: `${DIALOG.accent}1A`,
+    border: '1px solid var(--green-a333)', background: 'var(--green-a102)',
     color: DIALOG.accent, fontSize: '15px', lineHeight: 1,
     fontFamily: "'Inter', system-ui, sans-serif",
   },
@@ -394,7 +394,7 @@ const s: Record<string, React.CSSProperties> = {
   add: {
     fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', fontWeight: 600,
     padding: '6px 13px', borderRadius: '8px', cursor: 'pointer',
-    border: `1px solid ${DIALOG.accent}55`, background: `${DIALOG.accent}1A`, color: DIALOG.accent,
+    border: '1px solid var(--green-a333)', background: 'var(--green-a102)', color: DIALOG.accent,
   },
   sums: {
     marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px',

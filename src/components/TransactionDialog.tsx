@@ -2156,7 +2156,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     <div style={s.overlay}>
       <div style={{ ...s.dialog, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '1rem', minHeight: '220px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={DIALOG.accent} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{movedTo ? 'Transakcija je premeštena.' : transaction ? 'Transakcija je izmenjena.' : 'Transakcija je proknjižena.'}</div>
         {settlementWarning && (
@@ -2325,8 +2325,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             {txType === 'direct' && <div style={s.plBadge}>Utiče na P&L</div>}
             {txType === 'invoice_payment' && <div style={s.cashBadge}>Samo novčani tok</div>}
             {advance && <span style={{ ...ADVANCE_BADGE_STYLE, marginLeft: '6px' }}>{ADVANCE_LABEL}</span>}
-            {txType === 'passthrough' && <div style={{ ...s.cashBadge, background: 'rgba(230,180,50,0.2)', color: DIALOG.amber, border: '0.5px solid rgba(230,180,50,0.3)' }}>Prolazna stavka</div>}
-            {txType === 'credit_payment' && <div style={{ ...s.cashBadge, background: 'rgba(78,168,255,0.2)', color: '#4EA8FF', border: '0.5px solid rgba(78,168,255,0.3)' }}>Otplata kredita</div>}
+            {txType === 'passthrough' && <div style={{ ...s.cashBadge, background: 'var(--yellow-a20)', color: DIALOG.amber, border: '0.5px solid var(--yellow-a30)' }}>Prolazna stavka</div>}
+            {txType === 'credit_payment' && <div style={{ ...s.cashBadge, background: 'var(--blue-a20)', color: 'var(--blue)', border: '0.5px solid var(--blue-a30)' }}>Otplata kredita</div>}
             <span style={s.logoText}>{brand.appName}</span>
             <button style={s.closeBtn} onClick={onClose}>×</button>
           </div>
@@ -2529,7 +2529,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                       onChange={e => { setEurRate(e.target.value); touch('exRate') }} onBlur={() => touch('exRate')}
                       placeholder="RSD za 1 EUR" aria-label="RSD za 1 EUR" />
                   )}
-                  {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? '#FF5B5A' : DIALOG.accent, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
+                  {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? 'var(--red)' : DIALOG.accent, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}
                   {fieldErr('exRate') && <span style={s.errorMsg}>{fieldErr('exRate')}</span>}
                 </div>
               </div>
@@ -2585,7 +2585,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     <div style={s.typeCardTitle}>Prolazna stavka</div>
                     <div style={s.typeCardSub}>Novac u prolazu — bez uticaja na P&L. Uparene UPLATA i ISPLATA.</div>
                   </div>
-                  <div style={{ ...s.typeCard, ...(txType === 'credit_payment' ? { border: '2px solid #4EA8FF', background: DIALOG.blueFill } : {}) }} onClick={() => { setTxType('credit_payment'); setIsRefund(false); resetCredit(); setCreditLeg('installment') }}>
+                  <div style={{ ...s.typeCard, ...(txType === 'credit_payment' ? { border: '2px solid var(--blue)', background: DIALOG.blueFill } : {}) }} onClick={() => { setTxType('credit_payment'); setIsRefund(false); resetCredit(); setCreditLeg('installment') }}>
                     <div style={{ fontSize: '24px', marginBottom: '6px' }}>🏦</div>
                     <div style={s.typeCardTitle}>Otplata kredita</div>
                     <div style={s.typeCardSub}>Zatvara rate kredita. Označava ih kao plaćene u Kreditima.</div>
@@ -2963,7 +2963,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                           <div style={{ marginBottom: '12px', position: 'relative' as const }}>
                             <div style={{ position: 'relative' as const }}>
                               <input
-                                style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 28px 8px 10px', border: `1px solid ${qfOpen ? DIALOG.accent : 'rgba(29,158,117,0.3)'}`, borderRadius: '8px', background: 'rgba(29,158,117,0.05)', color: DIALOG.accent, outline: 'none' }}
+                                style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 28px 8px 10px', border: `1px solid ${qfOpen ? DIALOG.accent : 'var(--entity-constel-a30)'}`, borderRadius: '8px', background: 'var(--entity-constel-a05)', color: DIALOG.accent, outline: 'none' }}
                                 value={qfSearch}
                                 onChange={e => setQfSearch(e.target.value)}
                                 onFocus={() => setQfOpen(true)}
@@ -2976,7 +2976,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                               </span>
                             </div>
                             {qfOpen && (
-                              <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 200, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px rgba(0,0,0,0.12)' }}>
+                              <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.accent, borderRadius: '8px', zIndex: 200, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px var(--shade-a12)' }}>
                                 {(() => {
                                   const filtered = quickFillScripts.filter(sc =>
                                     !qfSearch ||
@@ -3306,7 +3306,7 @@ const s: Record<string, React.CSSProperties> = {
   inputError: { border: '1.5px solid ' + DIALOG.red, background: DIALOG.redFill },
   errorMsg: { fontSize: '11px', color: DIALOG.red, marginTop: '2px' },
   textarea: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', background: DIALOG.panel, color: DIALOG.text, outline: 'none', resize: 'vertical' as const, minHeight: '60px' },
-  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px rgba(0,0,0,0.08)', marginTop: '2px' },
+  dropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '8px', zIndex: 100, boxShadow: '0 4px 12px var(--shade-a08)', marginTop: '2px' },
   dropdownItem: { padding: '8px 12px', fontSize: '13px', color: DIALOG.text, cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft },
   linkBtn: { background: 'none', border: 'none', color: DIALOG.accent, fontSize: '12px', cursor: 'pointer', padding: '4px 0', fontFamily: 'system-ui,sans-serif' },
   typeGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' },

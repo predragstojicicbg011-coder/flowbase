@@ -137,7 +137,7 @@ const s: Record<string, React.CSSProperties> = {
   dialog: {
     background: DIALOG.panel, border: '0.5px solid ' + DIALOG.border, borderRadius: '14px',
     width: '470px', maxWidth: '92vw', maxHeight: '88vh', overflow: 'auto',
-    boxShadow: '0 24px 64px rgba(0,0,0,0.55)',
+    boxShadow: '0 24px 64px var(--shade-a55)',
   },
   lbl: {
     fontSize: '10px', fontWeight: 500, color: DIALOG.faint, marginBottom: '5px',
@@ -154,6 +154,6 @@ const s: Record<string, React.CSSProperties> = {
   },
   save: {
     fontSize: '12px', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-    border: 'none', background: DIALOG.accent, color: '#060E1A', fontWeight: 600,
+    border: 'none', background: DIALOG.accent, color: 'var(--on-accent)', fontWeight: 600,
   },
 }

@@ -383,7 +383,7 @@ const s: Record<string, React.CSSProperties> = {
     position: 'fixed', zIndex: 2000,
     width: 'max-content', maxWidth: `${PANEL_MAX_WIDTH}px`,
     background: DIALOG.panel, border: `1px solid ${DIALOG.border}`,
-    borderRadius: '8px', boxShadow: '0 12px 32px rgba(0,0,0,0.45)', overflow: 'hidden',
+    borderRadius: '8px', boxShadow: '0 12px 32px var(--shade-a45)', overflow: 'hidden',
     display: 'flex', flexDirection: 'column',
   },
   searchWrap: { padding: '8px', borderBottom: `1px solid ${DIALOG.borderSoft}` },
@@ -403,7 +403,7 @@ const s: Record<string, React.CSSProperties> = {
     whiteSpace: 'normal', overflowWrap: 'anywhere',
   },
   pinned: { color: DIALOG.dim, borderBottom: `1px solid ${DIALOG.border}` },
-  itemActive: { background: 'rgba(255,255,255,0.06)' },
+  itemActive: { background: 'var(--ink-a06)' },
   itemSelected: { color: DIALOG.accent },
   empty: { padding: '9px 10px', fontSize: '12px', color: DIALOG.faint },
 }

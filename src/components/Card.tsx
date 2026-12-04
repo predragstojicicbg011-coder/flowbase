@@ -13,10 +13,10 @@ export function Card({ children, style = {}, hoverable = false, onClick }: {
       onMouseLeave={() => setH(false)}
       onClick={onClick}
       style={{
-        background: '#0D1B2C',
+        background: 'var(--surface)',
         borderRadius: 12,
-        border: `1px solid ${h ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.075)'}`,
-        boxShadow: h ? '0 8px 28px rgba(0,0,0,0.45)' : '0 2px 12px rgba(0,0,0,0.25)',
+        border: `1px solid ${h ? 'var(--border-strong)' : 'var(--border)'}`,
+        boxShadow: h ? '0 8px 28px var(--shade-a45)' : '0 2px 12px var(--shade-a25)',
         transition: 'all 0.18s',
         cursor: onClick ? 'pointer' : 'default',
         ...style,

@@ -280,10 +280,14 @@ describe('a period that holds a refund', () => {
   it('paints a negative heatmap cell as nothing, the same as an empty one', () => {
     const { container } = render(deckFor('pl', REFUNDED, []))
     fireEvent.click(screen.getByText('Sve stavke'))
-    const fill = (name: string) => screen.getByTestId(name).getAttribute('fill')
+    // The cell's colour is a theme token in `style` (var() does not paint in
+    // a fill attribute). Each read must find one: '' against '' proves nothing.
+    const fill = (name: string) => (screen.getByTestId(name) as unknown as SVGElement).style.fill
     const refundMonth = fill('heat-cell-Ads-2026-08')
     const emptyMonth = fill('heat-cell-Software-2026-07')
     const boughtMonth = fill('heat-cell-Ads-2026-07')
+    for (const f of [refundMonth, emptyMonth, boughtMonth]) expect(f).toMatch(/^var\(--/)
+    expect(emptyMonth).toBe('var(--ink-a035)')
     expect(refundMonth).toBe(emptyMonth)
     expect(boughtMonth).not.toBe(emptyMonth)
     expectSaneGeometry(container)

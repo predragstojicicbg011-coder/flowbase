@@ -99,7 +99,7 @@ export default function DocumentViewerDialog({ invoiceId, documents, title, onCl
           {error && <div role="alert" style={{ color: DIALOG.red, fontSize: '13px' }}>{error}</div>}
           {!error && docs && docs.length === 0 && <div style={{ color: DIALOG.dim, fontSize: '13px' }}>Za ovaj račun nema sačuvanog PDF-a.</div>}
           {!error && (!docs || (docs.length > 0 && !url)) && <div style={{ color: DIALOG.dim, fontSize: '13px' }}>Učitavanje…</div>}
-          {!error && url && <iframe title="PDF dokument" src={url} style={{ width: '100%', height: '100%', border: 0, background: '#fff' }} />}
+          {!error && url && <iframe title="PDF dokument" src={url} style={{ width: '100%', height: '100%', border: 0, background: 'var(--white)' }} />}
         </div>
       </div>
     </div>

@@ -28,8 +28,8 @@ function Sparkline({ data, color, w = 95, h = 36 }: {
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ flexShrink: 0 }}>
       <defs>
         <linearGradient id={gId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.25"/>
-          <stop offset="100%" stopColor={color} stopOpacity="0.02"/>
+          <stop offset="0%" style={{ stopColor: color }} stopOpacity="0.25"/>
+          <stop offset="100%" style={{ stopColor: color }} stopOpacity="0.02"/>
         </linearGradient>
       </defs>
       <path d={area} fill={`url(#${gId})`} className="mf-fade"/>
@@ -37,9 +37,9 @@ function Sparkline({ data, color, w = 95, h = 36 }: {
           the element rather than guessed: a dash shorter than the line leaves
           a gap that never closes. */}
       <polyline ref={lineRef} className="mf-draw" points={line} fill="none"
-        stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-      <circle cx={lx} cy={ly} r="2.8" fill={color} className="mf-fade"
-        style={{ animationDelay: '820ms' }}/>
+        style={{ stroke: color }} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+      <circle cx={lx} cy={ly} r="2.8" className="mf-fade"
+        style={{ fill: color, animationDelay: '820ms' }}/>
     </svg>
   )
 }
@@ -83,39 +83,39 @@ export default function MetricCard({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
-        background: '#0D1B2C',
+        background: 'var(--surface)',
         borderRadius: '10px',
         padding: '1rem 1.1rem 0.9rem',
-        border: '1px solid rgba(255,255,255,0.075)',
+        border: '1px solid var(--border)',
         borderTop: `2.5px solid ${color}`,
-        boxShadow: hovered ? '0 8px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.10)' : '0 4px 20px rgba(0,0,0,0.4)',
+        boxShadow: hovered ? '0 8px 32px var(--shade-a50), 0 0 0 1px var(--ink-a10)' : 'var(--card-shadow)',
         transform: hovered ? 'translateY(-2px)' : 'none',
         transition: 'transform 0.15s ease, box-shadow 0.15s ease',
         cursor: 'default',
       }}
     >
       {/* Label */}
-      <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
+      <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
         {label}
       </div>
 
       {/* Number + Sparkline */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ fontFamily: "'DM Mono', 'Fira Mono', monospace", fontSize: '27px', fontWeight: '400', lineHeight: 1, color: '#DCE9F6', marginBottom: '6px', letterSpacing: '-0.02em' }}>
+          <div style={{ fontFamily: "'DM Mono', 'Fira Mono', monospace", fontSize: '27px', fontWeight: '400', lineHeight: 1, color: 'var(--text-1)', marginBottom: '6px', letterSpacing: '-0.02em' }}>
             {amount !== undefined && format ? format(counted) : value}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             {trendPct !== undefined && (
               <span style={{
                 fontSize: '10px', fontWeight: '600', padding: '2px 7px', borderRadius: '20px',
-                background: trendUp ? '#E1F5EE' : '#FCEBEB',
-                color: trendUp ? '#0B5E49' : '#A32D2D',
+                background: trendUp ? 'var(--chip-green-bg)' : 'var(--chip-red-bg)',
+                color: trendUp ? 'var(--chip-green-fg-3)' : 'var(--chip-red-fg)',
               }}>
                 {trendUp ? '↑' : '↓'} {Math.abs(trendPct)}%
               </span>
             )}
-            <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.30)' }}>{sub}</span>
+            <span style={{ fontSize: '10px', color: 'var(--text-3)' }}>{sub}</span>
           </div>
         </div>
         <Sparkline data={sparklineData} color={color}/>
@@ -123,7 +123,7 @@ export default function MetricCard({
       {notes && notes.length > 0 && (
         <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
           {notes.map(n => (
-            <div key={n} style={{ fontSize: '10.5px', lineHeight: 1.4, color: 'rgba(255,255,255,0.42)', fontVariantNumeric: 'tabular-nums' }}>{n}</div>
+            <div key={n} style={{ fontSize: '10.5px', lineHeight: 1.4, color: 'var(--ink-a42)', fontVariantNumeric: 'tabular-nums' }}>{n}</div>
           ))}
         </div>
       )}

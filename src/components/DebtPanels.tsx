@@ -278,8 +278,8 @@ function DueChart({ rows, w, onTip }: {
     <svg width="100%" height={H} style={{ display: 'block' }}>
       {ticks.map(t => (
         <g key={t}>
-          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth="1" />
-          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>
+          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>
             {axis(t)}
           </text>
         </g>
@@ -318,7 +318,7 @@ function DueChart({ rows, w, onTip }: {
                 height={Math.max(yPrincipal - yTop - 1.5, 1)} rx="2.5" fill={INTEREST} opacity="0.92" />
             )}
             {i % every === 0 && (
-              <text x={cx(i)} y={H - 14} textAnchor="middle" fontSize="10" fill={C.dim}>
+              <text x={cx(i)} y={H - 14} textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>
                 {monthLabel(r.month, crossesYear)}
               </text>
             )}
@@ -365,8 +365,8 @@ function BalanceChart({ points, w, onTip }: {
     <svg width="100%" height={H} style={{ display: 'block' }}>
       {ticks.map(t => (
         <g key={t}>
-          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth="1" />
-          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" fill={C.faint}>
+          <line x1={PAD.l} x2={w - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: C.grid }} strokeWidth="1" />
+          <text x={PAD.l - 9} y={y(t) + 3.5} textAnchor="end" fontSize="10" style={{ fill: C.faint }}>
             {axis(t)}
           </text>
         </g>
@@ -398,7 +398,7 @@ function BalanceChart({ points, w, onTip }: {
               ),
             })} />
           {i % every === 0 && (
-            <text x={x(i)} y={H - 14} textAnchor="middle" fontSize="10" fill={C.dim}>
+            <text x={x(i)} y={H - 14} textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>
               {monthLabel(p.month, crossesYear)}
             </text>
           )}
@@ -453,10 +453,10 @@ function CreditsChart({ rows, w, onTip }: {
             })}>
             <rect x={PAD.l} y={PAD.t + i * ROW} width={Math.max(w - PAD.l - 4, 10)} height={ROW} fill="transparent" />
 
-            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 1} fontSize="11.5" fill={C.text}>
+            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 1} fontSize="11.5" style={{ fill: C.text }}>
               {r.name.length <= chars ? r.name : r.name.slice(0, chars - 1) + '…'}
             </text>
-            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 12} fontSize="9" fill={C.faint}>
+            <text x={PAD.l + 2} y={PAD.t + i * ROW + ROW / 2 + 12} fontSize="9" style={{ fill: C.faint }}>
               {r.kind === 'revolving' ? 'revolving' : 'anuitetni'}
             </text>
 
@@ -467,7 +467,7 @@ function CreditsChart({ rows, w, onTip }: {
             )}
 
             <text x={x0 + pw + iw2 + 8} y={yTop + BAR - 3.5} fontSize="10.5"
-              fill={C.text} fontFamily="'Inter', sans-serif" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              fontFamily="'Inter', sans-serif" style={{ fill: C.text, fontVariantNumeric: 'tabular-nums' }}>
               {money(r.total)}{r.interest === null ? ' +' : ''}
             </text>
           </g>

@@ -63,17 +63,17 @@ const CSS = `
 }
 /* The page shows through, blurred and lightly tinted. A browser without
    backdrop-filter would show it sharp, so it gets the solid page colour. */
-.ol-overlay { background-color: var(--page-bg, #060E1A) }
+.ol-overlay { background-color: var(--page-bg) }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .ol-overlay {
-    background-color: rgba(6, 14, 26, 0.12);
+    background-color: var(--page-bg-a12);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
   }
 }
 .ol-logo {
   animation: ol-in 300ms ease-out both; will-change: transform, opacity;
-  filter: drop-shadow(0 2px 14px rgba(0, 0, 0, 0.35));
+  filter: drop-shadow(0 2px 14px var(--shade-a35));
 }
 .ol-exit { animation: ol-clear 420ms cubic-bezier(0.4, 0, 0.2, 1) 180ms forwards }
 .ol-exit .ol-logo {
@@ -90,7 +90,9 @@ const S: Record<string, React.CSSProperties> = {
     display: 'flex', alignItems: 'center', justifyContent: 'center',
   },
   logo: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px' },
-  word: { ...authStyles.logoText, fontSize: '34px' },
+  // The sign-in word's look, but its colour follows the page: white on Dark,
+  // near-black on Light (the sign-in hero keeps it white as a dark island).
+  word: { ...authStyles.logoText, fontSize: '34px', color: 'var(--text-max)' },
 }
 
 function prefersReducedMotion(): boolean {

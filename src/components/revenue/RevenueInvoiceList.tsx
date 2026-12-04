@@ -144,9 +144,9 @@ export default function RevenueInvoiceList({
                       <div>{format(pickAmount(r, currency))}</div>
                       {own !== currency && <div style={rs.subCell}>{fmtMoney(Number(r.amount), own)}</div>}
                     </td>
-                    <td style={{ ...rs.td, ...rs.num, color: deducted ? '#F5A623' : '#7A9BB8' }}>{deducted ? format(deducted) : '—'}</td>
+                    <td style={{ ...rs.td, ...rs.num, color: deducted ? 'var(--amber)' : 'var(--text-2)' }}>{deducted ? format(deducted) : '—'}</td>
                     <td style={{ ...rs.td, ...rs.num }}>{format(pickAmount(r, currency, 'remaining'))}</td>
-                    <td style={{ ...rs.td, ...rs.num, color: '#00D47E' }}>{format(pickAmount(r, currency, 'paid_amount'))}</td>
+                    <td style={{ ...rs.td, ...rs.num, color: 'var(--green)' }}>{format(pickAmount(r, currency, 'paid_amount'))}</td>
                     <td style={rs.td}><span style={{ ...rs.badge, ...STATUS_STYLE[st] }}>{STATUS_LABEL[st]}</span></td>
                     <td style={rs.td}>
                       <button type="button" style={rs.ghostBtn} aria-label={`PDF fakture ${r.invoice_number || ''}`.trim()}

@@ -63,9 +63,9 @@ export default function SefSettingsTab({ canEdit, canSetKey = false, isAdministr
 
       <div style={{
         ...s.readOnlyBanner,
-        background: enabled ? 'rgba(0,212,126,0.10)' : 'rgba(255,255,255,0.04)',
-        border: `1px solid ${enabled ? 'rgba(0,212,126,0.30)' : 'rgba(255,255,255,0.12)'}`,
-        color: enabled ? '#00D47E' : '#DCE9F6',
+        background: enabled ? 'var(--green-a10)' : 'var(--ink-a04)',
+        border: `1px solid ${enabled ? 'var(--green-a30)' : 'var(--ink-a12)'}`,
+        color: enabled ? 'var(--green)' : 'var(--text-1)',
         display: 'flex', alignItems: 'center', gap: '14px',
       }}>
         <div style={{ flex: 1 }}>
@@ -73,7 +73,7 @@ export default function SefSettingsTab({ canEdit, canSetKey = false, isAdministr
             {loading ? 'Odlučivanje na SEF-u…'
               : enabled ? 'Odlučivanje na SEF-u je UKLJUČENO' : 'Odlučivanje na SEF-u je ISKLJUČENO'}
           </strong>
-          <div style={{ color: '#7A9BB8', marginTop: '3px' }}>
+          <div style={{ color: 'var(--text-2)', marginTop: '3px' }}>
             {enabled
               ? 'U SEF sandučetu, na otvorenoj fakturi, knjigovođe mogu da je prihvate ili odbiju na SEF-u. Prihvatanje je konačno; odbijena faktura može kasnije da se prihvati.'
               : 'Dugmad „Prihvati na SEF-u“ i „Odbij na SEF-u“ u SEF sandučetu su onemogućena. Ništa se ne šalje SEF-u.'}
@@ -83,9 +83,9 @@ export default function SefSettingsTab({ canEdit, canSetKey = false, isAdministr
           <button onClick={toggle} disabled={saving}
             style={{
               ...s.deleteBtn,
-              border: `1px solid ${enabled ? 'rgba(255,91,90,0.4)' : 'rgba(0,212,126,0.4)'}`,
-              background: enabled ? 'rgba(255,91,90,0.10)' : 'rgba(0,212,126,0.10)',
-              color: enabled ? '#FF5B5A' : '#00D47E',
+              border: `1px solid ${enabled ? 'var(--red-a40)' : 'var(--green-a40)'}`,
+              background: enabled ? 'var(--red-a10)' : 'var(--green-a10)',
+              color: enabled ? 'var(--red)' : 'var(--green)',
               padding: '5px 14px', fontSize: '12px',
               opacity: saving ? 0.5 : 1,
             }}>
@@ -95,7 +95,7 @@ export default function SefSettingsTab({ canEdit, canSetKey = false, isAdministr
       </div>
 
       {error && (
-        <div style={{ ...s.readOnlyBanner, background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', color: '#FF5B5A' }}>
+        <div style={{ ...s.readOnlyBanner, background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red)' }}>
           {error}
         </div>
       )}

@@ -58,10 +58,10 @@ const NAV_ITEMS: { key: Page; label: string }[] = [
 export function LogoMark({ size = 26 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 36 36" fill="none">
-      <polygon points="18,2 34,30 2,30" fill="none" stroke="#00D47E" strokeWidth="1.8"/>
-      <circle cx="18" cy="2" r="2.5" fill="#00D47E"/>
-      <circle cx="34" cy="30" r="2" fill="#5DCAA5"/>
-      <circle cx="2" cy="30" r="2" fill="#9FE1CB"/>
+      <polygon points="18,2 34,30 2,30" fill="none" style={{ stroke: 'var(--green)' }} strokeWidth="1.8"/>
+      <circle cx="18" cy="2" r="2.5" style={{ fill: 'var(--green)' }}/>
+      <circle cx="34" cy="30" r="2" style={{ fill: 'var(--mint)' }}/>
+      <circle cx="2" cy="30" r="2" style={{ fill: 'var(--logo-dot)' }}/>
     </svg>
   )
 }
@@ -72,11 +72,13 @@ export default function Sidebar() {
   const initials = user?.email?.substring(0, 2).toUpperCase() ?? 'AD'
 
   return (
-    <aside style={s.sidebar}>
+    // A dark island: the sidebar stays deep navy in Light too, so every token
+    // inside it resolves to its Dark value (src/theme.css).
+    <aside style={s.sidebar} data-theme="dark">
       <div style={s.logoRow}>
         <LogoMark size={26} />
         <span style={s.logoText}>
-          MC<span style={{ color: '#00D47E' }}>Flow</span>
+          MC<span style={{ color: 'var(--green)' }}>Flow</span>
         </span>
       </div>
 
@@ -93,21 +95,21 @@ export default function Sidebar() {
               style={{
                 ...s.navItem,
                 background: active
-                  ? isRevenue   ? 'rgba(157,151,255,0.12)'
-                  : isBudgeting ? 'rgba(230,180,50,0.12)'
-                  : isCredits   ? 'rgba(78,168,255,0.12)'
-                  : 'rgba(0,212,126,0.10)'
+                  ? isRevenue   ? 'var(--violet-a12)'
+                  : isBudgeting ? 'var(--yellow-a12)'
+                  : isCredits   ? 'var(--blue-a12)'
+                  : 'var(--nav-active-bg)'
                   : 'transparent',
-                color: active ? '#fff' : 'rgba(255,255,255,0.44)',
+                color: active ? 'var(--nav-text-active)' : 'var(--nav-text)',
               }}
             >
               <span style={{
                 color: active
-                  ? isRevenue   ? '#9D97FF'
-                  : isBudgeting ? '#E6B432'
-                  : isCredits   ? '#4EA8FF'
-                  : '#00D47E'
-                  : 'rgba(255,255,255,0.30)',
+                  ? isRevenue   ? 'var(--violet)'
+                  : isBudgeting ? 'var(--yellow)'
+                  : isCredits   ? 'var(--blue)'
+                  : 'var(--nav-icon-active)'
+                  : 'var(--nav-icon)',
                 display: 'flex'
               }}>
                 {ICONS[item.key]}
@@ -132,7 +134,7 @@ export default function Sidebar() {
           <div style={s.userRole}>Administrator</div>
         </div>
         <button style={s.signoutBtn} onClick={signOut} title="Odjava" aria-label="Odjava">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="1.5" strokeLinecap="round">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ stroke: 'var(--ink-line-a35)' }} strokeWidth="1.5" strokeLinecap="round">
             <path d="M6 8h8M11 5l3 3-3 3M10 3H3a1 1 0 00-1 1v8a1 1 0 001 1h7"/>
           </svg>
         </button>
@@ -145,8 +147,8 @@ const s: Record<string, React.CSSProperties> = {
   sidebar: {
     width: '208px',
     flexShrink: 0,
-    background: '#0A1525',
-    borderRight: '1px solid rgba(255,255,255,0.07)',
+    background: 'var(--sidebar-bg)',
+    borderRight: '1px solid var(--ink-a07)',
     display: 'flex',
     flexDirection: 'column',
     height: '100vh',
@@ -158,13 +160,13 @@ const s: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: '9px',
     padding: '20px 20px 16px',
-    borderBottom: '1px solid rgba(255,255,255,0.07)',
+    borderBottom: '1px solid var(--ink-a07)',
   },
   logoText: {
     fontFamily: "'DM Serif Display', Georgia, serif",
     fontSize: '18px',
     fontWeight: '400',
-    color: '#fff',
+    color: 'var(--text-max)',
     letterSpacing: '0.01em',
   },
   nav: {
@@ -188,39 +190,39 @@ const s: Record<string, React.CSSProperties> = {
   },
   currencyRow: {
     padding: '10px 16px',
-    borderTop: '1px solid rgba(255,255,255,0.07)',
+    borderTop: '1px solid var(--ink-a07)',
   },
   userRow: {
     display: 'flex',
     alignItems: 'center',
     gap: '10px',
     padding: '14px 16px',
-    borderTop: '1px solid rgba(255,255,255,0.07)',
+    borderTop: '1px solid var(--ink-a07)',
   },
   avatar: {
     width: '30px',
     height: '30px',
     borderRadius: '50%',
-    background: '#00D47E',
+    background: 'var(--green)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     fontSize: '11px',
     fontWeight: '600',
-    color: '#060E1A',
+    color: 'var(--on-accent)',
     flexShrink: 0,
   },
   userEmail: {
     fontSize: '11px',
     fontWeight: '500',
-    color: '#fff',
+    color: 'var(--text-max)',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
   userRole: {
     fontSize: '10px',
-    color: 'rgba(255,255,255,0.35)',
+    color: 'var(--ink-a35)',
     letterSpacing: '0.04em',
   },
   signoutBtn: {
