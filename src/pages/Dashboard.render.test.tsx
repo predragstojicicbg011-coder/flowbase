@@ -305,7 +305,7 @@ describe('the credits card', () => {
     await cardSays('Krediti u periodu', rsd(234000))
     await cardSays('Krediti u periodu', `Povučeno: ${rsd(1170000)}`)
     // March to October paid: 8.000 EUR.
-    await cardSays('Krediti u periodu', `Otplaćena glavnica (po planu otplate): ${rsd(936000)}`)
+    await cardSays('Krediti u periodu', `Otplaćena glavnica (iz kreditne evidencije): ${rsd(936000)}`)
   })
 
   it('follows the period: last month ends with October', async () => {
@@ -313,7 +313,7 @@ describe('the credits card', () => {
     ;(global as any).__db.credit_installments = instalments('2026-10-10')
     await show()
     fireEvent.click(screen.getByText('Prošli mesec'))
-    await cardSays('Krediti u periodu', `Otplaćena glavnica (po planu otplate): ${rsd(117000)}`)
+    await cardSays('Krediti u periodu', `Otplaćena glavnica (iz kreditne evidencije): ${rsd(117000)}`)
     await cardSays('Krediti u periodu', `Povučeno: ${rsd(0)}`)
     await cardSays('Krediti u periodu', rsd(234000))
   })
@@ -398,7 +398,7 @@ describe('review fixes: the credits card', () => {
       i.due_date === '2026-09-10' ? { ...i, status: 'paid', paid_date: '2026-10-03' } : i)
     await show()
     fireEvent.click(screen.getByText('Prošli mesec'))
-    await cardSays('Krediti u periodu', `Otplaćena glavnica (po planu otplate): ${rsd(117000)}`)
+    await cardSays('Krediti u periodu', `Otplaćena glavnica (iz kreditne evidencije): ${rsd(117000)}`)
   })
 
   it('says the book could not be converted instead of showing zero', async () => {

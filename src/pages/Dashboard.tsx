@@ -24,7 +24,7 @@ import {
   belgradeToday, HOME_SHORTCUTS, ledgerRange, monthsOf, shortcutOf, windowLabel, withFrom, withTo, type MonthWindow,
 } from '../services/dashboardWindow'
 
-import { homeDebt, type HomeCredit, type HomeDebt, type HomeInstalment } from '../services/homeDebt'
+import { homeDebt, type HomeCredit, type HomeDebt, type HomeInstalment, type HomeMovement } from '../services/homeDebt'
 import { getBookRates, bookAmounts, type BookRates } from '../services/bookAmounts'
 import type { RateReset } from '../services/revolvingCredit'
 
@@ -33,15 +33,16 @@ const todayISO = () => belgradeToday()
 
 /**
  * The credit book, whole: every credit, every instalment, and the benchmark
- * history of the revolving lines. No date range — a credit drawn years ago
- * still owes principal in every month of the period. A failed read throws;
- * the page says so instead of drawing a debt of zero.
+ * history and the movements of the revolving lines. No date range — a credit
+ * drawn years ago still owes principal in every month of the period. A failed
+ * read throws; the page says so instead of drawing a debt of zero.
  */
 async function fetchCreditBook(): Promise<{
   credits: HomeCredit[]; instalments: HomeInstalment[]; resets: Record<string, RateReset[]>
+  movements: HomeMovement[]
 }> {
   const { data, error } = await supabase.from('credits')
-    .select('id,company_id,name,kind,currency,principal_amount,disbursement_date,maturity_date,rate_margin,status')
+    .select('id,company_id,name,kind,currency,principal_amount,disbursement_date,maturity_date,rate_margin,status,day_count')
   if (error) throw error
   const credits = (data || []) as HomeCredit[]
   const instalments = await fetchAllPages<HomeInstalment>((from, to) =>
@@ -58,7 +59,17 @@ async function fetchCreditBook(): Promise<{
       ;(resets[r.credit_id] ||= []).push({ effective_from: r.effective_from, reference_rate: Number(r.reference_rate) })
     }
   }
-  return { credits, instalments, resets }
+  // A revolving line's balance in each month is the net of its movements on
+  // or before it; `principal_amount` is only today's. Paged, on a unique sort:
+  // PostgREST stops at 1000 rows without saying so, and the rows it drops are
+  // the newest — the balance would go wrong quietly. A failed read THROWS like
+  // the two above: an empty list would read every line off its column, as if
+  // nothing had ever been drawn or repaid.
+  const movements = revolvingIds.length === 0 ? [] : await fetchAllPages<HomeMovement>((from, to) =>
+    supabase.from('credit_movements')
+      .select('credit_id,moved_on,kind,amount').in('credit_id', revolvingIds)
+      .order('moved_on').order('id').range(from, to))
+  return { credits, instalments, resets, movements }
 }
 
 /**
@@ -655,7 +666,7 @@ export default function Dashboard() {
             sparklineData={debt && !debt.notConverted ? debt.months.map(m => m.balance) : []}
             notes={loading || !debt || !debt.hasBook || debt.notConverted ? [] : [
               `Povučeno: ${money(debt.drawn)}`,
-              `Otplaćena glavnica (po planu otplate): ${money(debt.principalRepaidInPeriod)}`,
+              `Otplaćena glavnica (iz kreditne evidencije): ${money(debt.principalRepaidInPeriod)}`,
             ]}
           />
           </Rise>
