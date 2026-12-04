@@ -323,10 +323,10 @@ describe('the credits card', () => {
     ;(global as any).__companies = {
       companies: [COMPANY, other], defaultCompany: COMPANY, showPicker: true, loading: false,
     }
-    ;(global as any).__db.credits = [loan(), loan({ id: 'k2', company_id: 'comp-2', name: 'Kredit druge firme', currency: 'RSD', principal_amount: 5000000 })]
+    ;(global as any).__db.credits = [loan(), loan({ id: 'k2', company_id: 'comp-2', name: 'Kredit druge firme', currency: 'RSD', principal_amount: 4600000 })]
     await show()
     fireEvent.click(screen.getByText('Druga Firma doo'))
-    await cardSays('Krediti u periodu', `Povučeno: ${rsd(5000000)}`)
+    await cardSays('Krediti u periodu', `Povučeno: ${rsd(4600000)}`)
   })
 
   it('says there are no credits rather than a debt of zero', async () => {

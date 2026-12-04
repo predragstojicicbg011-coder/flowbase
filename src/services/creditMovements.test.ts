@@ -49,9 +49,9 @@ describe('what a line owes on a day', () => {
   })
 
   it('reads a numeric that arrived as a string', () => {
-    const m = [draw('2026-01-01', '7900000'), repay('2026-02-01', '1050.50')]
-    expect(balanceOn(m, '2026-01-01')).toBe(7900000)
-    expect(balanceOn(m, '2026-02-01')).toBe(7898949.5)
+    const m = [draw('2026-01-01', '6400000'), repay('2026-02-01', '1050.50')]
+    expect(balanceOn(m, '2026-01-01')).toBe(6400000)
+    expect(balanceOn(m, '2026-02-01')).toBe(6398949.5)
   })
 
   it('does not let a draw read as a string be glued onto the total as text', () => {

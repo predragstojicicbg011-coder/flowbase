@@ -318,7 +318,7 @@ describe('a new revolving credit is born with its opening draw', () => {
     await saveNew()
     const draw = movementWritten()!.payload
     const bounds = { drawnOn: draw.moved_on, maturity: '2027-09-30', today: '2026-11-05' }
-    const repay = { moved_on: '2026-11-03', kind: 'repay' as const, amount: 5000000 }
+    const repay = { moved_on: '2026-11-03', kind: 'repay' as const, amount: 4600000 }
     expect(refuseMovement(repay, [draw], bounds)).toBeNull()
     expect(refuseMovement(repay, [], bounds)).toMatch(/veći je od 0,00, koliko linija duguje/)
   })
