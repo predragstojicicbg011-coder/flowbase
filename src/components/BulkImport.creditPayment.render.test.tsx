@@ -29,6 +29,8 @@ const mockState = {
   updateError: {} as Record<string, string>,
   /** `{ rpc: message }`: that function answers with that error. */
   rpcError: {} as Record<string, string>,
+  /** One insert refused by what it writes: a message, or nothing to let it through. */
+  refuseInsert: null as null | ((table: string, row: any) => string | undefined),
   seq: 0,
 }
 const mockProps: { credit: any } = { credit: null }
@@ -55,6 +57,9 @@ jest.mock('../supabase', () => {
     b.in = (col: string, v: any[]) => { ins.push([col, v]); return b }
     b.insert = (given: any) => {
       if (mockState.insertError[table]) { failed = mockState.insertError[table]; return b }
+      const refused = mockState.refuseInsert && ([] as any[]).concat(given)
+        .map(r => mockState.refuseInsert!(table, r)).find(Boolean)
+      if (refused) { failed = refused; return b }
       made = ([] as any[]).concat(given).map(r => ({ id: `${table}-${++mockState.seq}`, ...r }))
       mockState.inserted.push({ table, rows: made })
       if (table === 'credit_movements' || table === 'credit_installments') {
@@ -139,6 +144,7 @@ beforeEach(() => {
   for (const k of Object.keys(mockState.insertError)) delete mockState.insertError[k]
   for (const k of Object.keys(mockState.updateError)) delete mockState.updateError[k]
   for (const k of Object.keys(mockState.rpcError)) delete mockState.rpcError[k]
+  mockState.refuseInsert = null
   mockProps.credit = null
   // `postAccepted` stamps every row with one batch id; jsdom has no webcrypto.
   let n = 0
@@ -608,6 +614,60 @@ describe('a principal repayment on a revolving line', () => {
       expect(banner()).toContain('obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
       expect(banner()).not.toContain('Ništa nije proknjiženo')
       expect(legs()).toEqual([])
+    })
+
+    it('says the schedule must be made again when the take-back removed a movement already recorded', async () => {
+      // P5. The repayment IS recorded and its schedule rewritten; its leg is
+      // refused, the post stops, and the statement delete takes the movement
+      // back with its bank line. The schedule is priced in the application,
+      // so it does not go back with it.
+      owes('600000.00')
+      mockState.refuseInsert = (table, row) =>
+        (table === 'transactions' && row.pl_impact === true ? 'red odbijen' : undefined)
+      await importOneRow(bankRow('03.11.2026', 'debit', '500.000,00', 'Povracaj linije'))
+      await payOn('Povracaj linije', 'cr-rev')
+      await postAll(1)
+
+      expect(inserted('credit_movements')).toHaveLength(1)
+      expect(banner()).toContain('Knjiženje je prekinuto: 03.11.2026. Povracaj linije, Linija A: povraćaj glavnice JE upisan '
+        + 'na liniju, ali stavka glavnice nije mogla da se proknjiži: red odbijen.')
+      expect(banner()).toContain('Kretanje na liniji Linija A uklonjeno je sa ostatkom izvoda, ali plan otplate kamate je '
+        + 'već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, dugmetom „Napravi plan otplate“.')
+    })
+
+    it('names a half-posted row even when a finished row shares its date and description', async () => {
+      // P4. Two repayments on one day with one description: the first is
+      // finished, the second's movement is refused, and the take-back is
+      // refused too. Keyed by label, the first row's finish took the shared
+      // label out, and the row still half-posted went unnamed.
+      owes('600000.00')
+      mockState.refuseInsert = (table, row) =>
+        (table === 'credit_movements' && row.amount === 200000 ? 'veza je prekinuta' : undefined)
+      mockState.rpcError.delete_statement_cascade = 'brisanje odbijeno'
+      await importLines([
+        bankRow('03.11.2026', 'debit', '100.000,00', 'Povracaj linije'),
+        bankRow('03.11.2026', 'debit', '200.000,00', 'Povracaj linije'),
+      ])
+      for (const at of [0, 1]) {
+        fireEvent.click(screen.getAllByText(/Povracaj linije/)[at])
+        // eslint-disable-next-line no-await-in-loop
+        await waitFor(() => expect(typeSelect()).toBeTruthy())
+        fireEvent.change(typeSelect(), { target: { value: 'credit_payment' } })
+        // eslint-disable-next-line no-await-in-loop
+        await waitFor(() => expect(mockProps.credit).not.toBeNull())
+        // eslint-disable-next-line no-await-in-loop
+        await act(async () => { await mockProps.credit.onCreditChange('cr-rev') })
+        // eslint-disable-next-line no-await-in-loop
+        await waitFor(() => expect(mockProps.credit.selectedCreditId).toBe('cr-rev'))
+        fireEvent.click(screen.getAllByText(/Povracaj linije/)[at])
+        mockProps.credit = null
+      }
+      await postAll(2)
+
+      expect(inserted('credit_movements').map(m => m.amount)).toEqual([100000])
+      expect(legs()).toHaveLength(1)
+      expect(banner()).toContain('Već upisano nije moglo da se ukloni: brisanje odbijeno.')
+      expect(banner()).toContain('03.11.2026. Povracaj linije: stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije')
     })
   })
 })

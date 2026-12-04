@@ -1994,8 +1994,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
      * principal leg, the instalments it settles) is not yet. A stop whose
      * take-back fails must not leave the owner to "post again": that line
      * would be recognised and skipped, and what it carries never written.
+     *
+     * Keyed by the row itself, as `movementJobs` is, and named by its label
+     * (P4): two rows of one date and one description are two rows, and the
+     * first to finish must not take the other's name out of the sentence.
      */
-    const halfPosted = new Set<string>()
+    const halfPosted = new Map<ImportRow, string>()
 
     // ── The statement's lines, before any booking ─────────────────────────
     //
@@ -2318,11 +2322,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         const thisRow = row
         const txId: string | null = newTx?.id ?? null
         const label = rowLabel(row)
-        halfPosted.add(label)
+        halfPosted.set(row, label)
         if (moved.kind === 'draw') {
           movementJobs.set(row, async () => {
             await moveLine(thisRow, moved, txId)
-            halfPosted.delete(label)
+            halfPosted.delete(row)
           })
         } else {
           const line = fresh[moved.credit_id]
@@ -2355,7 +2359,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             // No instalment is settled, and the line is NOT closed: a
             // revolving facility repaid to nothing is still a line that may be
             // drawn on again (`closeCreditIfSettled` would leave it open).
-            halfPosted.delete(label)
+            halfPosted.delete(row)
           })
         }
         done++; setProgress(Math.round((done / accepted.length) * 100)); continue
@@ -2370,7 +2374,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         const legs = creditLegBooker(credit?.currency, rowBook, creditName)
         // The bank line is in; the instalments it settles are not yet.
         const label = rowLabel(row)
-        halfPosted.add(label)
+        halfPosted.set(row, label)
 
         // Ukupan plaćeni iznos u EUR — amount_eur reda (tačno `amount` za EUR red)
         // (amount_rsd za RSD kredit, amount_eur za EUR kredit)
@@ -2478,7 +2482,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             notesToActOn.push(`${label}, ${creditName}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${withoutStop(closeErr.message)}.`)
           }
         }
-        halfPosted.delete(label)
+        halfPosted.delete(row)
         done++; setProgress(Math.round((done / accepted.length) * 100)); continue
       }
 
@@ -2757,7 +2761,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             + 'dugmetom „Napravi plan otplate“.'
           : '')
         + (halfPosted.size > 0 && problems.length > 0
-          ? ` ${Array.from(halfPosted).join('; ')}: ${halfPosted.size === 1
+          ? ` ${Array.from(halfPosted.values()).join('; ')}: ${halfPosted.size === 1
             ? 'stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije — ponovni uvoz istog fajla '
               + 'bi tu stavku prepoznao kao već uvezenu i preskočio je, pa je nikad ne bi završio.'
             : 'stavke izvoda JESU proknjižene, ali ono što upisuju na kreditu nije — ponovni uvoz istog fajla '
