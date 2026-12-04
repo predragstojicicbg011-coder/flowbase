@@ -25,6 +25,7 @@ import SetPassword from './pages/SetPassword'
 import LinkProblem, { LinkUnchecked } from './pages/LinkProblem'
 import AuthFrame, { authStyles } from './components/AuthFrame'
 import Sidebar from './components/Sidebar'
+import NewVersionNotice from './components/NewVersionNotice'
 import { cleanAddress, reloadPage } from './arrival'
 import { requestSignInFocus } from './signInFocus'
 
@@ -159,6 +160,8 @@ function App() {
   // servera — refresh i deep link nikad ne daju 404, i na statickom hostingu.
   // The router sits inside ArrivalGate: see there why.
   return (
+    <>
+      <NewVersionNotice />
     <AuthProvider>
       <ArrivalGate>
         <HashRouter>
@@ -176,6 +179,7 @@ function App() {
         </HashRouter>
       </ArrivalGate>
     </AuthProvider>
+    </>
   )
 }
 
