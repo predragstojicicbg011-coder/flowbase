@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
+import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 
 export interface CreditOption {
   id: string
@@ -100,13 +101,8 @@ export async function closeCreditInstallments(
     .from('credit_installments')
     .update({ status: 'paid', paid_date: txDate, transaction_id: txId, updated_at: new Date().toISOString() })
     .in('id', selectedInstallmentIds)
-  if (selectedCreditId) {
-    const { data: remaining } = await supabase
-      .from('credit_installments').select('id')
-      .eq('credit_id', selectedCreditId).eq('status', 'outstanding')
-    if (remaining && remaining.length === 0)
-      await supabase.from('credits')
-        .update({ status: 'closed', updated_at: new Date().toISOString() })
-        .eq('id', selectedCreditId)
-  }
+  // Same check, same silence about a failure to close, through the one rule:
+  // `closeCreditIfSettled` leaves a revolving line open when its last interest
+  // instalment is paid, which the copy that was here did not (Mintflow 851caef).
+  await closeCreditIfSettled(selectedCreditId)
 }

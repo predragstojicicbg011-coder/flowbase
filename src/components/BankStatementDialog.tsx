@@ -18,7 +18,7 @@ import { DIALOG, chrome } from './dialogTheme'
 import IconPicker from './IconPicker'
 import SearchableSelect from './SearchableSelect'
 import PartnerDialog from './PartnerDialog'
-import { REVENUE_STREAMS } from '../services/revenueStreams'
+import { REVENUE_STREAM, REVENUE_STREAMS } from '../services/revenueStreams'
 import {
   claimNotice, freeForRow, isHiddenForRow, type ClaimRow, type OpenInvoice,
 } from '../services/invoiceClaims'
@@ -39,7 +39,13 @@ import { creditLegsFrom, creditNote, allocatePayment, type CreditLegs } from '..
 import { CREDIT_ROLES } from '../services/systemCategories'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import SystemCategoryNotice from './SystemCategoryNotice'
-import { creditLegBooker, checkCreditCurrency } from '../services/creditPayment'
+import { creditLegBooker, checkCreditCurrency, payableInCreditCurrency } from '../services/creditPayment'
+import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
+import {
+  refuseMovement, identicalMovements, revolvingLineLabel, type CreditMovement,
+} from '../services/creditMovements'
+import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
+import { fmtDate } from './RevolvingCredits'
 import {
   txToSeed, passthroughToSeed, allowedTypes, statementSpan, statementLabel, statementLines,
   editedStatementName, editedStatementNote,
@@ -202,6 +208,25 @@ interface StatementRow {
   note: string
   selected_credit_id: string
   selected_installment_ids: string[]
+  /**
+   * What a payment against a REVOLVING line is paying.
+   *
+   * `installment` is the schedule — the only thing an annuity has, and the
+   * interest row of a revolving line. `principal` is a repayment on the
+   * facility itself, which has no scheduled row to tick: the whole bank line
+   * becomes one `repay` movement and one principal expense leg. The field is
+   * only ever read for a `credit_payment` row whose credit is revolving.
+   */
+  credit_leg: 'installment' | 'principal'
+  /**
+   * The revolving line this INFLOW was drawn on, if it was.
+   *
+   * A drawdown arrives as revenue on the loan stream ('Krediti') and stays
+   * that way: the home page draws its "drawn" bars from the ledger and its
+   * balance from the movements. This records the movement BESIDE the revenue
+   * row, never instead of it.
+   */
+  drawdown_credit_id: string
   /** An advance received (avans): kept only while the row is a direct revenue receipt. */
   is_advance: boolean
 }
@@ -242,6 +267,8 @@ function makeRow(defaultCurrency = 'RSD', date = ''): StatementRow {
     note: '',
     selected_credit_id: '',
     selected_installment_ids: [],
+    credit_leg: 'installment',
+    drawdown_credit_id: '',
     is_advance: false,
   }
 }
@@ -318,6 +345,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   const [expandedRow, setExpandedRow] = useState<string | null>(null)
   const [posting, setPosting] = useState(false)
   const [credits, setCredits] = useState<any[]>([])
+  /** Each revolving line's movements, by credit id, for the "raspoloživo" in a label. */
+  const [lineMovements, setLineMovements] = useState<Record<string, CreditMovement[]>>({})
+  /**
+   * The planned movements the owner has already been told duplicate one on
+   * file. Pressing Proknjiži again with the same plan is his answer.
+   */
+  const acknowledgedDuplicates = React.useRef('')
   const [rowInstallments, setRowInstallments] = useState<Record<string, any[]>>({})
 
   // ── Quick Fill Scripts ────────────────────────────────────────────────────
@@ -450,8 +484,22 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    * What the finished screen says: bookings written, rows skipped as already
    * booked, the statement record refused (its message), or that the post
    * wrote nothing at all and so recorded nothing.
+   *
+   * Two more, from the revolving port (Mintflow ac263ba, 02794ee):
+   *
+   *   `afterward` is what the post left the owner to act on — a movement that
+   *   left a stale interest schedule standing, a month kept at its old price,
+   *   a credit payment that settled nothing. It keeps this screen open until
+   *   he closes it: a screen that shuts itself is a screen nobody read. The
+   *   Proknjiži button is gone with the grid, so nothing can be posted twice.
+   *
+   *   `wrote` is how many instalment rows the movements wrote into their
+   *   schedules. A count asks nothing of anybody, so it rides the screen that
+   *   closes by itself.
    */
-  const [done, setDone] = useState<{ booked: number; skipped: number; refusal: string; note: string }>({ booked: 0, skipped: 0, refusal: '', note: '' })
+  const [done, setDone] = useState<{
+    booked: number; skipped: number; refusal: string; note: string; afterward?: string; wrote?: string
+  }>({ booked: 0, skipped: 0, refusal: '', note: '' })
   const [error, setError] = useState('')
   const [invoiceSearch, setInvoiceSearch] = useState<Record<string, string>>({})
   /**
@@ -508,11 +556,33 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       if (dept) setDepartments(dept)
       if (pacc) setAllPartnerAccounts(pacc)
       const { data: creds } = await supabase
-        .from('credits').select('id,name,bank,rate_description,currency')
+        // `kind` decides whether the principal/interest question is asked at
+        // all, the two dates are what a movement is weighed against before
+        // anything is written, and `credit_limit` is what the drawdown list
+        // prints as "raspoloživo" and what the pre-flight weighs a draw by.
+        .from('credits').select('id,name,bank,rate_description,currency,kind,disbursement_date,maturity_date,credit_limit')
         .eq('status', 'active').order('name')
       // A credit's figures are in its own currency; a missing one reads as
       // RSD, as in useCreditPayment.
       if (creds) setCredits(creds.map((c: any) => ({ ...c, currency: c.currency || 'RSD' })))
+      // One read for every revolving line's movements, so each line in the
+      // drawdown list can say what is left of its limit on the row's date. The
+      // list is a label only: the check that refuses a draw reads the ledger
+      // afresh, per line, when the statement is posted.
+      const lineIds = (creds || []).filter((c: any) => c.kind === 'revolving').map((c: any) => c.id)
+      if (lineIds.length > 0) {
+        try {
+          const all = await fetchAllPages<CreditMovement>((from, to) =>
+            supabase.from('credit_movements')
+              .select('id, credit_id, moved_on, kind, amount')
+              .in('credit_id', lineIds)
+              .order('moved_on').order('id')
+              .range(from, to))
+          const by: Record<string, CreditMovement[]> = {}
+          for (const m of all) if (m.credit_id) (by[m.credit_id] ||= []).push(m)
+          setLineMovements(by)
+        } catch { /* the label then reads as if nothing was drawn; posting still checks */ }
+      }
       setRefsLoaded(true)
     }
     load()
@@ -1119,6 +1189,127 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
   }
 
+  // ── A statement line that moves a revolving line's balance ────────────────
+  //
+  // Ported from Mintflow (a486e4a, ac263ba, 9220c79, 02794ee, d89a6d2,
+  // 3901898). Two of them, and they are not symmetrical:
+  //
+  //   A PRINCIPAL REPAYMENT replaces the instalment selector. A revolving line
+  //   has no scheduled principal row to tick, so with the whole credit block
+  //   behind "an instalment is selected" a repayment was posted as a bank line
+  //   that touched nothing, and nothing on screen said so.
+  //
+  //   A DRAWDOWN is recorded BESIDE the revenue row that already books the
+  //   money arriving, never instead of it. The home page draws its "drawn"
+  //   bars from the revenue rows on the loan stream and its balance from the
+  //   movements; one event, two books. A reader who made the bars read the
+  //   movements would double every drawdown the moment both records exist.
+
+  /** The revolving lines, which are the only ones that have movements. */
+  const revolvingCredits = useMemo(
+    () => credits.filter((c: any) => c.kind === 'revolving'), [credits])
+
+  const isRevolving = (creditId: string) =>
+    !!creditId && revolvingCredits.some((c: any) => c.id === creditId)
+
+  /** Does this row pay a revolving line's principal rather than an instalment? */
+  const paysPrincipal = (row: StatementRow) =>
+    row.tx_type === 'credit_payment'
+    && row.credit_leg === 'principal'
+    && isRevolving(row.selected_credit_id)
+
+  /** Is this inflow marked as drawn on a revolving line? */
+  const drawsOnLine = (row: StatementRow) =>
+    row.tx_type === 'direct' && row.tx_subtype === 'revenue'
+    && row.revenue_stream === REVENUE_STREAM.loans
+    && isRevolving(row.drawdown_credit_id)
+
+  /** A row's position in the statement, which is how a person finds it. */
+  const rowLabel = (row: StatementRow) => {
+    const idx = rows.findIndex(r => r.id === row.id)
+    return idx >= 0 ? `Stavka ${idx + 1}` : 'Stavka'
+  }
+
+  const creditName = (creditId: string) =>
+    credits.find((c: any) => c.id === creditId)?.name || 'kredit'
+
+  /**
+   * The movement this row would record, in the LINE's own currency, or why
+   * there is none and why it cannot be priced.
+   *
+   * ── A movement is always in the line's currency ─────────────────────────
+   *
+   * The bank line is booked first, at its date's rates, and the line's share
+   * of it is read off those book columns by the same rule an instalment is
+   * paid by (`payableInCreditCurrency`): the dinar figure for a dinar line,
+   * the euro figure for a euro one. A euro bank line against a dinar line
+   * moves the line by dinars; the euro figure is never written as the line's.
+   * A line in a currency the books cannot price is refused by name.
+   */
+  const movementFor = async (
+    row: StatementRow,
+    bookRow: (amount: number, cur: string, date: string) => Promise<BookAmounts>,
+  ): Promise<{ movement: CreditMovement & { credit_id: string } } | { message: string } | null> => {
+    const repays = paysPrincipal(row)
+    const creditId = repays ? row.selected_credit_id : (drawsOnLine(row) ? row.drawdown_credit_id : '')
+    if (!creditId) return null
+
+    // Which way the money went is the movement's kind, so it has to agree:
+    // a repayment leaves the account, a drawdown arrives on it.
+    const out = parseFloat(row.debit) > 0
+    if (repays && !out) return { message: 'povraćaj glavnice je isplata sa računa, a ova stavka je uplata.' }
+    if (!repays && out) return { message: 'povlačenje sa revolving linije je uplata na račun, a ova stavka je isplata.' }
+
+    const theCredit = credits.find((c: any) => c.id === creditId)
+    const own = out ? parseFloat(row.debit) : parseFloat(row.credit)
+    const rowBook = await bookRow(own, row.currency || defaultCurrency, row.date)
+    let amount: number
+    try {
+      amount = payableInCreditCurrency(
+        checkCreditCurrency(theCredit?.currency, theCredit?.name), rowBook)
+    } catch (err: any) {
+      return { message: `${err.message}.` }
+    }
+    return {
+      movement: {
+        credit_id: creditId,
+        moved_on: row.date,
+        kind: repays ? 'repay' : 'draw',
+        amount: Math.round(amount * 100) / 100,
+      },
+    }
+  }
+
+  /**
+   * Close the credit if nothing of it is still owed — through the one rule.
+   *
+   * This file used to carry its own copy: "no outstanding instalment, so
+   * close it". That is right for an annuity, whose schedule is the bank's and
+   * ends, and wrong for a revolving facility, which may be drawn again
+   * tomorrow and whose interest schedule stops the moment it is closed.
+   * `closeCreditIfSettled` knows the difference.
+   *
+   * A failure is SAID, not thrown. In Mintflow it stopped the post; here a
+   * throw inside the write loop takes back the whole statement, and the
+   * instalment that was paid is not a reason to unpost every other line. So
+   * the sentence goes into `notes`, which keep the finished screen open.
+   */
+  const closeTheCredit = async (creditId: string, notes: string[]) => {
+    const { error: closeErr } = await closeCreditIfSettled(creditId)
+    if (closeErr) {
+      notes.push(
+        `${creditName(creditId)}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${closeErr.message}`)
+    }
+  }
+
+  /** The movements already on file for a line, paged — the read `refuseMovement` is weighed against. */
+  const movementsOf = (creditId: string) => fetchAllPages<CreditMovement>((from, to) =>
+    supabase.from('credit_movements')
+      .select('id, moved_on, kind, amount')
+      .eq('credit_id', creditId)
+      .order('moved_on').order('id')
+      .range(from, to))
+
   /** The partner a row names, looked up or created. */
   const resolvePartnerId = async (row: StatementRow): Promise<string | null> => {
     if (row.partner_id) return row.partner_id
@@ -1278,17 +1469,56 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const why = rowCurrencyProblem(validRows.map(r => ({ currency: r.currency || defaultCurrency })), positionsOf(validRows), target.account)
       if (why) { setError(`${why} Ništa nije sačuvano.`); return }
     }
+
+    // ── The silent no-op, closed ──────────────────────────────────────────
+    //
+    // A credit payment that names a credit and pays NEITHER an instalment nor
+    // a principal repayment is refused here, by name, before the first write.
+    // Until now it was written as an ordinary bank line, the credit was not
+    // touched, and nothing on screen said so (Mintflow a486e4a).
+    const paysNothing = validRows.find(r =>
+      r.tx_type === 'credit_payment'
+      && r.selected_credit_id
+      && r.selected_installment_ids.length === 0
+      && !paysPrincipal(r))
+    if (paysNothing) {
+      setError(
+        `${rowLabel(paysNothing)} navodi kredit ${creditName(paysNothing.selected_credit_id)} i ništa na njemu ne plaća: `
+        + `nije izabrana nijedna rata${isRevolving(paysNothing.selected_credit_id)
+          ? ' i nije označena kao povraćaj glavnice'
+          : ''}. `
+        + 'Ništa nije sačuvano.')
+      return
+    }
+
     setPosting(true); setError('')
     // Every write below can succeed while the result is still not what the
     // rows promised. Collected as they go, checked once at the end.
     const settlementExpectations: Expectation[] = []
+    /**
+     * What the post leaves the owner to act on: a recorded movement that left
+     * a stale schedule standing or a month at its old price, a credit payment
+     * that settled nothing, a credit that could not be closed. Each keeps the
+     * finished screen open (Mintflow ac263ba).
+     */
+    const movementNotes: string[] = []
+    /**
+     * What a recorded movement WROTE: rows now in Budžet i prognoza and
+     * Novčani tok. A separate list, because a count asks nothing and rides
+     * the screen that closes by itself (Mintflow 02794ee).
+     */
+    const scheduleWrote: string[] = []
+    /** Credit-payment rows whose instalments were all settled already. */
+    const paidNothing: string[] = []
+    /** The lines a movement of this post was recorded on, and its schedule rewritten. */
+    const linesMoved: string[] = []
 
     const bookRow = makeBooker()
 
     // The credit legs' headings, before the first write: a statement with a
     // credit payment and no system category for it is refused whole.
     let creditHeads: CreditLegs | null = null
-    if (validRows.some(r => r.tx_type === 'credit_payment' && r.selected_installment_ids.length > 0)) {
+    if (validRows.some(r => r.tx_type === 'credit_payment' && (r.selected_installment_ids.length > 0 || paysPrincipal(r)))) {
       try {
         creditHeads = creditLegsFrom(systemCategories.map)
       } catch (err: any) {
@@ -1326,6 +1556,89 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setPosting(false)
       return
     }
+
+    // ── The movements this statement would record, weighed first ──────────
+    //
+    // `recordCreditMovement` asks `refuseMovement` again against what the
+    // database holds at the moment it writes, and it stays the only write
+    // path. This asks the SAME pure function before the first booking,
+    // because a movement refused halfway through the loop would stop the post
+    // — and the limit with it (Mintflow 3901898): a draw over the limit found
+    // only at write time would have the earlier lines and the draw's own
+    // revenue row written before it was refused.
+    //
+    // Each movement is weighed against the line's file PLUS the rows before
+    // it in this same statement, in date order, so two repayments that each
+    // fit alone and do not fit together are caught here.
+    const planned: { row: StatementRow; movement: CreditMovement & { credit_id: string } }[] = []
+    try {
+      const asked: { row: StatementRow; movement: CreditMovement & { credit_id: string } }[] = []
+      for (const row of validRows) {
+        const got = await movementFor(row, bookRow)
+        if (!got) continue
+        if ('message' in got) {
+          setError(`${rowLabel(row)}: ${got.message} Ništa nije sačuvano.`)
+          setPosting(false)
+          return
+        }
+        asked.push({ row, movement: got.movement })
+      }
+      // Date order, then the grid's: a statement typed out of order is
+      // weighed as the money moved, which is how the ledger will hold it.
+      const inOrder = asked
+        .map((p, i) => ({ ...p, i }))
+        .sort((a, b) => (a.movement.moved_on < b.movement.moved_on ? -1 : a.movement.moved_on > b.movement.moved_on ? 1 : a.i - b.i))
+      const ledger: Record<string, CreditMovement[]> = {}
+      const today = new Date().toISOString().slice(0, 10)
+      const duplicates: string[] = []
+      for (const { row, movement } of inOrder) {
+        const theCredit = credits.find((c: any) => c.id === movement.credit_id)
+        if (!ledger[movement.credit_id]) ledger[movement.credit_id] = await movementsOf(movement.credit_id)
+        const refused = refuseMovement(movement, ledger[movement.credit_id], {
+          drawnOn: theCredit?.disbursement_date,
+          maturity: theCredit?.maturity_date,
+          today,
+          limit: theCredit?.credit_limit == null ? null : Number(theCredit.credit_limit),
+          name: theCredit?.name ?? undefined,
+          currency: theCredit?.currency ?? undefined,
+        })
+        if (refused) {
+          setError(`${rowLabel(row)}, ${creditName(movement.credit_id)}: ${refused} Ništa nije sačuvano.`)
+          setPosting(false)
+          return
+        }
+        const same = identicalMovements(movement, ledger[movement.credit_id])
+        if (same.length > 0) {
+          duplicates.push(
+            `${rowLabel(row)}: ${creditName(movement.credit_id)} već ima `
+            + `${same.length === 1 ? 'kretanje' : `${same.length} kretanja`} od `
+            + `${fmtMoney(Number(movement.amount), theCredit?.currency || 'RSD')} `
+            + `(${movement.kind === 'draw' ? 'povlačenje' : 'povraćaj glavnice'}) na dan ${fmtDate(movement.moved_on)}`)
+        }
+        ledger[movement.credit_id] = [...ledger[movement.credit_id], movement]
+        planned.push({ row, movement })
+      }
+
+      // ── A duplicate is a QUESTION, not a refusal ────────────────────────
+      //
+      // A line may legitimately be drawn twice for the same sum on one day, so
+      // this cannot be a rule. It can only be asked in the moment before the
+      // row is written, because afterwards nothing about it reads as wrong:
+      // both rows are individually legitimate and the balance has simply
+      // moved twice. Pressing Proknjiži again with the same plan is the answer.
+      const signature = JSON.stringify(planned.map(p => p.movement))
+      if (duplicates.length > 0 && acknowledgedDuplicates.current !== signature) {
+        acknowledgedDuplicates.current = signature
+        setError(`${duplicates.join(' ')} Ništa nije sačuvano — pritisnite „Proknjiži“ ponovo da ${duplicates.length === 1 ? 'ga' : 'ih'} ipak upišete.`)
+        setPosting(false)
+        return
+      }
+    } catch (err: any) {
+      setError(`Kretanja linije nisu mogla da se pročitaju, pa ništa nije sačuvano: ${withoutStop(err?.message || String(err))}.`)
+      setPosting(false)
+      return
+    }
+    const movementOfRow = (row: StatementRow) => planned.find(p => p.row.id === row.id)?.movement
 
     // Idempotency: every source row gets a fingerprint. Re-importing the same
     // statement produces the same fingerprints and the database rejects it
@@ -1474,6 +1787,45 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }
     }
 
+    /**
+     * A movement on a revolving line, beside the bank line that carries it,
+     * through the one write path.
+     *
+     * Refused, it stops the post and the post is taken back, the bank line
+     * with it. RECORDED, with only the schedule rewrite failed (`recorded`,
+     * Mintflow 3901898), it does not: the money moved, the movement says so,
+     * and the leg beside it must be booked too. The sentence — "do not enter
+     * it again", and where to make the schedule — keeps the finished screen
+     * open instead.
+     */
+    const moveLine = async (row: StatementRow, movement: CreditMovement & { credit_id: string }, txId: string | null) => {
+      const name = creditName(movement.credit_id)
+      const done = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
+      if (!done.ok) {
+        if (!done.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${done.message}`)
+        linesMoved.push(name)
+        movementNotes.push(`${rowLabel(row)}, ${name}: ${done.message}`)
+        return
+      }
+      linesMoved.push(name)
+      // Two channels on purpose: a note keeps the finished screen open, and a
+      // count of rows written asks nothing of anybody.
+      sayWhatTheScheduleDid(movementNotes, name, done)
+      sayWhatTheScheduleWrote(scheduleWrote, name, done)
+    }
+    /**
+     * ── The movements are recorded after the bank lines, in date order ────
+     *
+     * The pre-flight weighed them in the order the money moved, and they are
+     * written in that same order, so the database is asked exactly what the
+     * pre-flight answered: a repayment typed above the drawdown that funds it
+     * would otherwise reach `recordCreditMovement` first and be refused there,
+     * against a ledger the pre-flight had already let it into. Each row's job
+     * is queued when its bank line is written; a row skipped as already
+     * imported queues none, and records no movement a second time.
+     */
+    const movementJobs: Record<string, () => Promise<void>> = {}
+
     try {
       for (let rowIndex = 0; rowIndex < validRows.length; rowIndex++) {
         let row = validRows[rowIndex]
@@ -1596,13 +1948,67 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (!outcome.ok) throw new Error(`Stavka ${row.date}: ${outcome.message}`)
         }
 
-        if (row.tx_type === 'credit_payment' && row.selected_installment_ids.length > 0) {
+        // ── A drawdown, recorded BESIDE the row above ───────────────────
+        //
+        // The transaction just written IS the money arriving, booked as
+        // revenue on the loan stream, and it is left exactly as it was. The
+        // home page draws its "drawn" bars from those rows and its balance
+        // from the movements: one event, two books. Making the bars read the
+        // movements instead would double every drawdown. Queued, and recorded
+        // after the loop in date order (see `movementJobs`).
+        const thisRow = row
+        const txId: string | null = newTx?.id ?? null
+        const drawn = drawsOnLine(row) ? movementOfRow(row) : undefined
+        if (drawn) movementJobs[row.id] = () => moveLine(thisRow, drawn, txId)
+
+        if (row.tx_type === 'credit_payment' && (row.selected_installment_ids.length > 0 || paysPrincipal(row))) {
           // Each leg is a row in the credit's own currency at this bank line's
           // rates, the last one taking the rounding, so the legs add up to the
           // line - services/creditPayment.ts.
           const credit = credits.find((c: any) => c.id === row.selected_credit_id)
-          const creditName = credit?.name || 'Kredit'
-          const legs = creditLegBooker(credit?.currency, rowBook, creditName)
+          const theCreditName = credit?.name || 'Kredit'
+          const legs = creditLegBooker(credit?.currency, rowBook, theCreditName)
+
+          // ── A principal repayment on a revolving line ──────────────────
+          //
+          // No instalment is selected and none is asked for: a facility has
+          // no scheduled principal row to tick. The whole bank line becomes
+          // one `repay` movement — which is what moves the balance, reprices
+          // the interest schedule from that month on and feeds Budžet i
+          // prognoza and Novčani tok — plus one expense leg on the principal
+          // heading, exactly where an annuity's principal lands. The movement
+          // and the leg are the same figure: both are the line's share of
+          // this bank line, read off the same book columns.
+          const repaid = paysPrincipal(row) ? movementOfRow(row) : undefined
+          if (repaid) {
+            const repayPartner = partnerId
+            movementJobs[row.id] = async () => {
+              await moveLine(thisRow, repaid, txId)
+              await supabase.from('transactions').insert({
+                // The statement's batch, so "Obriši izvod" takes this leg with
+                // the bank line it came from. Reopening the statement leaves
+                // it out of the grid (`statementLines`).
+                import_batch_id: importBatchId,
+                company_id: company, bank_id: bank,
+                partner_id: repayPartner, transaction_date: thisRow.date,
+                statement_number: statementNumber || null,
+                type: 'credit_payment', tx_subtype: 'expense',
+                ...legs.book(legs.payable),
+                pl_impact: true, ...creditHeads!.principal,
+                // NOT `recurring`. A revolving line is repaid when the owner
+                // decides to, and a repayment marked monthly would put this
+                // figure into every following month of the cash forecast.
+                cf_type: 'one_time', cf_frequency: null,
+                note: creditNote('principal', theCreditName, null, legs.payable, thisRow.note || thisRow.description, legs.currency),
+                status: 'posted',
+              })
+            }
+            // NOT `closeTheCredit`. A revolving facility repaid to nothing is
+            // still a line — it may be drawn again, and closing it would stop
+            // its interest schedule — so `closeCreditIfSettled` returns early
+            // for every one of them and a call here could only ever do nothing.
+            continue
+          }
 
           // What this bank line actually paid, in the credit's currency. Until now this was
           // ignored and the installment's FULL principal and FULL interest were
@@ -1612,6 +2018,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           // amount_rsd for an RSD credit, amount_eur for a EUR one (exactly
           // `amount` on a EUR line).
           let remaining = legs.payable
+          // What this row actually settled, in the credit's currency. A row
+          // that settles NOTHING is the silent no-op reached by another door,
+          // and it is counted here because it can only be known after the
+          // loop has read every instalment the row names (Mintflow ac263ba).
+          let settledHere = 0
 
           for (const instId of row.selected_installment_ids) {
             if (remaining <= 0.005) break
@@ -1629,6 +2040,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             const paidHere = split.principal + split.interest
             if (paidHere <= 0) continue
             remaining -= paidHere
+            settledHere += paidHere
 
             // ── The legs belong to the statement, and the instalment to the line
             //
@@ -1654,7 +2066,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                 ...legs.book(split.principal),
                 pl_impact: true, ...creditHeads!.principal,
                 cf_type: 'recurring', cf_frequency: 'monthly',
-                note: creditNote('principal', creditName, inst.installment_no, split.principal, row.note || row.description, legs.currency),
+                note: creditNote('principal', theCreditName, inst.installment_no, split.principal, row.note || row.description, legs.currency),
                 status: 'posted',
               })
             }
@@ -1668,7 +2080,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                 ...legs.book(split.interest),
                 pl_impact: true, ...creditHeads!.interest,
                 cf_type: 'recurring', cf_frequency: 'monthly',
-                note: creditNote('interest', creditName, inst.installment_no, split.interest, row.note || row.description, legs.currency),
+                note: creditNote('interest', theCreditName, inst.installment_no, split.interest, row.note || row.description, legs.currency),
                 status: 'posted',
               })
             }
@@ -1686,14 +2098,24 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
               updated_at: new Date().toISOString(),
             }).eq('id', instId)
           }
-          if (row.selected_credit_id) {
-            const { data: rem } = await supabase.from('credit_installments').select('id')
-              .eq('credit_id', row.selected_credit_id).eq('status', 'outstanding')
-            if (rem && rem.length === 0)
-              await supabase.from('credits')
-                .update({ status: 'closed', updated_at: new Date().toISOString() })
-                .eq('id', row.selected_credit_id)
+          // ── A green tick that was not earned ─────────────────────────
+          //
+          // The pre-flight refuses a row that names a credit and selects no
+          // instalment. It cannot refuse this one: the instalments ARE
+          // selected, and only reading them says that every one of them was
+          // already settled — `loadRowInstallments` reads the outstanding
+          // list when the credit is picked and never refreshes it, so one
+          // settled in another tab since then is still tickable.
+          //
+          // Said on the finished screen rather than thrown: a throw here
+          // takes back the whole statement for a line that harmed nothing,
+          // and what must not happen is a success screen that was not earned.
+          if (settledHere <= 0) {
+            paidNothing.push(`${rowLabel(row)} (${theCreditName})`)
           }
+          // Through the one rule, which leaves a revolving line open when its
+          // last interest instalment is paid (the copy that was here closed it).
+          await closeTheCredit(row.selected_credit_id, movementNotes)
           continue
         }
 
@@ -1882,12 +2304,31 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (covErr) throw new Error(`Stavka ${row.date}: uplata je proknjižena, ali avansni račun ${paysAdvance.invoice_number || ''} nije vezan: ${covErr.message}`)
         }
       }
+
+      // The movements, in the order the pre-flight weighed them: by date.
+      for (const { row } of planned) {
+        const job = movementJobs[row.id]
+        if (job) await job()
+      }
     } catch (err: any) {
       // A booking refused partway: what this post wrote is taken back, and
       // no statement record is written -- unless the taking back is refused.
       // On an account or not (final review M4): a post on no account that
       // stopped partway is taken back, or recorded so "Obriši izvod" reaches it.
+      //
+      // A movement this post recorded goes with its bank line: the statement
+      // delete removes it and the trigger puts the line's principal back. Its
+      // interest schedule does NOT go back — it is priced in the application
+      // (revolvingCredit.ts), not in the database — so it is still the one
+      // written with the movement, and the owner is told where to make it
+      // again. Only when everything was taken back: otherwise the movement is
+      // still there and the schedule agrees with it.
       await failAndRecord(problems => stopped(err?.message || String(err), problems)
+        + (linesMoved.length > 0 && problems.length === 0
+          ? ` Kretanje na ${Array.from(new Set(linesMoved)).map(n => `liniji ${n}`).join(', ')} uklonjeno je sa ostatkom izvoda, `
+            + 'ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, '
+            + 'dugmetom „Napravi plan otplate“.'
+          : '')
         + preBooksAfterFailure(err, preBooks.picks, preBooksIds, true))
       setPosting(false)
       return
@@ -1947,18 +2388,45 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         for (const r of after || []) actual[r.id] = r.calculated_status as Settlement
         bad = describeMismatches(mismatches(settlementExpectations, actual))
       }
-      if (refusal || doneNote) {
+      // ── Posted, and something still has to be said ────────────────────
+      //
+      // A movement that left a stale schedule standing, a month kept at its
+      // old price, a credit payment that settled nothing, a credit that
+      // could not be closed: each is something the owner has to act on, and
+      // the success screen closes itself a second and a half later. So the
+      // finished screen stays until he closes it, and the grid with its
+      // Proknjiži button is gone: a second press would re-weigh a movement
+      // that is already recorded, or record it twice where it fits twice.
+      //
+      // The count of rows the movements wrote (`scheduleWrote`) is not in
+      // here: it asks nothing, and rides whichever screen is shown.
+      const afterward = [
+        ...(paidNothing.length > 0 ? [
+          `${paidNothing.join('; ')}: stavka izvoda je proknjižena, a na kreditu se NIŠTA nije `
+          + 'promenilo — svaka rata koju navodi već je bila plaćena, ili je iznos premali da bi se '
+          + 'rasporedio na nju. Nijedna rata nije označena kao plaćena i nijedna stavka glavnice ni '
+          + 'kamate nije upisana. Otvorite kredit na stranici Krediti da vidite šta je još neplaćeno, '
+          + 'a transakciju ispravite iz Glavne knjige.',
+        ] : []),
+        ...movementNotes,
+      ].join(' ')
+      const wrote = scheduleWrote.join(' ')
+      if (refusal || doneNote || afterward) {
         // Said on the finished screen, which stays until it is closed.
         setDone({
           booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates,
           refusal: refusal && bad ? `${refusal} ${bad}` : refusal,
-          note: !refusal && bad ? `${doneNote} ${bad}` : doneNote,
+          note: !refusal && doneNote && bad ? `${doneNote} ${bad}` : doneNote,
+          // A settlement that did not land is said beside the rest; it is
+          // carried by whichever of the three sentences this screen shows.
+          afterward: !refusal && !doneNote && bad ? `${afterward} ${bad}` : afterward,
+          wrote,
         })
         setPosted(true)
         setPosting(false)
         return
       }
-      setDone({ booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates, refusal, note: doneNote })
+      setDone({ booked: validRows.length - skippedDuplicates, skipped: skippedDuplicates, refusal, note: doneNote, wrote })
       if (skippedDuplicates > 0) {
         setError(`Napomena: ${skippedDuplicates} od ${validRows.length} stavki je već bilo uvezeno i preskočeno je.`)
       }
@@ -2461,7 +2929,17 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           </div>
         )}
         {done.note && <div style={{ fontSize: '12px', color: DIALOG.dim, maxWidth: '560px', textAlign: 'center' as const }}>{done.note}</div>}
-        {(done.refusal || done.note) && (
+        {done.afterward && (
+          <div role="alert" style={{
+            fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
+            border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '10px 14px',
+            maxWidth: '560px', textAlign: 'left' as const,
+          }}>
+            {done.afterward}
+          </div>
+        )}
+        {done.wrote && <div style={{ fontSize: '12px', color: DIALOG.dim, maxWidth: '560px', textAlign: 'center' as const }}>{done.wrote}</div>}
+        {(done.refusal || done.note || done.afterward) && (
           <button style={s.btnPrimary} onClick={() => { onImported(); onClose() }}>Zatvori</button>
         )}
       </div>
@@ -3453,11 +3931,53 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                 })()}
                                 <div style={s.classTitle}>Vrsta prihoda</div>
                                 <div style={{ marginBottom: '10px' }}>
-                                  <select style={{ ...s.select, width: '100%' }} value={row.revenue_stream} onChange={e => updateRow(row.id, { revenue_stream: e.target.value })}>
+                                  <select style={{ ...s.select, width: '100%' }} value={row.revenue_stream}
+                                    onChange={e => updateRow(row.id, {
+                                      revenue_stream: e.target.value,
+                                      // The question is only asked on the
+                                      // loan stream, so the answer may not
+                                      // survive the stream being changed.
+                                      drawdown_credit_id: e.target.value === REVENUE_STREAM.loans ? row.drawdown_credit_id : '',
+                                    })}>
                                     <option value="">Izaberite vrstu prihoda…</option>
                                     {REVENUE_STREAMS.map(r => <option key={r}>{r}</option>)}
                                   </select>
                                 </div>
+
+                                {/* ── Is this a drawdown, and on which line? ──
+                                  *
+                                  * Asked where the money arrives, because that
+                                  * is where it is known. The revenue row is
+                                  * written exactly as it always was — the home
+                                  * page draws its "drawn" bars from it — and
+                                  * the movement is recorded BESIDE it, for the
+                                  * balance. One event, two books.
+                                  *
+                                  * Not asked while a posted statement is being
+                                  * changed: saving it writes no movement, and a
+                                  * question whose answer is dropped is worse
+                                  * than none. A posted row is made into a
+                                  * movement from its transaction.
+                                  */}
+                                {!editing && row.revenue_stream === REVENUE_STREAM.loans && revolvingCredits.length > 0 && (
+                                  <>
+                                    <div style={s.classTitle}>Povlačenje sa revolving linije</div>
+                                    <div style={{ marginBottom: '10px' }}>
+                                      <select style={{ ...s.select, width: '100%' }} value={row.drawdown_credit_id}
+                                        onChange={e => updateRow(row.id, { drawdown_credit_id: e.target.value })}>
+                                        <option value="">Nije povlačenje</option>
+                                        {revolvingCredits.map((c: any) => (
+                                          <option key={c.id} value={c.id}>{revolvingLineLabel(c, lineMovements[c.id] || [], row.date)}</option>
+                                        ))}
+                                      </select>
+                                      <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
+                                        {row.drawdown_credit_id
+                                          ? 'Prihod se knjiži tačno kao i do sada; povlačenje se upisuje pored njega i povećava dug linije.'
+                                          : 'Izaberite liniju samo ako je novac povučen sa revolving linije.'}
+                                      </div>
+                                    </div>
+                                  </>
+                                )}
                               </>
                             )}
 
@@ -3492,12 +4012,61 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                             <div style={s.classTitle}>Rate kredita</div>
                             <SystemCategoryNotice what="Otplate kredita" roles={CREDIT_ROLES}
                               map={systemCategories.map} loading={systemCategories.loading} />
+                            {/* ── What a revolving line is being paid ──────
+                              *
+                              * Only a revolving line is asked. An annuity has
+                              * no such thing as a principal repayment outside
+                              * its schedule: its principal is in the rows the
+                              * bank gave, and paying it is ticking one.
+                              */}
+                            {isRevolving(row.selected_credit_id) && (
+                              <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                                {[
+                                  { id: 'installment', label: 'Rata kamate', sub: 'Označite ratu iz plana otplate koju plaća' },
+                                  { id: 'principal', label: 'Povraćaj glavnice', sub: 'Ceo iznos stavke, sa duga linije' },
+                                ].map(choice => {
+                                  const active = row.credit_leg === choice.id
+                                  return (
+                                    <div key={choice.id} role="button" style={{
+                                      flex: 1,
+                                      border: active ? `1.5px solid ${DIALOG.blue}` : '0.5px solid ' + DIALOG.border,
+                                      background: active ? DIALOG.blueFill : DIALOG.raised,
+                                      borderRadius: '8px', padding: '9px 11px', cursor: 'pointer',
+                                    }}
+                                      onClick={() => updateRow(row.id, {
+                                        credit_leg: choice.id as 'installment' | 'principal',
+                                        // A principal repayment selects no
+                                        // instalment and asks for none.
+                                        selected_installment_ids: [],
+                                      })}>
+                                      <div style={{ fontSize: '12px', fontWeight: '600', color: active ? DIALOG.blue : DIALOG.text }}>{choice.label}</div>
+                                      <div style={{ fontSize: '10px', color: DIALOG.dim, marginTop: '3px' }}>{choice.sub}</div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
+                            {paysPrincipal(row) && (
+                              <div style={{ marginBottom: '14px', fontSize: '11px', color: DIALOG.dim, background: DIALOG.raised, borderRadius: '6px', padding: '8px 10px' }}>
+                                Ceo iznos stavke skida se sa duga linije {creditName(row.selected_credit_id)} na dan {fmtDate(row.date)}, a
+                                kamata se od tog meseca obračunava ponovo. Nijedna rata se ne bira, jer revolving linija nema ratu
+                                glavnice u planu otplate.
+                              </div>
+                            )}
                             <div style={{ marginBottom: '14px' }}>
                               <CreditInstallmentSelector
+                                asksForInstallments={!paysPrincipal(row)}
                                 credits={credits}
                                 selectedCreditId={row.selected_credit_id}
                                 onCreditChange={id => {
-                                  updateRow(row.id, { selected_credit_id: id, selected_installment_ids: [] })
+                                  updateRow(row.id, {
+                                    selected_credit_id: id,
+                                    selected_installment_ids: [],
+                                    // An annuity is never asked the question,
+                                    // so it must not carry the answer either
+                                    // — nor carry it back to a revolving line.
+                                    credit_leg: isRevolving(id) ? row.credit_leg : 'installment',
+                                  })
                                   loadRowInstallments(row.id, id)
                                 }}
                                 installments={rowInstallments[row.id] || []}

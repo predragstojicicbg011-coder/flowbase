@@ -31,12 +31,23 @@ interface Props {
   onToggleAll: () => void
   selectedTotal: number
   error?: string
+  /**
+   * False when the payment pays no instalment and none is to be asked for
+   * (Mintflow a486e4a).
+   *
+   * A principal repayment on a REVOLVING line is the case: a facility has no
+   * scheduled principal row, so there is nothing to tick. The credit picker
+   * stays — the line still has to be named — and the list goes, along with the
+   * "all instalments are already paid" message, which would be a lie here:
+   * the instalments are the interest, and they are not what is being paid.
+   */
+  asksForInstallments?: boolean
 }
 
 export default function CreditInstallmentSelector({
   credits, selectedCreditId, onCreditChange,
   installments, selectedInstallmentIds, onToggle, onToggleAll,
-  selectedTotal, error,
+  selectedTotal, error, asksForInstallments = true,
 }: Props) {
   // Every figure in the selected credit's own currency — EUR for an indexed
   // loan, RSD for a dinar one. Never assumed.
@@ -51,7 +62,9 @@ export default function CreditInstallmentSelector({
   return (
     <div>
       <div style={banner(DIALOG.blue, DIALOG.blueFill)}>
-        Izaberite kredit i rate koje se plaćaju. Biće označene kao plaćene u Kreditima.
+        {asksForInstallments
+          ? 'Izaberite kredit i rate koje se plaćaju. Biće označene kao plaćene u Kreditima.'
+          : 'Izaberite liniju kojoj se vraća glavnica. Ceo iznos stavke skida se sa njenog duga u Kreditima.'}
       </div>
 
       {error && <div style={banner(DIALOG.red, DIALOG.redFill)}>⚠️ {error}</div>}
@@ -66,7 +79,7 @@ export default function CreditInstallmentSelector({
         </select>
       </div>
 
-      {selectedCreditId && installments.length === 0 && (
+      {asksForInstallments && selectedCreditId && installments.length === 0 && (
         <div style={{
           padding: '16px', textAlign: 'center', fontSize: '13px', borderRadius: '8px',
           color: DIALOG.dim, background: DIALOG.raised, border: `0.5px solid ${DIALOG.border}`,
@@ -75,7 +88,7 @@ export default function CreditInstallmentSelector({
         </div>
       )}
 
-      {installments.length > 0 && (
+      {asksForInstallments && installments.length > 0 && (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
             <label style={lbl}>Neplaćene rate</label>

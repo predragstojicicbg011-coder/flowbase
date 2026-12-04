@@ -39,6 +39,9 @@ jest.mock('../supabase', () => {
       }
       if (st.op === 'update') {
         mockState.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
+        // Applied, so a later read sees it: closing a credit asks what is
+        // still outstanding after the instalment was marked paid.
+        mockState.tables[table] = all.map(r => (matches(r) ? { ...r, ...st.payload } : r))
         return { data: null, error: null }
       }
       if (st.op === 'delete') {
@@ -227,5 +230,49 @@ describe('a statement holding a credit payment, reopened', () => {
     expect(screen.queryByDisplayValue('KAMATA RATA 4')).toBeNull()
     expect(screen.queryByText('GLAVNICA RATA 4')).toBeNull()
     expect(screen.queryByText('KAMATA RATA 4')).toBeNull()
+  })
+})
+
+// ── The close, through the one rule (revolving port, Mintflow a486e4a) ─────
+//
+// The dialog carried its own "no outstanding instalment left, so close the
+// credit", which closed a revolving line the moment its last interest
+// instalment was paid — hiding it and stopping its schedule, though it may be
+// drawn again tomorrow. It now goes through `closeCreditIfSettled`.
+
+describe('paying the last instalment', () => {
+  it('closes an annuity, and only that credit', async () => {
+    mockState.tables.credits = [{ ...mockState.tables.credits[0], kind: 'annuity' }]
+    await payInstalment(ANNUITY, '1200')
+    const closed = wrote('credits', 'update')
+    expect(closed).toHaveLength(1)
+    expect(closed[0].payload.status).toBe('closed')
+    expect(closed[0].filters).toEqual([['id', CREDIT]])
+  })
+
+  it('leaves a revolving line open', async () => {
+    mockState.tables.credits = [{ ...mockState.tables.credits[0], kind: 'revolving' }]
+    await payInstalment({ ...ANNUITY, principal_amount: 0, interest_amount: 1200 }, '1200')
+    expect(wrote('credit_installments', 'update')[0].payload.status).toBe('paid')
+    expect(wrote('credits', 'update')).toEqual([])
+  })
+})
+
+describe('a credit payment that names a credit and ticks nothing', () => {
+  it('is refused by name, and nothing is written', async () => {
+    mockState.tables.credit_installments = [ANNUITY]
+    await openDialog()
+    fireEvent.change(header().querySelector('input[type="date"]')!, { target: { value: DATE } })
+    fireEvent.change(cell('Opis'), { target: { value: 'Otplata rate kredita' } })
+    fireEvent.change(cell('Isplata'), { target: { value: '1200' } })
+    fireEvent.click(header())
+    fireEvent.click(screen.getByText('Otplata kredita'))
+    await waitFor(() => expect(mockProps.credit).not.toBeNull())
+    act(() => { mockProps.credit.onCreditChange(CREDIT) })
+    await waitFor(() => expect(mockProps.credit.installments).toHaveLength(1))
+    fireEvent.click(screen.getByText(/^Proknjiži \(\d+\)$/))
+    await waitFor(() => expect(warning()).toBe(
+      'Stavka 1 navodi kredit Izmišljeni kredit i ništa na njemu ne plaća: nije izabrana nijedna rata. Ništa nije sačuvano.'))
+    expect(mockState.writes).toEqual([])
   })
 })
