@@ -5,7 +5,7 @@ import { runWrite } from '../services/writeOrder'
 import { countOf, plural } from '../utils/plural'
 import { rewriteSchedule } from '../services/recordCreditMovement'
 import { availableOn, balanceOn, balanceSeries, type CreditMovement } from '../services/creditMovements'
-import { srDate, srMonth } from '../services/sef/archiveClient'
+import { srMonth } from '../services/sef/archiveClient'
 import {
   rateOn, revolvingSchedule, outstandingOf, defaultMaturity,
   type RateReset, type ScheduleRequest,
@@ -72,8 +72,15 @@ const fmtIn = (n: number | null, currency: string) =>
 const fmtInCompact = (n: number | null, currency: string) =>
   n === null ? '—' : fmtMoney(n, currency || 'RSD')
 
-/** 'YYYY-MM-DD' → '08.10.2026.', read from the string so no time zone can move the day. */
-const fmtDate = (iso: string | null | undefined) =>
+/**
+ * 'YYYY-MM-DD' → '08.10.2026.', read from the string so no time zone can move the day.
+ *
+ * Every date this section and the credit dialog print themselves goes through
+ * this one. The refusals that come from `creditMovements` keep `srDate` (no
+ * trailing dot), because the limit refusal must read exactly as the database
+ * trigger's sentence.
+ */
+export const fmtDate = (iso: string | null | undefined) =>
   iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}.` : '—'
 
 /**
@@ -253,7 +260,7 @@ export default function RevolvingCredits({ credits, movements, sefLinks, onRefre
           {totals.map((t, i) => (
             <React.Fragment key={t.currency}>
               {i > 0 && ' · '}
-              <strong style={{ color: '#DCE9F6' }}>{fmtInCompact(t.principal, t.currency)}</strong> glavnica
+              <strong style={{ color: '#DCE9F6' }}>{fmtInCompact(t.principal, t.currency)}</strong> preostala glavnica
               {t.interest === null
                 ? <span style={{ color: '#F5A623' }}> · kamata nije obračunata</span>
                 : <> · {fmtInCompact(t.interest, t.currency)} kamate do dospeća</>}
@@ -565,7 +572,7 @@ function MovementList({ movements, currency, outstanding, onDate }: {
             {rows.map(({ m, balance }, i) => (
               <tr key={m.id ?? i} style={{ borderBottom: '0.5px solid rgba(255,255,255,0.03)' }}>
                 <td style={cell}>
-                  {srDate(m.moved_on)}
+                  {fmtDate(m.moved_on)}
                   {m.moved_on > onDate && (
                     <span style={{ marginLeft: '6px', fontSize: '10px', color: '#F5A623' }}>posle današnjeg dana — još se ne računa</span>
                   )}

@@ -3,7 +3,7 @@ import { supabase } from '../supabase'
 import { runWrite } from '../services/writeOrder'
 import { defaultMaturity } from '../services/revolvingCredit'
 import { refuseMovement } from '../services/creditMovements'
-import { srDate } from '../services/sef/archiveClient'
+import { fmtDate } from './RevolvingCredits'
 import { useCompanies } from '../contexts/CompaniesContext'
 
 // ─── Why this is its own module ──────────────────────────────────────────────
@@ -268,7 +268,7 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
       // one either (`refuseMovement`), so this box cannot.
       const today = new Date().toISOString().slice(0, 10)
       if (form.disbursement_date && form.disbursement_date > today) {
-        setError(`${srDate(form.disbursement_date)} je posle današnjeg dana (${srDate(today)}, UTC). Revolving linija se unosi kad je povučena — novac još nije prešao, pa nema stanja koje bi se upisalo. Dodajte je na dan povlačenja.`)
+        setError(`${fmtDate(form.disbursement_date)} je posle današnjeg dana (${fmtDate(today)}, UTC). Revolving linija se unosi kad je povučena — novac još nije prešao, pa nema stanja koje bi se upisalo. Dodajte je na dan povlačenja.`)
         return
       }
       // The rest of what a movement must satisfy, asked of the opening draw

@@ -46,8 +46,8 @@ beforeEach(() => {
   for (const k of Object.keys(failures())) delete failures()[k]
 })
 
-/** 'YYYY-MM-DD' as the screen prints it. */
-const sr = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
+/** 'YYYY-MM-DD' as the screen prints it: `fmtDate`, with the trailing dot. */
+const sr = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}.`
 
 const credit = (over: Record<string, any> = {}) => ({
   id: 'c1', company_id: 'comp-1', name: 'Revolving Primer', bank: 'Banka Primer',

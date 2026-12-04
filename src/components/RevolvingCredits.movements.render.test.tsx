@@ -33,8 +33,8 @@ jest.mock('../supabase', () => {
 const year = new Date().getUTCFullYear()
 const drawnOn = `${year - 1}-03-15`
 const repaidOn = `${year - 1}-09-10`
-/** 'YYYY-MM-DD' as the screen prints it. */
-const sr = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
+/** 'YYYY-MM-DD' as the screen prints it: the card's own `fmtDate`, with the trailing dot. */
+const sr = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}.`
 
 const credit = (over: Partial<RevolvingCredit> = {}): RevolvingCredit => ({
   id: 'r1', name: 'Revolving Primer', bank: 'Banka Primer', currency: 'EUR',
@@ -261,7 +261,7 @@ describe('the header over the tranches', () => {
     mockRows.credit_movements = [draw(drawnOn, '100000.00'), repay(repaidOn, '100000.00')]
     await show(credit({ principal_amount: 0 }), false)
     expect(bodyText()).not.toContain('kamata nije obračunata')
-    expect(bodyText()).toContain('0,00 EUR glavnica')
+    expect(bodyText()).toContain('0,00 EUR preostala glavnica')
     expect(bodyText()).toContain('0,00 EUR kamate do dospeća')
   })
 
@@ -281,7 +281,7 @@ describe('the header over the tranches', () => {
 
   it('counts the ledger balance, not the column, in the total', async () => {
     await show(credit(), false)
-    expect(bodyText()).toContain('70.000,00 EUR glavnica')
+    expect(bodyText()).toContain('70.000,00 EUR preostala glavnica')
   })
 })
 
