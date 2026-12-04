@@ -8,6 +8,8 @@ import { SystemCategoriesProvider } from './contexts/SystemCategoriesContext'
 import { DisplayCurrencyProvider } from './contexts/DisplayCurrencyContext'
 import { brand } from './config/brand'
 import OpeningLogo from './components/OpeningLogo'
+import { ThemeProvider } from './components/ThemeProvider'
+import ThemeToggle, { TOGGLE_STRIP } from './components/ThemeToggle'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Transactions from './pages/Transactions'
@@ -34,6 +36,16 @@ import { requestSignInFocus } from './signInFocus'
 // Re-export da postojeci importi `import type { Page } from '../App'` i dalje rade.
 export type { Page } from './navigation'
 
+// The theme toggle, and the strip above the pages it sits in, stay out of
+// production until every page is converted and Light has been looked at
+// (docs/superpowers/plans/2026-12-05-teme.md, Task 6, removes this). Until
+// then a push of main ships Dark only, unchanged, to the pixel: no toggle,
+// and no 24px strip moving every page down. REACT_APP_THEMES=1 shows both
+// anyway. Development and the tests always see them, so the batches work
+// against the final layout.
+const SHOW_THEME_TOGGLE =
+  process.env.NODE_ENV !== 'production' || process.env.REACT_APP_THEMES === '1'
+
 function AppContent() {
   const { user, loading } = useAuth()
 
@@ -48,7 +60,11 @@ function AppContent() {
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--page-bg)' }}>
       <Sidebar />
-      <main style={{ flex: 1, overflow: 'auto' }}>
+      {SHOW_THEME_TOGGLE && <ThemeToggle />}
+      {/* The top strip holds the theme toggle (ThemeToggle.tsx). <main>
+          paints the page surface too, so the strip is the same surface as
+          the page below it; the pages fill it with min-height: 100%. */}
+      <main className="app-surface" style={{ flex: 1, overflow: 'auto', paddingTop: SHOW_THEME_TOGGLE ? TOGGLE_STRIP : undefined }}>
         <Routes>
           <Route path="/dashboard"    element={<Dashboard />} />
           <Route path="/transactions" element={<Transactions />} />
@@ -167,7 +183,7 @@ function App() {
   // servera — refresh i deep link nikad ne daju 404, i na statickom hostingu.
   // The router sits inside ArrivalGate: see there why.
   return (
-    <>
+    <ThemeProvider>
       <NewVersionNotice />
     <AuthProvider>
       <Opening />
@@ -187,7 +203,7 @@ function App() {
         </HashRouter>
       </ArrivalGate>
     </AuthProvider>
-    </>
+    </ThemeProvider>
   )
 }
 

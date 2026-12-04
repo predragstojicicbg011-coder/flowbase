@@ -2,6 +2,19 @@
 <html lang="sr-Latn">
   <head>
     <meta charset="utf-8" />
+    <script>
+      // The theme, before the first paint, so a light user never sees a dark
+      // frame. The same rule as themeFromStored() in src/services/themeColor.ts:
+      // light only for exactly 'light', dark otherwise. Change both together;
+      // themeColor.test.ts runs this script against that function.
+      (function () {
+        var theme = 'dark';
+        try {
+          if (window.localStorage.getItem('app.theme') === 'light') theme = 'light';
+        } catch (e) {}
+        document.documentElement.setAttribute('data-theme', theme);
+      })();
+    </script>
     <link rel="icon" href="%PUBLIC_URL%/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />

@@ -1420,7 +1420,7 @@ const pg: Record<string, React.CSSProperties> = {
   page: {
     padding: '24px 28px',
     fontFamily: "'Inter', system-ui, sans-serif",
-    minHeight: '100vh',
+    minHeight: '100%',
     // The background lives in `.app-surface`: an inline colour would
     // paint straight over it.
     color: '#DCE9F6',

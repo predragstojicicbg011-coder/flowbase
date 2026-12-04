@@ -926,7 +926,7 @@ export default function Dashboard() {
 const s: Record<string, React.CSSProperties> = {
   // The background lives in `.app-surface` rather than here, because an
   // inline colour would paint over it.
-  root: { minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" },
+  root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   // 1400 left about three hundred pixels of dark margin on a wide screen —
   // not a design decision, a leftover. 1680 uses the room the sidebar does
   // not, and still stops a table growing lines nobody can track across.

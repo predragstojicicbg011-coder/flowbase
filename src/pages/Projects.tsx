@@ -279,7 +279,7 @@ function ProfitRow({ r, format, striped, muted, total }: {
 
 const s: Record<string, React.CSSProperties> = {
   // The background lives in `.app-surface`, as on the other pages.
-  root: { minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" },
+  root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   newBtn: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,212,126,0.3)' },
   summaryRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '1.5rem' },

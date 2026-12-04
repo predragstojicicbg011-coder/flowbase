@@ -775,7 +775,7 @@ function Card({ label, value, preliminary }: { label: string; value: string; pre
 const s: Record<string, React.CSSProperties> = {
   // The background lives in `.app-surface` rather than here: an inline
   // colour would paint straight over it.
-  root: { minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" },
+  root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
   pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },

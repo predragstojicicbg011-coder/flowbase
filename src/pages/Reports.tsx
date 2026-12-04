@@ -1026,7 +1026,7 @@ function ReportCard({ report, active, onClick, onView }: { report: any; active: 
 const s: Record<string, React.CSSProperties> = {
   // The background lives in `.app-surface` rather than here: an inline
   // colour would paint straight over it.
-  root: { minHeight: '100vh', fontFamily: "'Inter', system-ui, sans-serif" },
+  root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '28px 32px' },
   pageHeader: { display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '28px', gap: '24px' },
   pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '28px', fontWeight: '400', color: '#E8F1FB', marginBottom: '5px', letterSpacing: '-0.01em', lineHeight: 1.1 },

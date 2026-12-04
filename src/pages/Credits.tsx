@@ -816,7 +816,7 @@ export default function Credits() {
   // straight over it.
   return (
     <div className="app-surface"
-      style={{ padding: '28px 32px', fontFamily: "'Inter', system-ui, sans-serif", minHeight: '100vh', color: '#DCE9F6' }}>
+      style={{ padding: '28px 32px', fontFamily: "'Inter', system-ui, sans-serif", minHeight: '100%', color: '#DCE9F6' }}>
 
       {/* ── Header ── */}
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '28px', gap: '24px' }}>
