@@ -837,6 +837,27 @@ describe('what the schedule did, said out loud', () => {
     expect(db().rpcs.filter((r: any) => r.fn === 'delete_statement_cascade')).toHaveLength(0)
   })
 
+  it('says the principal row was NOT written when its insert fails, and holds the screen', async () => {
+    // Final review m1: the leg insert went unchecked here, and the finished
+    // screen said nothing while the P&L had no principal row.
+    db().failInsert.transactions = (r: any) => (r.pl_impact === true ? { message: 'veza je prekinuta' } : undefined)
+    await openDialog()
+    fillRow({ out: '4000000' })
+    chooseType('Otplata kredita')
+    await chooseCredit(LINE)
+    fireEvent.click(screen.getByText('Povraćaj glavnice'))
+    fireEvent.click(screen.getByText(/^Proknjiži \(\d+\)$/))
+    await screen.findByText('Zatvori')
+
+    expect(movements()).toHaveLength(1)
+    expect(creditLegs()).toHaveLength(0)
+    expect(heldText()).toContain(
+      'Stavka 1, Linija Primer: kretanje JE upisano, ali red glavnice od 4.000.000,00 RSD NIJE upisan '
+      + '(veza je prekinuta). Ne upisujte povraćaj ponovo — ponovno knjiženje izvoda ne bi upisalo ni red glavnice. '
+      + 'Unesite red glavnice ručno u Glavnoj knjizi, inače P&L nema tu otplatu.')
+    expect(db().rpcs.filter((r: any) => r.fn === 'delete_statement_cascade')).toHaveLength(0)
+  })
+
   it('says the schedule must be made again when a later movement stops the post', async () => {
     // Yesterday's repayment is recorded and rewrites the schedule; today's
     // drawdown is refused by the database. The post is taken back, the

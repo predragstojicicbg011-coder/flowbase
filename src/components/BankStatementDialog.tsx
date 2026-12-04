@@ -222,9 +222,11 @@ interface StatementRow {
    * The revolving line this INFLOW was drawn on, if it was.
    *
    * A drawdown arrives as revenue on the loan stream ('Krediti') and stays
-   * that way: the home page draws its "drawn" bars from the ledger and its
-   * balance from the movements. This records the movement BESIDE the revenue
-   * row, never instead of it.
+   * that way. This records the movement BESIDE the revenue row, never instead
+   * of it: the home page draws the "drawn" bars and the balance from the
+   * movements (`homeDebt.ts`), and the revenue row is what the ledger books —
+   * on the home page only the "Bez povučenih kredita" figure reads it, to take
+   * the loan out of income.
    */
   drawdown_credit_id: string
   /** An advance received (avans): kept only while the row is a direct revenue receipt. */
@@ -1201,10 +1203,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   //   that touched nothing, and nothing on screen said so.
   //
   //   A DRAWDOWN is recorded BESIDE the revenue row that already books the
-  //   money arriving, never instead of it. The home page draws its "drawn"
-  //   bars from the revenue rows on the loan stream and its balance from the
-  //   movements; one event, two books. A reader who made the bars read the
-  //   movements would double every drawdown the moment both records exist.
+  //   money arriving, never instead of it; one event, two books, each read by
+  //   its own reader. The home page draws its "drawn" bars and its balance
+  //   from the movements (`homeDebt.ts`); the revenue rows on the loan stream
+  //   feed only the "Bez povučenih kredita" figure, which takes the loan out
+  //   of income (`homeLedgerFigures.ts`). Neither reads the other's record,
+  //   so nothing is counted twice — keep it that way.
 
   /** The revolving lines, which are the only ones that have movements. */
   const revolvingCredits = useMemo(
@@ -1826,18 +1830,19 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      */
     const moveLine = async (row: StatementRow, movement: CreditMovement & { credit_id: string }, txId: string | null) => {
       const name = creditName(movement.credit_id)
-      const done = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
-      if (!done.ok) {
-        if (!done.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${done.message}`)
+      // `outcome`, not `done`: that name is the finished screen's state.
+      const outcome = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
+      if (!outcome.ok) {
+        if (!outcome.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${outcome.message}`)
         linesMoved.push(name)
-        movementNotes.push(`${rowLabel(row)}, ${name}: ${done.message}`)
+        movementNotes.push(`${rowLabel(row)}, ${name}: ${outcome.message}`)
         return
       }
       linesMoved.push(name)
       // Two channels on purpose: a note keeps the finished screen open, and a
       // count of rows written asks nothing of anybody.
-      sayWhatTheScheduleDid(movementNotes, name, done)
-      sayWhatTheScheduleWrote(scheduleWrote, name, done)
+      sayWhatTheScheduleDid(movementNotes, name, outcome)
+      sayWhatTheScheduleWrote(scheduleWrote, name, outcome)
     }
     /**
      * ── The movements are recorded after the bank lines, in date order ────
@@ -1978,10 +1983,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         //
         // The transaction just written IS the money arriving, booked as
         // revenue on the loan stream, and it is left exactly as it was. The
-        // home page draws its "drawn" bars from those rows and its balance
-        // from the movements: one event, two books. Making the bars read the
-        // movements instead would double every drawdown. Queued, and recorded
-        // after the loop in date order (see `movementJobs`).
+        // home page draws its "drawn" bars and its balance from the movement
+        // (`homeDebt.ts`); the revenue row feeds only the "Bez povučenih
+        // kredita" figure. One event, two books, each with its own reader.
+        // Queued, and recorded after the loop in date order (see
+        // `movementJobs`).
         const thisRow = row
         const txId: string | null = newTx?.id ?? null
         const drawn = drawsOnLine(row) ? movementOfRow(row) : undefined
@@ -2010,7 +2016,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             const repayPartner = partnerId
             movementJobs[row.id] = async () => {
               await moveLine(thisRow, repaid, txId)
-              await supabase.from('transactions').insert({
+              const { error: legErr } = await supabase.from('transactions').insert({
                 // The statement's batch, so "Obriši izvod" takes this leg with
                 // the bank line it came from. Reopening the statement leaves
                 // it out of the grid (`statementLines`).
@@ -2028,6 +2034,20 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                 note: creditNote('principal', theCreditName, null, legs.payable, thisRow.note || thisRow.description, legs.currency),
                 status: 'posted',
               })
+              // ── Checked, as the other two doors check it (final review m1) ──
+              //
+              // NOT thrown. By now the movement IS recorded, and a stop would
+              // take the statement back while the finished screen said nothing
+              // of a principal row that was never booked. Said instead, as the
+              // transaction dialog says it: what is written, what is not, and
+              // what to do. A note holds the finished screen open.
+              if (legErr) {
+                movementNotes.push(
+                  `${rowLabel(thisRow)}, ${theCreditName}: kretanje JE upisano, ali red glavnice od `
+                  + `${fmtMoney(legs.payable, legs.currency)} NIJE upisan (${withoutStop(legErr.message)}). `
+                  + 'Ne upisujte povraćaj ponovo — ponovno knjiženje izvoda ne bi upisalo ni red glavnice. '
+                  + 'Unesite red glavnice ručno u Glavnoj knjizi, inače P&L nema tu otplatu.')
+              }
             }
             // NOT `closeTheCredit`. A revolving facility repaid to nothing is
             // still a line — it may be drawn again, and closing it would stop
@@ -3974,10 +3994,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                   *
                                   * Asked where the money arrives, because that
                                   * is where it is known. The revenue row is
-                                  * written exactly as it always was — the home
-                                  * page draws its "drawn" bars from it — and
-                                  * the movement is recorded BESIDE it, for the
-                                  * balance. One event, two books.
+                                  * written exactly as it always was, for the
+                                  * ledger, and the movement is recorded BESIDE
+                                  * it — the home page draws its "drawn" bars
+                                  * and the balance from the movement
+                                  * (homeDebt.ts). One event, two books.
                                   *
                                   * Not asked while a posted statement is being
                                   * changed: saving it writes no movement, and a

@@ -2143,18 +2143,19 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
      */
     const moveLine = async (row: ImportRow, movement: CreditMovement & { credit_id: string }, txId: string | null) => {
       const name = fresh[movement.credit_id]?.name || 'linija'
-      const done = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
-      if (!done.ok) {
-        if (!done.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${done.message}`)
+      // `outcome`, not `done`: that name is the run's progress counter.
+      const outcome = await recordCreditMovement(supabase, { ...movement, transaction_id: txId })
+      if (!outcome.ok) {
+        if (!outcome.recorded) throw new Error(`${rowLabel(row)}, ${name}: ${outcome.message}`)
         linesMoved.push(name)
-        notesToActOn.push(`${rowLabel(row)}, ${name}: ${done.message}`)
+        notesToActOn.push(`${rowLabel(row)}, ${name}: ${outcome.message}`)
         return
       }
       linesMoved.push(name)
       // Two channels on purpose: a note is something to act on, and a count of
       // rows written asks nothing of anybody.
-      sayWhatTheScheduleDid(notesToActOn, name, done)
-      sayWhatTheScheduleWrote(notesToSee, name, done)
+      sayWhatTheScheduleDid(notesToActOn, name, outcome)
+      sayWhatTheScheduleWrote(notesToSee, name, outcome)
     }
     /**
      * ── The movements are recorded after the bank lines, in date order ────
@@ -2301,8 +2302,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       //
       // A drawdown: the transaction just written IS the money arriving,
       // booked as revenue on the loan stream, and it is left exactly as it
-      // was. The home page draws its "drawn" bars from those rows and its
-      // balance from the movements: one event, two books.
+      // was. The home page draws its "drawn" bars and its balance from the
+      // movement (`homeDebt.ts`); the revenue row feeds only the "Bez
+      // povučenih kredita" figure. One event, two books, each with its own
+      // reader, so nothing is counted twice.
       //
       // A principal repayment: the `repay` movement is what moves the
       // balance and reprices the interest schedule from that month on; one
