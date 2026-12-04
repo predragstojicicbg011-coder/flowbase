@@ -2181,7 +2181,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
      * Each row's job is queued when its bank line is written; a row skipped as
      * already imported queues none, and records no movement a second time.
      */
-    const movementJobs = new Map<ImportRow, () => Promise<void>>()
+    // Each job resolves to the bookings it wrote, which the runner after the
+    // loop adds to `bookingsWritten`: a job that changed the counter itself
+    // would be a closure over a loop-mutated variable (no-loop-func), and
+    // CRA's CI build on Vercel treats that warning as an error.
+    const movementJobs = new Map<ImportRow, () => Promise<number>>()
 
     try {
     for (let rowIndex = 0; rowIndex < accepted.length; rowIndex++) {
@@ -2327,6 +2331,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           movementJobs.set(row, async () => {
             await moveLine(thisRow, moved, txId)
             halfPosted.delete(row)
+            return 0
           })
         } else {
           const line = fresh[moved.credit_id]
@@ -2355,11 +2360,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             if (legErr) {
               throw new Error(`${label}, ${lineName}: povraćaj glavnice JE upisan na liniju, ali stavka glavnice nije mogla da se proknjiži: ${withoutStop(legErr.message)}`)
             }
-            bookingsWritten++
             // No instalment is settled, and the line is NOT closed: a
             // revolving facility repaid to nothing is still a line that may be
             // drawn on again (`closeCreditIfSettled` would leave it open).
             halfPosted.delete(row)
+            return 1
           })
         }
         done++; setProgress(Math.round((done / accepted.length) * 100)); continue
@@ -2735,7 +2740,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
     // every row's instalments are paid.
     for (const { row } of planned) {
       const job = movementJobs.get(row)
-      if (job) await job()
+      if (job) bookingsWritten += await job()
     }
     } catch (err: any) {
       // A booking refused partway: what this post wrote is taken back, and
