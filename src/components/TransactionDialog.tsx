@@ -47,7 +47,7 @@ import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { fmtDate } from './RevolvingCredits'
 import { planSave, isCrossTableMove, type TxTable, type TxType } from '../services/transactionMove'
-import { softDeleteRow } from '../services/writeOrder'
+import { softDeleteRow, deleteTransactionSafely } from '../services/writeOrder'
 import { fetchAllPartners } from '../services/allPartners'
 import {
   DOCUMENT_CURRENCIES, bookAmountsAtRate, getBookRates, partBookAmounts, partFromRsd, rateFor,
@@ -1536,10 +1536,59 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // and Novčani tok — plus one expense leg on the principal heading,
         // exactly where an annuity's principal lands (Mintflow 3cba289).
         //
-        // THE MOVEMENT IS WRITTEN FIRST. It is the write that can still be
-        // refused, and a refusal after the leg was written would leave an
-        // expense posted against a balance that never moved.
+        // ON A POSTED ROW THE MOVEMENT IS WRITTEN FIRST. It is the write that
+        // can still be refused, and a refusal after the leg was written would
+        // leave an expense posted against a balance that never moved.
+        //
+        // TYPED IN FRESH, THE LEG IS WRITTEN FIRST, and the movement points at
+        // it (Ruling R15). There is no bank line on this path, so the leg is
+        // the only row the movement can belong to — and a movement that
+        // belongs to no row is one no delete can ever remove: deleting the leg
+        // left the line owing less for good (final review I3). Refused, the
+        // leg is taken back.
         if (repayment) {
+          // The leg: the same figure the movement carries, the line's share of
+          // the payment, read off the same book columns.
+          const legRow = {
+            // The bank line's batch, so "Obriši izvod" takes this leg with it.
+            ...legBatch,
+            company_id: companyId || null,
+            bank_id: bankId || null,
+            partner_id: finalPartnerId || null,
+            transaction_date: txDate,
+            statement_number: statement || null,
+            type: 'credit_payment',
+            tx_subtype: 'expense',
+            ...legs.book(legs.payable),
+            pl_impact: true,
+            ...creditHeads!.principal,
+            // NOT `recurring`. A revolving line is repaid when the owner
+            // decides to, and a repayment marked monthly would put this
+            // figure into every following month of the cash forecast.
+            cf_type: 'one_time',
+            cf_frequency: null,
+            note: creditNote('principal', creditName, null, legs.payable, note, legs.currency),
+            status: 'posted',
+          }
+          /** What a recorded movement says, through the two channels. */
+          const sayRecorded = (done: Awaited<ReturnType<typeof recordCreditMovement>>) => {
+            if (!done.ok) {
+              // RECORDED, with only the schedule rewrite failed (Mintflow
+              // 3901898): the money moved and the movement says so, so the
+              // row and the leg beside it are saved too. The sentence — "do
+              // not enter it again", and where to make the schedule — holds
+              // the dialog open with its button dead.
+              creditNotes.push(`${creditName}: ${done.message}`)
+              return
+            }
+            // Two channels on purpose. `creditNotes` HOLDS THIS DIALOG OPEN
+            // with the button dead; `scheduleWrote` rides the success screen,
+            // which closes by itself. A stale forecast or a month kept at its
+            // old price is something to act on; a count of rows written is not.
+            sayWhatTheScheduleDid(creditNotes, creditName, done)
+            sayWhatTheScheduleWrote(scheduleWrote, creditName, done)
+          }
+
           if (alreadyRecorded) {
             // ── Recorded once, and the row still saveable ──────────────
             //
@@ -1568,31 +1617,36 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   + ` na dan ${fmtDate(repayment.moved_on)}, a dug i plan otplate kamate prate`
                   + ' kretanje, ne stavku. To dvoje se može uporediti ispod linije na stranici Krediti.'
                 : ''))
-          } else {
+          } else if (rowId) {
             const done = await recordCreditMovement(
               // The posted row this correction is being made on, carried onto
               // the movement so the two can be read together — and so saving it
-              // again finds the movement rather than writing a second. A NEW
-              // credit payment has no row to point at: this dialog writes no
-              // bank line of its own on this path, only the leg below.
+              // again finds the movement rather than writing a second.
               supabase, { ...repayment, transaction_id: rowId })
-            if (!done.ok) {
-              // RECORDED, with only the schedule rewrite failed (Mintflow
-              // 3901898): the money moved and the movement says so, so the
-              // row and the leg beside it are saved too. The sentence — "do
-              // not enter it again", and where to make the schedule — holds
-              // the dialog open with its button dead. Anything else stored
-              // nothing, and stops the save before the row or the leg.
-              if (!done.recorded) throw new Error(`${creditName}: ${done.message}`)
-              creditNotes.push(`${creditName}: ${done.message}`)
-            } else {
-              // Two channels on purpose. `creditNotes` HOLDS THIS DIALOG OPEN
-              // with the button dead; `scheduleWrote` rides the success screen,
-              // which closes by itself. A stale forecast or a month kept at its
-              // old price is something to act on; a count of rows written is not.
-              sayWhatTheScheduleDid(creditNotes, creditName, done)
-              sayWhatTheScheduleWrote(scheduleWrote, creditName, done)
+            // Not stored: nothing is, and the save stops before the row or
+            // the leg.
+            if (!done.ok && !done.recorded) throw new Error(`${creditName}: ${done.message}`)
+            sayRecorded(done)
+          } else {
+            const { data: leg, error: legErr } = await supabase
+              .from('transactions').insert(legRow).select('id').single()
+            if (legErr || !leg?.id) {
+              throw new Error(`${creditName}: red glavnice nije mogao da se upiše `
+                + `(${legErr?.message || 'baza nije vratila red'}), pa ni povraćaj nije upisan.`)
             }
+            const done = await recordCreditMovement(supabase, { ...repayment, transaction_id: leg.id })
+            if (!done.ok && !done.recorded) {
+              // Taken back the way the owner would delete it, through
+              // `delete_transaction_cascade`, which also removes a movement
+              // that landed while the answer did not ("ne zna se da li je
+              // kretanje upisano"): it points at this leg.
+              const back = await deleteTransactionSafely(supabase, { transactionId: leg.id })
+              if (back.ok) throw new Error(`${creditName}: ${done.message}`)
+              throw new Error(`${creditName}: ${done.message.replace(/\.+$/, '')}. `
+                + `Red glavnice od ${fmtMoney(legs.payable, legs.currency)} JE upisan, a nije mogao da se povuče: `
+                + `${back.message} Obrišite ga u Glavnoj knjizi.`)
+            }
+            sayRecorded(done)
           }
 
           // ── The posted row, corrected ────────────────────────────────
@@ -1618,30 +1672,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             }
           }
 
-          if (!alreadyRecorded) {
-            const { error: legErr } = await supabase.from('transactions').insert({
-              // The bank line's batch, so "Obriši izvod" takes this leg with it.
-              ...legBatch,
-              company_id: companyId || null,
-              bank_id: bankId || null,
-              partner_id: finalPartnerId || null,
-              transaction_date: txDate,
-              statement_number: statement || null,
-              type: 'credit_payment',
-              tx_subtype: 'expense',
-              // The same figure the movement carries: the line's share of the
-              // payment, read off the same book columns.
-              ...legs.book(legs.payable),
-              pl_impact: true,
-              ...creditHeads!.principal,
-              // NOT `recurring`. A revolving line is repaid when the owner
-              // decides to, and a repayment marked monthly would put this
-              // figure into every following month of the cash forecast.
-              cf_type: 'one_time',
-              cf_frequency: null,
-              note: creditNote('principal', creditName, null, legs.payable, note, legs.currency),
-              status: 'posted',
-            })
+          // On a posted row the leg follows the movement; typed in fresh it
+          // was written above, before it.
+          if (!alreadyRecorded && rowId) {
+            const { error: legErr } = await supabase.from('transactions').insert(legRow)
             // NOT thrown. By now the movement IS recorded (and, on a posted
             // row, the row saved), so "Transakcija nije proknjižena" would be
             // false, and a second save would find the movement, write no leg,

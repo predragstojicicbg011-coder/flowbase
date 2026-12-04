@@ -381,7 +381,7 @@ export function deleteConfirmText(
   movements?: LineMovement[] | null,
 ): string {
   const isBankLine = row.type === 'credit_payment' && row.pl_impact !== true
-  const moved = rowMovementText(movements)
+  const moved = rowMovementText(movements, row.type === 'credit_payment' && row.pl_impact === true)
   if (!isBankLine || settledInstalments === 0) {
     return moved ? ['Obrisati ovu transakciju?', '', ...moved].join('\n') : 'Obrisati ovu transakciju?'
   }
@@ -451,12 +451,22 @@ export const ROW_MOVEMENTS_UNKNOWN = 'Nije bilo moguće proveriti da li je ova s
  * again, a drawdown is no longer owed. The principal row a repayment posted is
  * NOT removed with it, as with an instalment. undefined: nothing was asked;
  * null: the read failed, which is said rather than read as none.
+ *
+ * `isLeg`: the row IS that principal row. A repayment typed in fresh in the
+ * transaction dialog has no bank line, so its movement points at its leg
+ * (Ruling R15), and deleting the leg takes the repayment with it. Telling the
+ * owner to delete "the principal row as well" would be telling him to delete
+ * the row he is deleting.
  */
-export function rowMovementText(movements: LineMovement[] | null | undefined): string[] | null {
+export function rowMovementText(movements: LineMovement[] | null | undefined, isLeg = false): string[] | null {
   if (movements === undefined) return null
   if (movements === null) return [ROW_MOVEMENTS_UNKNOWN]
   if (movements.length === 0) return null
-  const said = movements.map(m => m.kind === 'repay'
+  const said = movements.map(m => m.kind === 'repay' && isLeg
+    ? `Ova stavka je red glavnice povraćaja od ${lineAmount(m.amount, m.currency)} na liniji „${m.name}“, `
+      + 'i povraćaj je upisan uz nju. Brisanje uklanja i to kretanje, pa dug linije raste za '
+      + `${lineAmount(m.amount, m.currency)} — linija ponovo duguje taj iznos.`
+    : m.kind === 'repay'
     ? `Ova stavka je upisala povraćaj glavnice od ${lineAmount(m.amount, m.currency)} na liniji „${m.name}“. `
       + `Brisanje uklanja i to kretanje, pa dug linije raste za ${lineAmount(m.amount, m.currency)} — `
       + 'linija ponovo duguje taj iznos. Red glavnice koji je proknjižen uz povraćaj ostaje u P&L-u; '
@@ -468,16 +478,18 @@ export function rowMovementText(movements: LineMovement[] | null | undefined): s
 }
 
 /**
- * The movements one row carries, or null when they could not be read. A
- * credit leg (`credit_payment`, `pl_impact` true) never carries one — the
- * movement points at the bank line, or at the revenue row of a drawdown — so
- * it is not asked about.
+ * The movements one row carries, or null when they could not be read.
+ *
+ * A credit LEG is asked too. A repayment posted from a bank line points at the
+ * bank line, but one typed in fresh in the transaction dialog has no bank line
+ * and points at its principal leg (Ruling R15), and `delete_transaction_cascade`
+ * removes it with that leg. Skipping legs left that delete saying only
+ * "Obrisati ovu transakciju?" over a repayment it was about to undo.
  */
 async function rowMovements(
   client: SupabaseLike,
   row: { id: string; type?: string | null; pl_impact?: boolean | null },
 ): Promise<LineMovement[] | null> {
-  if (row.type === 'credit_payment' && row.pl_impact === true) return []
   try {
     const { data, error } = await client.from('credit_movements')
       .select('kind, amount, credits(name, currency)').eq('transaction_id', row.id)

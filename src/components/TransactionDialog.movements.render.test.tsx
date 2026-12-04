@@ -38,6 +38,8 @@ jest.mock('../supabase', () => {
     failUpdate: {} as Record<string, { message: string } | undefined>,
     /** `{ table: true }` — every update on that table matches no row. */
     missUpdate: {} as Record<string, boolean | undefined>,
+    /** Every rpc the dialog called, in order. */
+    rpcs: [] as { fn: string; args: any }[],
     seq: 0,
   }
 
@@ -144,7 +146,13 @@ jest.mock('../supabase', () => {
     return c
   }
 
-  return { supabase: { from: make, rpc: () => Promise.resolve({ data: null, error: null }) }, __db: db }
+  return {
+    supabase: {
+      from: make,
+      rpc: (fn: string, args: any) => { db.rpcs.push({ fn, args }); return Promise.resolve({ data: null, error: null }) },
+    },
+    __db: db,
+  }
 })
 jest.mock('../contexts/CompaniesContext', () => {
   const ctx = {
@@ -238,6 +246,7 @@ beforeEach(() => {
   const d = db()
   d.seq = 0
   d.writes.length = 0
+  d.rpcs.length = 0
   d.failInsert = {}
   d.failUpdate = {}
   d.missUpdate = {}
@@ -1148,19 +1157,52 @@ describe('writing it once', () => {
 // ── A new credit payment, not a correction ────────────────────────────────
 
 describe('a principal repayment typed in fresh', () => {
-  it('records the movement and the leg, with no posted row to point at', async () => {
-    // The dialog writes no bank line of its own on this path: the leg IS the
-    // row. So a NEW principal repayment has nothing to carry on the movement.
+  const typeAFreshRepayment = async () => {
     await openNewCreditPayment('1500000')
     await chooseCredit(LINE)
     fireEvent.click(screen.getByText('Povraćaj glavnice'))
     await save()
+  }
+
+  it('records the movement on the leg it wrote, so deleting the leg deletes the movement', async () => {
+    // The dialog writes no bank line of its own on this path: the leg IS the
+    // row. Ruling R15 (final review I3): the movement points at it, because a
+    // movement that points at nothing can never be deleted, and the line
+    // would owe less for good once the leg was.
+    await typeAFreshRepayment()
 
     expect(movements()).toHaveLength(1)
-    expect(movements()[0]).toMatchObject({ credit_id: LINE, kind: 'repay', amount: 1500000 })
-    expect(movements()[0].transaction_id).toBeNull()
     expect(creditLegs()).toHaveLength(1)
+    expect(movements()[0]).toMatchObject({ credit_id: LINE, kind: 'repay', amount: 1500000 })
+    expect(movements()[0].transaction_id).toBe(creditLegs()[0].id)
     expect(creditLegs()[0].cf_type).toBe('one_time')
     expect(wrote('transactions', 'update')).toHaveLength(0)
+  })
+
+  it('writes the leg first, and the movement after it', async () => {
+    await typeAFreshRepayment()
+    const order = db().writes.map((w: any) => w.table).filter((t: string) => t === 'transactions' || t === 'credit_movements')
+    expect(order).toEqual(['transactions', 'credit_movements'])
+  })
+
+  it('takes the leg back when the movement is not written, and says why', async () => {
+    db().failInsert.credit_movements = { message: 'odbijeno u bazi' }
+    await typeAFreshRepayment()
+
+    expect(warning()).toContain('Linija Primer: Upis kretanja nije uspeo: odbijeno u bazi')
+    expect(movements()).toHaveLength(1)
+    const legId = creditLegs()[0].id
+    expect(db().rpcs).toEqual([
+      { fn: 'delete_transaction_cascade', args: { p_transaction_id: legId, p_deleted_by: null } },
+    ])
+  })
+
+  it('writes no movement when the leg cannot be written', async () => {
+    db().failInsert.transactions = { message: 'veza je prekinuta' }
+    await typeAFreshRepayment()
+
+    expect(warning()).toContain('red glavnice nije mogao da se upiše (veza je prekinuta), pa ni povraćaj nije upisan.')
+    expect(movements()).toHaveLength(0)
+    expect(db().rpcs).toEqual([])
   })
 })

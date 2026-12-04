@@ -139,12 +139,13 @@ describe('confirmDeleteText', () => {
     expect(await confirmDeleteText(client, bankLine)).toContain('Obrišite i njih,')
   })
 
-  it('asks only for movements on any other row, nothing on a leg, and no legs when nothing was settled', async () => {
+  it('asks only for movements on a leg or any other row, and no legs when nothing was settled', async () => {
+    // A leg is asked too (Ruling R15): a repayment typed in fresh points at it.
     const other = fake({ instalments: { count: 2, error: null } })
     expect(await confirmDeleteText(other.client, leg)).toBe('Obrisati ovu transakciju?')
-    expect(other.asked).toEqual([])
+    expect(other.asked).toEqual(['credit_movements transaction_id=t-leg'])
     expect(await confirmDeleteText(other.client, expense)).toBe('Obrisati ovu transakciju?')
-    expect(other.asked).toEqual(['credit_movements transaction_id=t-x'])
+    expect(other.asked).toEqual(['credit_movements transaction_id=t-leg', 'credit_movements transaction_id=t-x'])
     const none = fake({ instalments: { count: 0, error: null } })
     expect(await confirmDeleteText(none.client, bankLine)).toBe('Obrisati ovu transakciju?')
     expect(none.asked).toEqual(['credit_movements transaction_id=t-line', 'credit_installments transaction_id=t-line'])
@@ -175,6 +176,20 @@ describe('the question names the revolving line a delete moves', () => {
     expect(t).toContain(`Ova stavka je upisala povraćaj glavnice od 1.500.000,00 RSD na liniji „${LINE_NAME}“.`)
     expect(t).toContain('dug linije raste za 1.500.000,00 RSD — linija ponovo duguje taj iznos.')
     expect(t).toContain('Red glavnice koji je proknjižen uz povraćaj ostaje u P&L-u')
+    expect(t).toContain('„Napravi plan otplate“')
+  })
+
+  it('a principal leg that carries a repayment typed in fresh: the line owes it again, and nothing else stays', async () => {
+    // Final review I3 / Ruling R15: the movement points at this leg, so the
+    // delete removes it. Telling him the principal row "stays in the P&L" and
+    // to delete it too would be about the row he is deleting.
+    const { client } = fake({ instalments: { count: 0, error: null }, movements: { data: [repayOn(1500000)], error: null } })
+    const t = await confirmDeleteText(client, leg)
+    expect(t.split('\n')[0]).toBe('Obrisati ovu transakciju?')
+    expect(t).toContain(`Ova stavka je red glavnice povraćaja od 1.500.000,00 RSD na liniji „${LINE_NAME}“, `
+      + 'i povraćaj je upisan uz nju. Brisanje uklanja i to kretanje, pa dug linije raste za 1.500.000,00 RSD '
+      + '— linija ponovo duguje taj iznos.')
+    expect(t).not.toContain('ostaje u P&L-u')
     expect(t).toContain('„Napravi plan otplate“')
   })
 
