@@ -32,9 +32,9 @@ import { MONTHS_SHORT_SR, srDate } from '../utils/months'
 // acting on a projection as though it were a measurement is the one mistake
 // this page can cause.
 
-const IN = '#00D47E'
-const OUT = '#FF5B5A'
-const BALANCE = '#4EA8FF'
+const IN = 'var(--green)'
+const OUT = 'var(--red)'
+const BALANCE = 'var(--blue)'
 
 const PAD = { l: 62, r: 16, t: 16, b: 46 }
 
@@ -132,7 +132,7 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
           <span style={{
             ...deck.hint,
             color: timeline.trough.amount < 0 ? OUT
-              : timeline.trough.amount < timeline.position!.amount * 0.3 ? '#F5A623' : C.dim,
+              : timeline.trough.amount < timeline.position!.amount * 0.3 ? 'var(--amber)' : C.dim,
           }}>
             najniže {money(timeline.trough.amount)} u {monthTick(timeline.trough.month)}
           </span>
@@ -153,8 +153,8 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
                 not a third kind of thing, it is both of the other two. */}
             <pattern id="cf-part" width="6" height="6" patternUnits="userSpaceOnUse"
               patternTransform="rotate(45)">
-              <rect width="6" height="6" fill="rgba(255,255,255,0.04)" />
-              <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,0.28)" strokeWidth="2" />
+              <rect width="6" height="6" style={{ fill: 'var(--ink-a04)' }} />
+              <line x1="0" y1="0" x2="0" y2="6" style={{ stroke: 'var(--ink-line-a28)' }} strokeWidth="2" />
             </pattern>
           </defs>
 
@@ -171,7 +171,7 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
           {firstProjected > 0 && (
             <line
               x1={PAD.l + step * firstProjected} x2={PAD.l + step * firstProjected}
-              y1={PAD.t} y2={PAD.t + plot} stroke="rgba(255,255,255,0.16)" strokeWidth={1} />
+              y1={PAD.t} y2={PAD.t + plot} style={{ stroke: 'var(--ink-a16)' }} strokeWidth={1} />
           )}
 
           {rows.map((r, i) => {
@@ -234,14 +234,14 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
                     is looking at, and the faintest thing on the chart. */}
                 <rect x={cx - bw - 1} y={yOf(r.inflow)} width={bw}
                   height={Math.max(1, mid - yOf(r.inflow))} rx={4}
-                  fill={IN} opacity={r.basis === 'projected' ? 0.5 : 1} />
+                  style={{ fill: IN }} opacity={r.basis === 'projected' ? 0.5 : 1} />
                 {/* A month whose refunds outweigh its spending has no outflow
                     to draw: a bar needs a size above zero, so none, and no
                     minimum-height sliver in its place. */}
                 {r.outflow > 0 && (
                   <rect x={cx + 1} y={mid} width={bw}
                     height={Math.max(1, yOf(-r.outflow) - mid)} rx={4}
-                    fill={OUT} opacity={r.basis === 'projected' ? 0.5 : 1} />
+                    style={{ fill: OUT }} opacity={r.basis === 'projected' ? 0.5 : 1} />
                 )}
                 {r.basis === 'partial' && (
                   <>
@@ -263,12 +263,12 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
               entirely, which is what keeps it readable beside two colours a
               CVD reader may not separate. */}
           {balancePath && (
-            <polyline points={balancePath} fill="none" stroke={BALANCE} strokeWidth={2}
+            <polyline points={balancePath} fill="none" style={{ stroke: BALANCE }} strokeWidth={2}
               strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
           )}
           {rows.map((r, i) => r.closing === null ? null : (
             <circle key={r.month} cx={cxOf(i)} cy={yOf(r.closing)} r={4}
-              fill={r.closing < 0 ? OUT : BALANCE} style={{ stroke: C.bg }} strokeWidth={2}
+              style={{ fill: r.closing < 0 ? OUT : BALANCE, stroke: C.bg }} strokeWidth={2}
               pointerEvents="none" />
           ))}
         </svg>
@@ -283,7 +283,7 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
           Stanje na kraju meseca
         </span>
         <span style={deck.legendItem}>
-          <span style={{ ...deck.swatch, background: 'rgba(255,255,255,0.22)' }} />
+          <span style={{ ...deck.swatch, background: 'var(--ink-fill-a22)' }} />
           Šrafirano — tekući mesec · Bledo — očekivano
         </span>
       </div>
@@ -301,15 +301,15 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
 const st: Record<string, React.CSSProperties> = {
   title: { fontSize: '13px', fontWeight: 600, color: C.text },
   problems: {
-    background: 'rgba(245,166,35,0.08)', border: '1px solid rgba(245,166,35,0.3)',
+    background: 'var(--amber-a08)', border: '1px solid var(--amber-a30)',
     borderRadius: '9px', padding: '9px 12px', marginBottom: '10px',
   },
-  problem: { fontSize: '11.5px', color: '#F5A623', lineHeight: 1.55 },
+  problem: { fontSize: '11.5px', color: 'var(--amber)', lineHeight: 1.55 },
   tipHead: { fontSize: '11.5px', color: C.text, fontWeight: 600, marginBottom: '5px' },
   tipRow: {
     display: 'flex', justifyContent: 'space-between', gap: '14px',
     fontSize: '11px', color: C.dim, lineHeight: 1.7,
   },
   tipNote: { fontSize: '10.5px', color: C.faint, marginTop: '5px', lineHeight: 1.45 },
-  note: { fontSize: '11px', color: '#5C7894', lineHeight: 1.55, marginTop: '9px', maxWidth: '820px' },
+  note: { fontSize: '11px', color: 'var(--text-4)', lineHeight: 1.55, marginTop: '9px', maxWidth: '820px' },
 }

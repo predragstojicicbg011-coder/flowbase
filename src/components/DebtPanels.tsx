@@ -36,11 +36,11 @@ import {
 // as one colour.
 
 /** Principal against the cost of carrying it. */
-const PRINCIPAL = '#3585D0'
-const INTEREST = '#C08020'
+const PRINCIPAL = 'var(--spend-left)'
+const INTEREST = 'var(--spend-right)'
 /** The two kinds of obligation. */
-const ANNUITY = '#2B9C74'
-const REVOLVING = '#B25DC0'
+const ANNUITY = 'var(--chart-annuity)'
+const REVOLVING = 'var(--chart-revolving)'
 
 /**
  * The currency every figure here is in — the one the page converted the
@@ -182,7 +182,7 @@ export default function DebtPanels(p: DebtPanelsProps) {
           ))}
           <span style={deck.legendItem}>iznosi u {p.currency || 'RSD'}</span>
           {p.unpriced > 0 && (
-            <span style={{ fontSize: '10.5px', color: '#F5A623' }}>
+            <span style={{ fontSize: '10.5px', color: 'var(--amber)' }}>
               {countOf(p.unpriced, 'revolving kredit', 'revolving kredita', 'revolving kredita')} još {plural(p.unpriced, 'nema', 'nemaju', 'nema')} kamatnu stopu, pa {plural(p.unpriced, 'njegova', 'njihova', 'njihova')} kamata nije u ovim grafikonima
             </span>
           )}
@@ -205,27 +205,27 @@ function Figures({ f, balance, unpriced, span }: {
   const now = balance.length > 0 ? f.openingBalance : 0
   const cards = [
     {
-      label: 'Dug sada', value: money(now), accent: '#4EA8FF',
+      label: 'Dug sada', value: money(now), accent: 'var(--blue)',
       sub: 'preostala glavnica',
     },
     {
-      label: 'Dospeva u periodu', value: money(f.total), accent: '#F5A623',
+      label: 'Dospeva u periodu', value: money(f.total), accent: 'var(--amber)',
       sub: `${money(f.principal)} glavnica · ${money(f.interest)} kamata`,
     },
     {
-      label: 'Narednih 12 meseci', value: money(f.next12), accent: '#4EA8FF',
+      label: 'Narednih 12 meseci', value: money(f.next12), accent: 'var(--blue)',
       sub: 'glavnica i kamata zajedno',
     },
     {
       label: 'Najteži mesec',
       value: f.peak ? money(f.peak.amount) : '—',
-      accent: f.peak && f.peak.amount > f.next12 / 6 ? '#FF5B5A' : '#00D47E',
+      accent: f.peak && f.peak.amount > f.next12 / 6 ? 'var(--red)' : 'var(--green)',
       sub: f.peak ? monthLabel(f.peak.month, true) : 'ništa nije zakazano',
     },
     {
       label: 'Dug otplaćen za',
       value: f.clearsIn ? `${f.clearsIn} mes.` : '—',
-      accent: '#00D47E',
+      accent: 'var(--green)',
       sub: f.clearsIn
         ? monthLabel(balance[f.clearsIn - 1].month, true)
         : span > 0 ? `ne u ovom periodu` : 'nema duga',
@@ -236,13 +236,13 @@ function Figures({ f, balance, unpriced, span }: {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(168px, 1fr))', gap: '10px', marginBottom: '14px' }}>
       {cards.map(c => (
         <div key={c.label} style={{ background: C.bg, border: `1px solid ${C.line}`, borderTop: `2.5px solid ${c.accent}`, borderRadius: '12px', padding: '14px 16px' }}>
-          <div style={{ fontSize: '9.5px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.11em', marginBottom: '8px' }}>{c.label}</div>
+          <div style={{ fontSize: '9.5px', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.11em', marginBottom: '8px' }}>{c.label}</div>
           <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '21px', color: c.accent, lineHeight: 1 }}>{c.value}</div>
-          <div style={{ fontSize: '10.5px', color: 'rgba(255,255,255,0.28)', marginTop: '7px' }}>{c.sub}</div>
+          <div style={{ fontSize: '10.5px', color: 'var(--ink-a28)', marginTop: '7px' }}>{c.sub}</div>
         </div>
       ))}
       {unpriced > 0 && (
-        <div style={{ gridColumn: '1 / -1', fontSize: '11px', color: '#F5A623' }}>
+        <div style={{ gridColumn: '1 / -1', fontSize: '11px', color: 'var(--amber)' }}>
           Kamata za {countOf(unpriced, 'revolving kredit', 'revolving kredita', 'revolving kredita')} nije u ovim
           iznosima — unesite referentnu stopu na tranši da biste je obračunali.
         </div>
@@ -311,11 +311,11 @@ function DueChart({ rows, w, onTip }: {
             <rect x={PAD.l + band * i} y={PAD.t} width={band} height={ih} fill="transparent" />
             {r.principal > 0 && (
               <rect x={cx(i) - barW / 2} y={yPrincipal} width={barW}
-                height={Math.max(PAD.t + ih - yPrincipal, 1)} rx="2.5" fill={PRINCIPAL} opacity="0.92" />
+                height={Math.max(PAD.t + ih - yPrincipal, 1)} rx="2.5" style={{ fill: PRINCIPAL }} opacity="0.92" />
             )}
             {r.interest > 0 && (
               <rect x={cx(i) - barW / 2} y={yTop} width={barW}
-                height={Math.max(yPrincipal - yTop - 1.5, 1)} rx="2.5" fill={INTEREST} opacity="0.92" />
+                height={Math.max(yPrincipal - yTop - 1.5, 1)} rx="2.5" style={{ fill: INTEREST }} opacity="0.92" />
             )}
             {i % every === 0 && (
               <text x={cx(i)} y={H - 14} textAnchor="middle" fontSize="10" style={{ fill: C.dim }}>
@@ -374,10 +374,10 @@ function BalanceChart({ points, w, onTip }: {
 
       {/* Annuity along the bottom, revolving stacked on it: the cliff reads as
           a cliff rather than as a band that happens to end. */}
-      <path d={band(() => 0, p => p.annuity)} fill={ANNUITY} opacity="0.30" />
-      <path d={band(p => p.annuity, p => p.total)} fill={REVOLVING} opacity="0.30" />
-      <path d={line(p => p.annuity)} fill="none" stroke={ANNUITY} strokeWidth="2" strokeLinejoin="round" />
-      <path d={line(p => p.total)} fill="none" stroke={REVOLVING} strokeWidth="2" strokeLinejoin="round" />
+      <path d={band(() => 0, p => p.annuity)} style={{ fill: ANNUITY }} opacity="0.30" />
+      <path d={band(p => p.annuity, p => p.total)} style={{ fill: REVOLVING }} opacity="0.30" />
+      <path d={line(p => p.annuity)} fill="none" style={{ stroke: ANNUITY }} strokeWidth="2" strokeLinejoin="round" />
+      <path d={line(p => p.total)} fill="none" style={{ stroke: REVOLVING }} strokeWidth="2" strokeLinejoin="round" />
 
       {points.map((p, i) => (
         <g key={p.month}>
@@ -460,10 +460,10 @@ function CreditsChart({ rows, w, onTip }: {
               {r.kind === 'revolving' ? 'revolving' : 'anuitetni'}
             </text>
 
-            <rect x={x0} y={yTop} width={Math.max(pw, 2)} height={BAR} rx="3" fill={colour} opacity="0.92" />
+            <rect x={x0} y={yTop} width={Math.max(pw, 2)} height={BAR} rx="3" style={{ fill: colour }} opacity="0.92" />
             {iw2 > 0 && (
               <rect x={x0 + pw + 1.5} y={yTop} width={Math.max(iw2, 1)} height={BAR} rx="3"
-                fill={colour} opacity="0.38" />
+                style={{ fill: colour }} opacity="0.38" />
             )}
 
             <text x={x0 + pw + iw2 + 8} y={yTop + BAR - 3.5} fontSize="10.5"

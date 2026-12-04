@@ -7,6 +7,7 @@ import { supabase } from '../supabase'
 import { useNav } from '../navigation'
 import type { Page } from '../navigation'
 import { fmtMoney, fmtNum } from '../utils/formatters'
+import { withAlpha } from '../services/themeColor'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
 import MetricCard from '../components/MetricCard'
 import DebtFlowsChart from '../components/DebtFlowsChart'
@@ -97,7 +98,7 @@ const PARTNER_TYPE_LABEL: Record<string, string> = {
 type Entity = 'all' | string
 
 /** Chip colours, handed out to companies in name order. */
-const ENTITY_COLORS = ['#185FA5', '#BA7517', '#D4537E', '#7C3AED', '#0891B2']
+const ENTITY_COLORS = ['var(--entity-sfbc)', 'var(--entity-const)', 'var(--entity-social)', 'var(--chart-purple)', 'var(--chart-cyan)']
 
 // ── Area Chart ───────────────────────────────────────────
 function AreaChart({ months, revenues, expenses }: { months: string[]; revenues: number[]; expenses: number[] }) {
@@ -141,20 +142,20 @@ function AreaChart({ months, revenues, expenses }: { months: string[]; revenues:
       <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ overflow: 'visible' }}>
         <defs>
           <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00D47E" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#00D47E" stopOpacity="0.02" />
+            <stop offset="0%" style={{ stopColor: 'var(--green)' }} stopOpacity="0.22" />
+            <stop offset="100%" style={{ stopColor: 'var(--green)' }} stopOpacity="0.02" />
           </linearGradient>
           <linearGradient id="expGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#FF5B5A" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#FF5B5A" stopOpacity="0.02" />
+            <stop offset="0%" style={{ stopColor: 'var(--red)' }} stopOpacity="0.18" />
+            <stop offset="100%" style={{ stopColor: 'var(--red)' }} stopOpacity="0.02" />
           </linearGradient>
         </defs>
 
         {/* Grid lines */}
         {ticks.map((t, i) => (
           <g key={i}>
-            <line x1={padL} y1={t.y} x2={W - padR} y2={t.y} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-            <text x={padL - 6} y={t.y + 4} textAnchor="end" fontSize="9" fill="rgba(255,255,255,0.30)" fontFamily="system-ui">{fmt(t.v)}</text>
+            <line x1={padL} y1={t.y} x2={W - padR} y2={t.y} style={{ stroke: 'var(--ink-a06)' }} strokeWidth="1" />
+            <text x={padL - 6} y={t.y + 4} textAnchor="end" fontSize="9" style={{ fill: 'var(--text-3)' }} fontFamily="system-ui">{fmt(t.v)}</text>
           </g>
         ))}
 
@@ -165,13 +166,13 @@ function AreaChart({ months, revenues, expenses }: { months: string[]; revenues:
         {/* Lines. Each draws itself once, and each measures its own length —
             a dash pattern guessed at leaves a gap that never closes. */}
         <polyline ref={expRef} className="mf-draw" data-testid="expenses-line" points={expPts} fill="none"
-          stroke="#FF5B5A" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity="0.8" />
+          style={{ stroke: 'var(--red)' }} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" opacity="0.8" />
         <polyline ref={revRef} className="mf-draw" points={revPts} fill="none"
-          stroke="#00D47E" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+          style={{ stroke: 'var(--green)' }} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
 
         {/* Month labels */}
         {months.map((m, i) => (
-          <text key={m} x={xPos(i)} y={H - 4} textAnchor="middle" fontSize="9" fill={hovered === i ? '#DCE9F6' : 'rgba(255,255,255,0.30)'} fontFamily="system-ui" fontWeight={hovered === i ? '600' : '400'}>{m}</text>
+          <text key={m} x={xPos(i)} y={H - 4} textAnchor="middle" fontSize="9" style={{ fill: hovered === i ? 'var(--text-1)' : 'var(--text-3)' }} fontFamily="system-ui" fontWeight={hovered === i ? '600' : '400'}>{m}</text>
         ))}
 
         {/* Hover zones + dots */}
@@ -179,14 +180,14 @@ function AreaChart({ months, revenues, expenses }: { months: string[]; revenues:
           <g key={`h${i}`}>
             {hovered === i && (
               <>
-                <line x1={xPos(i)} y1={padT} x2={xPos(i)} y2={padT + chartH} stroke="rgba(255,255,255,0.10)" strokeWidth="1" strokeDasharray="3,2" />
-                <circle cx={xPos(i)} cy={yPos(revenues[i])} r="4" fill="#00D47E" stroke="#0D1B2C" strokeWidth="2" />
-                <circle cx={xPos(i)} cy={yPos(expenses[i])} r="4" data-testid="expenses-dot" fill="#FF5B5A" stroke="#0D1B2C" strokeWidth="2" />
+                <line x1={xPos(i)} y1={padT} x2={xPos(i)} y2={padT + chartH} style={{ stroke: 'var(--ink-a10)' }} strokeWidth="1" strokeDasharray="3,2" />
+                <circle cx={xPos(i)} cy={yPos(revenues[i])} r="4" style={{ fill: 'var(--green)', stroke: 'var(--surface)' }} strokeWidth="2" />
+                <circle cx={xPos(i)} cy={yPos(expenses[i])} r="4" data-testid="expenses-dot" style={{ fill: 'var(--red)', stroke: 'var(--surface)' }} strokeWidth="2" />
                 {/* Tooltip */}
-                <rect x={Math.max(Math.min(xPos(i) - 70, W - padR - 140), padL)} y={padT + 4} width="140" height="42" rx="6" fill="#0D1B2A" opacity="0.88" />
-                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 17} textAnchor="middle" fontSize="9.5" fill="#5DCAA5" fontFamily="system-ui" fontWeight="600">{m}</text>
-                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 29} textAnchor="middle" fontSize="8.5" fill="#9FE1CB" fontFamily="system-ui">Prihodi: {fmt(revenues[i])}</text>
-                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 40} textAnchor="middle" fontSize="8.5" fill="#F5A9A9" fontFamily="system-ui">Troškovi: {fmt(expenses[i])}</text>
+                <rect x={Math.max(Math.min(xPos(i) - 70, W - padR - 140), padL)} y={padT + 4} width="140" height="42" rx="6" style={{ fill: 'var(--chart-tip-bg)' }} opacity="0.88" />
+                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 17} textAnchor="middle" fontSize="9.5" style={{ fill: 'var(--mint)' }} fontFamily="system-ui" fontWeight="600">{m}</text>
+                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 29} textAnchor="middle" fontSize="8.5" style={{ fill: 'var(--chart-tip-in)' }} fontFamily="system-ui">Prihodi: {fmt(revenues[i])}</text>
+                <text x={Math.max(Math.min(xPos(i), W - padR - 70), padL + 70)} y={padT + 40} textAnchor="middle" fontSize="8.5" style={{ fill: 'var(--chart-tip-out)' }} fontFamily="system-ui">Troškovi: {fmt(expenses[i])}</text>
               </>
             )}
             <rect
@@ -205,8 +206,8 @@ function AreaChart({ months, revenues, expenses }: { months: string[]; revenues:
         {/* Dots at ends */}
         {n > 0 && (
           <>
-            <circle cx={xPos(n - 1)} cy={yPos(revenues[n - 1])} r="3" fill="#00D47E" stroke="#0D1B2C" strokeWidth="1.5" />
-            <circle cx={xPos(n - 1)} cy={yPos(expenses[n - 1])} r="3" fill="#FF5B5A" stroke="#0D1B2C" strokeWidth="1.5" />
+            <circle cx={xPos(n - 1)} cy={yPos(revenues[n - 1])} r="3" style={{ fill: 'var(--green)', stroke: 'var(--surface)' }} strokeWidth="1.5" />
+            <circle cx={xPos(n - 1)} cy={yPos(expenses[n - 1])} r="3" style={{ fill: 'var(--red)', stroke: 'var(--surface)' }} strokeWidth="1.5" />
           </>
         )}
       </svg>
@@ -220,7 +221,7 @@ function DonutChart({ segments }: { segments: { label: string; value: number; co
   // no slice; the legend beside the donut still lists it, with its minus. The
   // rest are shares of what is above zero, so together they make the circle.
   const total = segments.reduce((s, seg) => s + drawn(seg.value), 0)
-  if (!total) return <div style={{ width: 120, height: 120, borderRadius: '50%', background: 'rgba(255,255,255,0.06)' }} />
+  if (!total) return <div style={{ width: 120, height: 120, borderRadius: '50%', background: 'var(--ink-a06)' }} />
   const r = 45
   const cx = 60
   const cy = 60
@@ -248,12 +249,12 @@ function DonutChart({ segments }: { segments: { label: string; value: number; co
   return (
     <svg width={120} height={120} viewBox="0 0 120 120">
       {arcs.map((arc, i) => (
-        <path key={i} d={arc.d} fill={arc.color} fillOpacity="0.9" stroke="#0D1B2C" strokeWidth="1.5"
+        <path key={i} d={arc.d} style={{ fill: arc.color, stroke: 'var(--surface)' }} fillOpacity="0.9" strokeWidth="1.5"
           role="img" aria-label={`Isečak: ${arc.label}`} data-sweep={arc.sweep.toFixed(2)} />
       ))}
-      <circle cx={cx} cy={cy} r={28} fill="#0D1B2C" />
-      <text x={cx} y={cy - 4} textAnchor="middle" fontSize="10" fill="#7A9BB8" fontFamily="system-ui">TROŠKOVI</text>
-      <text x={cx} y={cy + 10} textAnchor="middle" fontSize="9" fill="rgba(255,255,255,0.30)" fontFamily="system-ui">struktura</text>
+      <circle cx={cx} cy={cy} r={28} style={{ fill: 'var(--surface)' }} />
+      <text x={cx} y={cy - 4} textAnchor="middle" fontSize="10" style={{ fill: 'var(--text-2)' }} fontFamily="system-ui">TROŠKOVI</text>
+      <text x={cx} y={cy + 10} textAnchor="middle" fontSize="9" style={{ fill: 'var(--text-3)' }} fontFamily="system-ui">struktura</text>
     </svg>
   )
 }
@@ -267,10 +268,10 @@ function HBar({ label, value, max, color, sub }: { label: string; value: number;
   return (
     <div style={{ marginBottom: '10px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-        <span style={{ fontSize: '12px', color: '#DCE9F6', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, maxWidth: '60%' }}>{label}</span>
-        <span style={{ fontSize: '12px', color: '#7A9BB8', whiteSpace: 'nowrap' as const }}>{format(value, 0)}{sub ? ` · ${sub}` : ''}</span>
+        <span style={{ fontSize: '12px', color: 'var(--text-1)', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, maxWidth: '60%' }}>{label}</span>
+        <span style={{ fontSize: '12px', color: 'var(--text-2)', whiteSpace: 'nowrap' as const }}>{format(value, 0)}{sub ? ` · ${sub}` : ''}</span>
       </div>
-      <div style={{ height: '5px', background: 'rgba(255,255,255,0.06)', borderRadius: '3px', overflow: 'hidden' }}>
+      <div style={{ height: '5px', background: 'var(--ink-a06)', borderRadius: '3px', overflow: 'hidden' }}>
         <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: '3px', transition: 'width 0.6s ease' }} />
       </div>
     </div>
@@ -338,18 +339,20 @@ export default function Dashboard() {
   // One chip for everything together and one per company. Shown only when
   // there is more than one company; with one, "all" IS that company.
   const entities = [
-    { id: 'all' as Entity, name: showPicker ? 'Sve firme' : (defaultCompany?.name || 'Sve firme'), sub: 'Zbirno', badge: 'SVE', color: '#1D9E75', bg: 'rgba(29,158,117,0.08)' },
+    { id: 'all' as Entity, name: showPicker ? 'Sve firme' : (defaultCompany?.name || 'Sve firme'), sub: 'Zbirno', badge: 'SVE', color: 'var(--entity-constel)', bg: 'var(--entity-constel-a08)' },
     ...companies.map((c, i) => {
       const color = ENTITY_COLORS[i % ENTITY_COLORS.length]
       return {
         id: c.id as Entity, name: c.name, sub: (c.currencies || []).join('/') || c.currency || '',
-        badge: c.currency || '', color, bg: `${color}14`,
+        // The chip's tint: the colour at the hex alpha 14 it used to append
+        // (`${color}14`), which is no colour once `color` is a var().
+        badge: c.currency || '', color, bg: withAlpha(color, '7.84%'),
       }
     }),
   ]
 
 
-  const CATEGORY_COLORS = ['#1D9E75', '#185FA5', '#BA7517', '#D4537E', '#7C3AED', '#0891B2', '#DC2626', '#059669']
+  const CATEGORY_COLORS = ['var(--entity-constel)', 'var(--entity-sfbc)', 'var(--entity-const)', 'var(--entity-social)', 'var(--chart-purple)', 'var(--chart-cyan)', 'var(--chart-red)', 'var(--chart-emerald)']
 
   const getCompanyId = useCallback(() => (entity === 'all' ? null : entity), [entity])
 
@@ -556,7 +559,7 @@ export default function Dashboard() {
         <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '2rem' }}>
           <div>
             <div style={s.greetingDate}>{new Date().toLocaleDateString('sr-Latn-RS', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).toUpperCase()}</div>
-            <h1 style={s.greetingTitle}>{greeting}, <span style={{ color: '#00D47E', fontStyle: 'italic' }}>{username}</span></h1>
+            <h1 style={s.greetingTitle}>{greeting}, <span style={{ color: 'var(--green)', fontStyle: 'italic' }}>{username}</span></h1>
           </div>
           {/* Period bar inline */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const }}>
@@ -572,7 +575,7 @@ export default function Dashboard() {
             {/* Whole months, both ends inclusive; neither end past this month. */}
             <input type="month" aria-label="Od meseca" value={win.from} max={thisMonth}
               onChange={e => setWin(w => withFrom(w, e.target.value, todayISO()))} style={s.dateInput} />
-            <span style={{ color: 'rgba(255,255,255,0.30)', fontSize: '12px' }}>→</span>
+            <span style={{ color: 'var(--text-3)', fontSize: '12px' }}>→</span>
             <input type="month" aria-label="Do meseca" value={win.to} max={thisMonth}
               onChange={e => setWin(w => withTo(w, e.target.value, todayISO()))} style={s.dateInput} />
           </div>
@@ -585,12 +588,12 @@ export default function Dashboard() {
             return (
               <div key={e.id} style={{ ...s.entityChip, ...(active ? { ...s.entityChipActive, borderColor: e.color, background: e.bg } : {}) }}
                 onClick={() => setEntity(e.id)}>
-                <div style={{ ...s.entityDot, background: active ? e.color : 'rgba(255,255,255,0.15)' }} />
+                <div style={{ ...s.entityDot, background: active ? e.color : 'var(--ink-fill-a15)' }} />
                 <div>
-                  <div style={{ fontSize: '13px', fontWeight: active ? '600' : '400', color: active ? '#fff' : 'rgba(255,255,255,0.44)' }}>{e.name}</div>
-                  <div style={{ fontSize: '10px', color: active ? e.color : '#7A9BB8', fontWeight: '500' }}>{e.sub}</div>
+                  <div style={{ fontSize: '13px', fontWeight: active ? '600' : '400', color: active ? 'var(--text-max)' : 'var(--ink-a44)' }}>{e.name}</div>
+                  <div style={{ fontSize: '10px', color: active ? e.color : 'var(--text-2)', fontWeight: '500' }}>{e.sub}</div>
                 </div>
-                <div style={{ ...s.entityBadgePill, background: active ? e.color : 'rgba(255,255,255,0.06)', color: active ? '#fff' : 'rgba(255,255,255,0.30)' }}>{e.badge}</div>
+                <div style={{ ...s.entityBadgePill, background: active ? e.color : 'var(--ink-a06)', color: active ? 'var(--white)' : 'var(--text-3)' }}>{e.badge}</div>
               </div>
             )
           })}
@@ -607,8 +610,8 @@ export default function Dashboard() {
             amount={loading ? undefined : metrics.totalRevenue}
             format={money}
             sub={`${windowLabel(win)} · ${activeEntity.name}`}
-            color="#00D47E"
-            darkColor="#00D47E"
+            color="var(--green)"
+            darkColor="var(--green)"
             sparklineData={sparkRevenue}
             notes={revenueNotes}
           />
@@ -620,8 +623,8 @@ export default function Dashboard() {
             amount={loading ? undefined : metrics.totalExpenses}
             format={money}
             sub={metrics.totalRevenue > 0 ? `${((metrics.totalExpenses / metrics.totalRevenue) * 100).toFixed(0)}% prihoda` : 'Nema prihoda'}
-            color="#FF5B5A"
-            darkColor="#FF5B5A"
+            color="var(--red)"
+            darkColor="var(--red)"
             sparklineData={sparkExpenses}
             notes={expenseNotes}
           />
@@ -633,8 +636,8 @@ export default function Dashboard() {
             amount={loading ? undefined : metrics.netProfit}
             format={money}
             sub={`Marža ${margin.toFixed(1).replace('.', ',')}%`}
-            color={metrics.netProfit >= 0 ? '#00D47E' : '#FF5B5A'}
-            darkColor={metrics.netProfit >= 0 ? '#00D47E' : '#FF5B5A'}
+            color={metrics.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}
+            darkColor={metrics.netProfit >= 0 ? 'var(--green)' : 'var(--red)'}
             sparklineData={monthlyData.map(m => m.revenue - m.expenses)}
             notes={netNotes}
           />
@@ -644,8 +647,8 @@ export default function Dashboard() {
             label="Potraživanja"
             value={loading ? '—' : metrics.openInvoicesCount > 0 ? money(metrics.unpaidInvoices) : fmtMoney(0, currency, 0)}
             sub={`${metrics.openInvoicesCount} otvoreno${metrics.overdueCount > 0 ? ` · ${metrics.overdueCount} u kašnjenju` : ''} · obaveze ${money(metrics.payablesTotal)}`}
-            color={metrics.overdueCount > 0 ? '#F5A623' : '#00D47E'}
-            darkColor={metrics.overdueCount > 0 ? '#F5A623' : '#00D47E'}
+            color={metrics.overdueCount > 0 ? 'var(--amber)' : 'var(--green)'}
+            darkColor={metrics.overdueCount > 0 ? 'var(--amber)' : 'var(--green)'}
             sparklineData={[]}
             notes={loading ? [] : [`kasni ${money(metrics.receivablesOverdue)} · dospeva u 7 dana ${money(metrics.receivablesDueSoon)}`]}
           />
@@ -661,8 +664,8 @@ export default function Dashboard() {
             sub={debtError ? `Krediti nisu učitani: ${debtError}`
               : debt?.notConverted ? debt.notConverted
               : debt && !debt.hasBook ? 'nema kredita u evidenciji' : 'duguje se na kraju perioda'}
-            color="#4EA8FF"
-            darkColor="#4EA8FF"
+            color="var(--blue)"
+            darkColor="var(--blue)"
             sparklineData={debt && !debt.notConverted ? debt.months.map(m => m.balance) : []}
             notes={loading || !debt || !debt.hasBook || debt.notConverted ? [] : [
               `Povučeno: ${money(debt.drawn)}`,
@@ -683,16 +686,16 @@ export default function Dashboard() {
               <div style={s.cardHeader}>
                 <div>
                   <div style={s.cardTitle}>Prihodi i troškovi</div>
-                  <div style={{ fontSize: '10.5px', color: 'rgba(255,255,255,0.36)', marginTop: '2px' }}>bez povučenih kredita i otplate glavnice; kamata je u troškovima</div>
+                  <div style={{ fontSize: '10.5px', color: 'var(--ink-a36)', marginTop: '2px' }}>bez povučenih kredita i otplate glavnice; kamata je u troškovima</div>
                 </div>
                 <div style={{ display: 'flex', gap: '12px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#1D9E75', opacity: 0.85 }} />
-                    <span style={{ fontSize: '11px', color: '#7A9BB8' }}>Prihodi</span>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'var(--entity-constel)', opacity: 0.85 }} />
+                    <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Prihodi</span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#E24B4A', opacity: 0.7 }} />
-                    <span style={{ fontSize: '11px', color: '#7A9BB8' }}>Troškovi</span>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'var(--red-strong)', opacity: 0.7 }} />
+                    <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Troškovi</span>
                   </div>
                 </div>
               </div>
@@ -721,7 +724,7 @@ export default function Dashboard() {
               <div style={s.cardHeader}>
                 <div>
                   <div style={s.cardTitle}>Zaduženost</div>
-                  <div style={{ fontSize: '10.5px', color: 'rgba(255,255,255,0.36)', marginTop: '2px' }}>iz kreditne evidencije: povučeno, dospelo i preostala glavnica</div>
+                  <div style={{ fontSize: '10.5px', color: 'var(--ink-a36)', marginTop: '2px' }}>iz kreditne evidencije: povučeno, dospelo i preostala glavnica</div>
                 </div>
               </div>
               {loading ? (
@@ -738,7 +741,7 @@ export default function Dashboard() {
               {!loading && debt && debt.notes.length > 0 && (
                 <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column' as const, gap: '4px' }}>
                   {debt.notes.map(n => (
-                    <div key={n} style={{ fontSize: '11px', lineHeight: 1.45, color: '#C9A15A' }}>{n}</div>
+                    <div key={n} style={{ fontSize: '11px', lineHeight: 1.45, color: 'var(--gold-3)' }}>{n}</div>
                   ))}
                 </div>
               )}
@@ -761,8 +764,8 @@ export default function Dashboard() {
                       {expenseByCategory.map(cat => (
                         <div key={cat.label} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '7px' }}>
                           <div style={{ width: '8px', height: '8px', borderRadius: '2px', background: cat.color, flexShrink: 0 }} />
-                          <span style={{ fontSize: '11px', color: '#7A9BB8', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{cat.label}</span>
-                          <span style={{ fontSize: '11px', fontWeight: '500', color: '#DCE9F6', whiteSpace: 'nowrap' as const }}>{money(cat.value)}</span>
+                          <span style={{ fontSize: '11px', color: 'var(--text-2)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{cat.label}</span>
+                          <span style={{ fontSize: '11px', fontWeight: '500', color: 'var(--text-1)', whiteSpace: 'nowrap' as const }}>{money(cat.value)}</span>
                         </div>
                       ))}
                     </div>
@@ -774,7 +777,7 @@ export default function Dashboard() {
               <div style={s.card}>
                 <div style={s.cardHeader}>
                   <div style={s.cardTitle}>Najveći partneri</div>
-                  <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.30)' }}>po prometu</span>
+                  <span style={{ fontSize: '10px', color: 'var(--text-3)' }}>po prometu</span>
                 </div>
                 {loading ? <SkeletonRows rows={5} /> : topPartners.length === 0 ? (
                   <div style={s.emptyBox}>Nema podataka o partnerima</div>
@@ -786,7 +789,7 @@ export default function Dashboard() {
                         label={p.name}
                         value={p.amount}
                         max={maxPartner}
-                        color={i === 0 ? '#0C447C' : i === 1 ? '#185FA5' : i === 2 ? '#4A90D9' : '#7FB8EE'}
+                        color={i === 0 ? 'var(--chip-blue-fg)' : i === 1 ? 'var(--entity-sfbc)' : i === 2 ? 'var(--chart-sky)' : 'var(--chart-sky-soft)'}
                         sub={PARTNER_TYPE_LABEL[p.type] || p.type}
                       />
                     ))}
@@ -808,26 +811,26 @@ export default function Dashboard() {
                   <thead>
                     <tr>
                       {['Datum', 'Partner', 'Tip', 'Iznos', currency].map(h => (
-                        <th key={h} style={{ textAlign: 'left' as const, padding: '0 0 8px', fontSize: '9.5px', color: 'rgba(255,255,255,0.30)', fontWeight: '600', textTransform: 'uppercase' as const, letterSpacing: '0.09em' }}>{h}</th>
+                        <th key={h} style={{ textAlign: 'left' as const, padding: '0 0 8px', fontSize: '9.5px', color: 'var(--text-3)', fontWeight: '600', textTransform: 'uppercase' as const, letterSpacing: '0.09em' }}>{h}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {recentActivity.map((t, i) => (
-                      <tr key={i} style={{ borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-                        <td style={{ padding: '8px 0', color: '#7A9BB8', whiteSpace: 'nowrap' as const }}>{t.transaction_date}</td>
-                        <td style={{ padding: '8px 8px 8px 0', fontWeight: '500', color: '#DCE9F6', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{(t.partners as any)?.name || '—'}</td>
+                      <tr key={i} style={{ borderTop: '1px solid var(--ink-a07)' }}>
+                        <td style={{ padding: '8px 0', color: 'var(--text-2)', whiteSpace: 'nowrap' as const }}>{t.transaction_date}</td>
+                        <td style={{ padding: '8px 8px 8px 0', fontWeight: '500', color: 'var(--text-1)', maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{(t.partners as any)?.name || '—'}</td>
                         <td style={{ padding: '8px 8px 8px 0' }}>
-                          <span style={{ fontSize: '10px', fontWeight: '500', padding: '2px 7px', borderRadius: '20px', background: t.type === 'direct' ? 'rgba(0,212,126,0.12)' : 'rgba(78,168,255,0.13)', color: t.type === 'direct' ? '#00D47E' : '#4EA8FF' }}>
+                          <span style={{ fontSize: '10px', fontWeight: '500', padding: '2px 7px', borderRadius: '20px', background: t.type === 'direct' ? 'var(--green-bg)' : 'var(--blue-bg)', color: t.type === 'direct' ? 'var(--green)' : 'var(--blue)' }}>
                             {t.type === 'invoice_payment' ? 'plać. fakture' : t.type === 'direct' ? 'direktna' : t.type}
                           </span>
                         </td>
-                        <td style={{ padding: '8px 8px 8px 0', fontWeight: '500', color: '#DCE9F6', whiteSpace: 'nowrap' as const }}>
+                        <td style={{ padding: '8px 8px 8px 0', fontWeight: '500', color: 'var(--text-1)', whiteSpace: 'nowrap' as const }}>
                           {fmtMoney(t.amount || 0, t.currency || 'RSD')}
                           {/* Said in words beside its minus, as the ledger says it. */}
-                          {isRefundRow(t) && <span style={{ fontSize: '10px', fontWeight: '500', padding: '2px 7px', borderRadius: '20px', marginLeft: '6px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>{REFUND_TAG}</span>}
+                          {isRefundRow(t) && <span style={{ fontSize: '10px', fontWeight: '500', padding: '2px 7px', borderRadius: '20px', marginLeft: '6px', background: 'var(--green-bg)', color: 'var(--green)' }}>{REFUND_TAG}</span>}
                         </td>
-                        <td style={{ padding: '8px 0', fontWeight: '500', color: '#00D47E', whiteSpace: 'nowrap' as const }}>{format(pick(t))}</td>
+                        <td style={{ padding: '8px 0', fontWeight: '500', color: 'var(--green)', whiteSpace: 'nowrap' as const }}>{format(pick(t))}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -843,14 +846,14 @@ export default function Dashboard() {
             <div style={s.card}>
               <div style={s.cardHeader}>
                 <div style={s.cardTitle}>Upozorenja</div>
-                <span style={{ fontSize: '10px', background: alerts.some(a => a.type === 'warn') ? '#FCEBEB' : '#E1F5EE', color: alerts.some(a => a.type === 'warn') ? '#A32D2D' : '#085041', padding: '2px 8px', borderRadius: '20px', fontWeight: '500' }}>
+                <span style={{ fontSize: '10px', background: alerts.some(a => a.type === 'warn') ? 'var(--chip-red-bg)' : 'var(--chip-green-bg)', color: alerts.some(a => a.type === 'warn') ? 'var(--chip-red-fg)' : 'var(--chip-green-fg)', padding: '2px 8px', borderRadius: '20px', fontWeight: '500' }}>
                   {alerts.length}
                 </span>
               </div>
               {loading ? <SkeletonRows rows={3} height={16} widths={[88, 72, 80]} /> : alerts.map((a, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '8px 10px', borderRadius: '8px', marginBottom: '5px', background: a.type === 'ok' ? '#E1F5EE' : a.type === 'warn' ? 'rgba(186,117,23,0.10)' : '#E6F1FB' }}>
-                  <div style={{ width: '6px', height: '6px', borderRadius: '50%', marginTop: '5px', flexShrink: 0, background: a.type === 'ok' ? '#1D9E75' : a.type === 'warn' ? '#BA7517' : '#185FA5' }} />
-                  <span style={{ fontSize: '11px', color: '#111', lineHeight: '1.5' }}>{a.text}</span>
+                <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '8px 10px', borderRadius: '8px', marginBottom: '5px', background: a.type === 'ok' ? 'var(--chip-green-bg)' : a.type === 'warn' ? 'var(--entity-const-a10)' : 'var(--chip-blue-bg)' }}>
+                  <div style={{ width: '6px', height: '6px', borderRadius: '50%', marginTop: '5px', flexShrink: 0, background: a.type === 'ok' ? 'var(--entity-constel)' : a.type === 'warn' ? 'var(--entity-const)' : 'var(--entity-sfbc)' }} />
+                  <span style={{ fontSize: '11px', color: 'var(--neutral-900)', lineHeight: '1.5' }}>{a.text}</span>
                 </div>
               ))}
             </div>
@@ -862,12 +865,12 @@ export default function Dashboard() {
               <div style={s.card}>
                 <div style={s.cardHeader}>
                   <div style={s.cardTitle}>Projekti sa najvećom maržom</div>
-                  <span style={{ fontSize: '11px', color: '#7A9BB8', cursor: 'pointer' }} onClick={() => setPage('projects')}>Svi →</span>
+                  <span style={{ fontSize: '11px', color: 'var(--text-2)', cursor: 'pointer' }} onClick={() => setPage('projects')}>Svi →</span>
                 </div>
                 {topProjects.map(p => (
-                  <div key={p.projectId || 'overhead'} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-                    <span style={{ fontSize: '12px', color: '#DCE9F6', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, maxWidth: '140px' }} title={p.label}>{p.label}</span>
-                    <span style={{ fontSize: '12px', fontWeight: '600', color: p.margin >= 0 ? '#00D47E' : '#FF5B5A', whiteSpace: 'nowrap' as const }}>
+                  <div key={p.projectId || 'overhead'} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid var(--ink-a07)' }}>
+                    <span style={{ fontSize: '12px', color: 'var(--text-1)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, maxWidth: '140px' }} title={p.label}>{p.label}</span>
+                    <span style={{ fontSize: '12px', fontWeight: '600', color: p.margin >= 0 ? 'var(--green)' : 'var(--red)', whiteSpace: 'nowrap' as const }}>
                       {money(p.margin)}{p.marginPct !== null ? ` · ${p.marginPct.toFixed(1)}%` : ''}
                     </span>
                   </div>
@@ -881,16 +884,16 @@ export default function Dashboard() {
                 <div style={s.cardTitle}>Ukratko</div>
               </div>
               {[
-                { label: 'Neto marža', value: `${margin.toFixed(1).replace('.', ',')}%`, color: margin >= 0 ? '#00D47E' : '#FF5B5A' },
-                { label: 'Neuparene prolazne stavke', value: String(metrics.unmatchedPassthrough), color: metrics.unmatchedPassthrough > 0 ? '#F5A623' : '#00D47E' },
-                { label: 'Fakture u kašnjenju', value: String(metrics.overdueCount), color: metrics.overdueCount > 0 ? '#FF5B5A' : '#00D47E' },
-                { label: 'Otvorene fakture', value: String(metrics.openInvoicesCount), color: '#7A9BB8' },
-                { label: 'Kategorije troškova', value: String(expenseByCategory.length), color: '#7A9BB8' },
-                { label: 'Aktivni partneri', value: String(topPartners.length), color: '#7A9BB8' },
+                { label: 'Neto marža', value: `${margin.toFixed(1).replace('.', ',')}%`, color: margin >= 0 ? 'var(--green)' : 'var(--red)' },
+                { label: 'Neuparene prolazne stavke', value: String(metrics.unmatchedPassthrough), color: metrics.unmatchedPassthrough > 0 ? 'var(--amber)' : 'var(--green)' },
+                { label: 'Fakture u kašnjenju', value: String(metrics.overdueCount), color: metrics.overdueCount > 0 ? 'var(--red)' : 'var(--green)' },
+                { label: 'Otvorene fakture', value: String(metrics.openInvoicesCount), color: 'var(--text-2)' },
+                { label: 'Kategorije troškova', value: String(expenseByCategory.length), color: 'var(--text-2)' },
+                { label: 'Aktivni partneri', value: String(topPartners.length), color: 'var(--text-2)' },
               ].map(item => (
-                <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-                  <span style={{ fontSize: '12px', color: '#7A9BB8' }}>{item.label}</span>
-                  <span style={{ fontSize: '13px', fontWeight: '600', color: loading ? '#ccc' : item.color }}>{loading ? '...' : item.value}</span>
+                <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 0', borderBottom: '1px solid var(--ink-a07)' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-2)' }}>{item.label}</span>
+                  <span style={{ fontSize: '13px', fontWeight: '600', color: loading ? 'var(--neutral-300)' : item.color }}>{loading ? '...' : item.value}</span>
                 </div>
               ))}
             </div>
@@ -901,17 +904,17 @@ export default function Dashboard() {
                 <div style={s.cardTitle}>Brze akcije</div>
               </div>
               {[
-                { label: 'Nova faktura', icon: '📄', page: 'transactions' as Page, color: '#1D9E75' },
-                { label: 'Nova transakcija', icon: '💳', page: 'transactions' as Page, color: '#0C447C' },
-                { label: 'Grupni uvoz', icon: '📥', page: 'transactions' as Page, color: '#633806' },
-                { label: 'P&L analiza', icon: '📊', page: 'expenses' as Page, color: '#185FA5' },
-                { label: 'Novčani tok', icon: '💧', page: 'cashflow' as Page, color: '#0891B2' },
-                { label: 'Partneri', icon: '🤝', page: 'partners' as Page, color: '#BA7517' },
+                { label: 'Nova faktura', icon: '📄', page: 'transactions' as Page, color: 'var(--entity-constel)' },
+                { label: 'Nova transakcija', icon: '💳', page: 'transactions' as Page, color: 'var(--chip-blue-fg)' },
+                { label: 'Grupni uvoz', icon: '📥', page: 'transactions' as Page, color: 'var(--chip-amber-fg)' },
+                { label: 'P&L analiza', icon: '📊', page: 'expenses' as Page, color: 'var(--entity-sfbc)' },
+                { label: 'Novčani tok', icon: '💧', page: 'cashflow' as Page, color: 'var(--chart-cyan)' },
+                { label: 'Partneri', icon: '🤝', page: 'partners' as Page, color: 'var(--entity-const)' },
               ].map(action => (
                 <button key={action.label} style={s.quickBtn} onClick={() => setPage(action.page)}>
                   <span style={{ fontSize: '15px' }}>{action.icon}</span>
-                  <span style={{ fontSize: '13px', color: '#DCE9F6' }}>{action.label}</span>
-                  <span style={{ marginLeft: 'auto', fontSize: '12px', color: 'rgba(255,255,255,0.30)' }}>→</span>
+                  <span style={{ fontSize: '13px', color: 'var(--text-1)' }}>{action.label}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: '12px', color: 'var(--text-3)' }}>→</span>
                 </button>
               ))}
             </div>
@@ -931,24 +934,24 @@ const s: Record<string, React.CSSProperties> = {
   // not a design decision, a leftover. 1680 uses the room the sidebar does
   // not, and still stops a table growing lines nobody can track across.
   body: { padding: '24px 28px', maxWidth: '1680px', margin: '0 auto' },
-  greetingDate: { fontSize: '10px', color: 'rgba(255,255,255,0.30)', letterSpacing: '0.13em', marginBottom: '4px', fontWeight: '600', textTransform: 'uppercase' as const },
-  greetingTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '28px', fontWeight: '400', color: '#DCE9F6', margin: '0', lineHeight: '1.2' },
-  segmented: { display: 'flex', gap: '2px', background: 'rgba(255,255,255,0.08)', borderRadius: '9px', padding: '3px' },
-  shortcutBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '11px', border: 'none', borderRadius: '6px', padding: '5px 11px', background: 'transparent', color: 'rgba(255,255,255,0.44)', cursor: 'pointer', whiteSpace: 'nowrap' as const, fontWeight: '500' },
-  shortcutActive: { background: 'rgba(255,255,255,0.16)', color: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.12)' },
-  dateInput: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '7px', padding: '5px 9px', color: '#DCE9F6', background: '#111F30' },
+  greetingDate: { fontSize: '10px', color: 'var(--text-3)', letterSpacing: '0.13em', marginBottom: '4px', fontWeight: '600', textTransform: 'uppercase' as const },
+  greetingTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '28px', fontWeight: '400', color: 'var(--text-1)', margin: '0', lineHeight: '1.2' },
+  segmented: { display: 'flex', gap: '2px', background: 'var(--ink-a08)', borderRadius: '9px', padding: '3px' },
+  shortcutBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '11px', border: 'none', borderRadius: '6px', padding: '5px 11px', background: 'transparent', color: 'var(--ink-a44)', cursor: 'pointer', whiteSpace: 'nowrap' as const, fontWeight: '500' },
+  shortcutActive: { background: 'var(--ink-a16)', color: 'var(--text-max)', boxShadow: '0 1px 4px var(--shade-a12)' },
+  dateInput: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', border: '1px solid var(--border)', borderRadius: '7px', padding: '5px 9px', color: 'var(--text-1)', background: 'var(--surface-2)' },
   entityRow: { display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' as const },
-  entityChip: { display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 14px', borderRadius: '9px', background: 'transparent', border: '1px solid rgba(255,255,255,0.10)', cursor: 'pointer', flex: '1', minWidth: '150px', transition: 'border-color 0.15s, background 0.15s' },
-  entityChipActive: { border: '1.5px solid', boxShadow: '0 1px 4px rgba(0,0,0,0.3)' },
+  entityChip: { display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 14px', borderRadius: '9px', background: 'transparent', border: '1px solid var(--ink-a10)', cursor: 'pointer', flex: '1', minWidth: '150px', transition: 'border-color 0.15s, background 0.15s' },
+  entityChipActive: { border: '1.5px solid', boxShadow: '0 1px 4px var(--shade-a30)' },
   entityDot: { width: '7px', height: '7px', borderRadius: '50%', flexShrink: 0 },
   entityBadgePill: { marginLeft: 'auto', fontSize: '9px', fontWeight: '700', padding: '2px 7px', borderRadius: '20px', letterSpacing: '0.06em', flexShrink: 0 },
   metricsRow: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '14px' },
   mainGrid: { display: 'grid', gridTemplateColumns: '1fr 280px', gap: '12px' },
-  card: { background: '#0D1B2C', borderRadius: '10px', padding: '1rem 1.2rem', boxShadow: '0 4px 20px rgba(0,0,0,0.4)', border: '1px solid rgba(255,255,255,0.075)' },
+  card: { background: 'var(--surface)', borderRadius: '10px', padding: '1rem 1.2rem', boxShadow: '0 4px 20px var(--shade-a40)', border: '1px solid var(--border)' },
   cardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' },
-  cardTitle: { fontSize: '12px', fontWeight: '600', color: '#DCE9F6', letterSpacing: '-0.01em' },
-  cardLink: { fontSize: '12px', color: '#00D47E', background: 'none', border: 'none', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif", padding: 0 },
-  loadingBox: { padding: '24px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '12px' },
-  emptyBox: { padding: '24px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '12px' },
-  quickBtn: { display: 'flex', alignItems: 'center', gap: '10px', width: '100%', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 11px', fontFamily: "'Inter', system-ui, sans-serif", cursor: 'pointer', marginBottom: '5px', textAlign: 'left' as const, transition: 'background 0.15s' },
+  cardTitle: { fontSize: '12px', fontWeight: '600', color: 'var(--text-1)', letterSpacing: '-0.01em' },
+  cardLink: { fontSize: '12px', color: 'var(--green)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif", padding: 0 },
+  loadingBox: { padding: '24px', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '12px' },
+  emptyBox: { padding: '24px', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '12px' },
+  quickBtn: { display: 'flex', alignItems: 'center', gap: '10px', width: '100%', background: 'var(--ink-a04)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 11px', fontFamily: "'Inter', system-ui, sans-serif", cursor: 'pointer', marginBottom: '5px', textAlign: 'left' as const, transition: 'background 0.15s' },
 }

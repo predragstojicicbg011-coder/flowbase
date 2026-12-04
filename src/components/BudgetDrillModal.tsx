@@ -227,7 +227,7 @@ export default function BudgetDrillModal({
         <>
           {drill.monthLabel}
           {drill.mode === 'actual' && !loading && (
-            <span style={{ marginLeft: '12px', color: '#FF5B5A', fontWeight: '600', fontFamily: "'DM Mono', monospace" }}>
+            <span style={{ marginLeft: '12px', color: 'var(--red)', fontWeight: '600', fontFamily: "'DM Mono', monospace" }}>
               {/* Capped lists do not add up to the cell, and saying "total"
                   when they do not is how a report loses its reader. */}
               {format(total)}{capped ? ` za ${countOf(entries.length, 'prikazanu stavku', 'prikazane stavke', 'prikazanih stavki')}` : ' ukupno'}
@@ -261,8 +261,8 @@ export default function BudgetDrillModal({
       ) : (
         <>
           <div style={em.infoBox}>
-            <div style={{ fontSize: '12px', fontWeight: '600', color: '#00D47E', marginBottom: '6px', letterSpacing: '0.04em', textTransform: 'uppercase' }}>Kako nastaje budžetski iznos</div>
-            <div style={{ fontSize: '13px', color: '#DCE9F6', lineHeight: 1.55 }}>
+            <div style={{ fontSize: '12px', fontWeight: '600', color: 'var(--green)', marginBottom: '6px', letterSpacing: '0.04em', textTransform: 'uppercase' }}>Kako nastaje budžetski iznos</div>
+            <div style={{ fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
               Potrošnja referentnog meseca, preneta dalje prema klasifikaciji novčanog toka koju već ima —
               mesečni troškovi svakog meseca, kvartalni i godišnji u mesecu dospeća, jednokratni i kapitalni nikako.
               Svaka kasnija promena je zabeležena izmena budžeta, a nadređena stavka je zbir svega ispod nje.
@@ -293,15 +293,15 @@ export default function BudgetDrillModal({
               const amount = own ?? Number(a.amount_rsd)
               const unit = own === null ? 'RSD' : currency
               return (
-              <div key={a.id} style={{ padding: '9px 0', borderBottom: '0.5px solid rgba(255,255,255,0.06)' }}>
+              <div key={a.id} style={{ padding: '9px 0', borderBottom: '0.5px solid var(--ink-a06)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                  <span style={{ color: '#DCE9F6' }}>{a.reason}</span>
-                  <span style={{ color: amount > 0 ? '#FF5B5A' : '#00D47E', whiteSpace: 'nowrap' }}>
+                  <span style={{ color: 'var(--text-1)' }}>{a.reason}</span>
+                  <span style={{ color: amount > 0 ? 'var(--red)' : 'var(--green)', whiteSpace: 'nowrap' }}>
                     {a.kind === 'set' ? 'postavljeno na ' : amount > 0 ? '+' : ''}
                     {fmtMoney(amount, unit)}
                   </span>
                 </div>
-                <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '2px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '2px' }}>
                   {srDate(a.created_at)}
                 </div>
               </div>
@@ -324,15 +324,15 @@ export default function BudgetDrillModal({
  */
 
 const dm: Record<string, React.CSSProperties> = {
-  nothing: { fontSize: '12px', color: 'rgba(255,255,255,0.30)', padding: '8px 0' },
+  nothing: { fontSize: '12px', color: 'var(--text-3)', padding: '8px 0' },
   fallback: {
     margin: '6px 0 2px', padding: '7px 10px', borderRadius: '8px',
-    background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-    fontSize: '11px', color: '#F5A623', lineHeight: 1.5,
+    background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+    fontSize: '11px', color: 'var(--amber)', lineHeight: 1.5,
   },
   changeBtn: {
     fontFamily: "'Inter', sans-serif", fontSize: '12px', fontWeight: '500',
-    padding: '6px 14px', border: '1px solid rgba(0,212,126,0.4)', borderRadius: '8px',
-    background: 'rgba(0,212,126,0.08)', color: '#00D47E', cursor: 'pointer',
+    padding: '6px 14px', border: '1px solid var(--green-a40)', borderRadius: '8px',
+    background: 'var(--green-a08)', color: 'var(--green)', cursor: 'pointer',
   },
 }

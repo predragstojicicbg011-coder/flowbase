@@ -150,9 +150,9 @@ export function figureFormat(horizonMonths: number, currency: BudgetCurrency): B
 }
 
 function varianceColor(variance: number): string {
-  if (variance > 0) return '#00D47E'
-  if (variance < 0) return '#FF5B5A'
-  return '#7A9BB8'
+  if (variance > 0) return 'var(--green)'
+  if (variance < 0) return 'var(--red)'
+  return 'var(--text-2)'
 }
 
 // ─── Main component ──────────────────────────────────────────────────────────
@@ -776,10 +776,10 @@ export default function Budgeting() {
 
   const levelIndent = [0, 20, 36, 50]
   const levelStyles = [
-    { fontWeight: '600', fontSize: '12px', color: '#DCE9F6', background: 'rgba(255,255,255,0.025)' },
-    { fontWeight: '500', fontSize: '12px', color: '#DCE9F6', background: 'transparent' },
-    { fontWeight: '400', fontSize: '12px', color: '#7A9BB8', background: 'transparent' },
-    { fontWeight: '400', fontSize: '11px', color: '#7A9BB8', background: 'transparent' },
+    { fontWeight: '600', fontSize: '12px', color: 'var(--text-1)', background: 'var(--ink-a025)' },
+    { fontWeight: '500', fontSize: '12px', color: 'var(--text-1)', background: 'transparent' },
+    { fontWeight: '400', fontSize: '12px', color: 'var(--text-2)', background: 'transparent' },
+    { fontWeight: '400', fontSize: '11px', color: 'var(--text-2)', background: 'transparent' },
   ] as const
 
   return (
@@ -791,7 +791,7 @@ export default function Budgeting() {
           <div style={pg.pageSub}>
             Prognoza troškova · {monthsCount(horizon)} unapred · referentni mesec: {benchmark ? monthLabel(benchmark) : '—'}
             {companyId === '' && showPicker && (
-              <span style={{ marginLeft: '10px', color: '#F5A623', fontWeight: '500' }}>
+              <span style={{ marginLeft: '10px', color: 'var(--amber)', fontWeight: '500' }}>
                 · Sve firme
               </span>
             )}
@@ -875,8 +875,8 @@ export default function Budgeting() {
       {displayCurrency === 'EUR' && shownCurrency === 'RSD' && !loading && !loadError && rows.length > 0 && (
         <div role="note" style={{
           marginBottom: '14px', padding: '10px 14px',
-          background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-          borderRadius: '8px', fontSize: '12px', color: '#F5A623',
+          background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--amber)',
         }}>
           ⚠ {eurUnavailable || 'Ovaj budžet ne može da se prikaže u EUR, pa je prikazan u RSD.'}
         </div>
@@ -887,8 +887,8 @@ export default function Budgeting() {
       {loadError && (
         <div style={{
           marginBottom: '14px', padding: '10px 14px',
-          background: 'rgba(255,91,90,0.12)', border: '0.5px solid rgba(255,91,90,0.35)',
-          borderRadius: '8px', fontSize: '12px', color: '#FF5B5A',
+          background: 'var(--red-a12)', border: '0.5px solid var(--red-a35)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--red)',
         }}>
           ⚠ Budžet nije učitan: {loadError}
         </div>
@@ -902,7 +902,7 @@ export default function Budgeting() {
           is, and where the per-company question is actually answered. */}
       {!consolidated && !loadError && (
         <div style={pg.groupNote}>
-          Budžeti se postavljaju za grupu, ne po firmi — izaberite <strong style={{ color: '#DCE9F6', fontWeight: '600' }}>{groupLabel}</strong> da
+          Budžeti se postavljaju za grupu, ne po firmi — izaberite <strong style={{ color: 'var(--text-1)', fontWeight: '600' }}>{groupLabel}</strong> da
           biste videli kolone budžeta, odstupanja i godine. Troškove po firmama raščlanjuje P&amp;L analiza.
         </div>
       )}
@@ -924,27 +924,27 @@ export default function Budgeting() {
         </div>
       ) : rows.length === 0 ? (
         <div style={pg.empty}>
-          <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '8px' }}>Još nema podataka o troškovima</div>
-          <div style={{ fontSize: '13px', color: '#7A9BB8' }}>Klasifikujte transakcije po novčanom toku i budžet će se popuniti</div>
+          <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '8px' }}>Još nema podataka o troškovima</div>
+          <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>Klasifikujte transakcije po novčanom toku i budžet će se popuniti</div>
         </div>
       ) : (
         <div style={pg.tableWrap}>
           <table style={{ ...pg.table, minWidth: `${tableMinWidth}px` }}>
             <thead>
               <tr>
-                <th style={{ ...pg.th, textAlign: 'left', width: `${layout.label}px`, paddingLeft: '16px', background: '#0A1525' }}>
+                <th style={{ ...pg.th, textAlign: 'left', width: `${layout.label}px`, paddingLeft: '16px', background: 'var(--surface-deep)' }}>
                   {branch === 'department' ? 'Sektor' : 'Kategorija troška'}
                 </th>
                 {/* One benchmark column, left of the horizon: the last closed
                     month's actual, the figure every budget to its right is set
                     against. */}
                 <th style={{
-                  ...pg.th, textAlign: 'right', width: `${layout.benchmark}px`, background: '#070F1C',
-                  borderRight: '0.5px solid rgba(255,255,255,0.10)',
+                  ...pg.th, textAlign: 'right', width: `${layout.benchmark}px`, background: 'var(--surface-sunk)',
+                  borderRight: '0.5px solid var(--ink-a10)',
                   fontSize: '12px', fontWeight: '500', textTransform: 'none', letterSpacing: '0',
                 }}>
                   {benchmark ? monthLabel(benchmark) : '—'}
-                  <div style={{ fontSize: '10px', fontWeight: '400', color: '#7A9BB8' }}>ostvareno</div>
+                  <div style={{ fontSize: '10px', fontWeight: '400', color: 'var(--text-2)' }}>ostvareno</div>
                 </th>
                 {/* The month we are in, in the foreground: the header carries
                     the accent and says so in words, and the three columns
@@ -954,11 +954,11 @@ export default function Budgeting() {
                 {visibleMonths.map(m => (
                   <th key={m.key} colSpan={consolidated ? 3 : 1} style={{
                     ...pg.th, textAlign: 'center',
-                    color: isNow(m.key) ? DIALOG.accent : m.isPast ? 'rgba(255,255,255,0.30)' : '#DCE9F6',
+                    color: isNow(m.key) ? DIALOG.accent : m.isPast ? 'var(--text-3)' : 'var(--text-1)',
                     fontSize: '12px', fontWeight: isNow(m.key) ? '700' : '500',
                     textTransform: 'none', letterSpacing: '0',
-                    background: isNow(m.key) ? DIALOG.accentFill : m.isPast ? '#070F1C' : '#0A1525',
-                    borderLeft: '1px solid rgba(255,255,255,0.06)',
+                    background: isNow(m.key) ? DIALOG.accentFill : m.isPast ? 'var(--surface-sunk)' : 'var(--surface-deep)',
+                    borderLeft: '1px solid var(--ink-a06)',
                   }}>
                     {m.isPast ? `← ${m.label}` : m.label}
                     {isNow(m.key) && (
@@ -977,12 +977,12 @@ export default function Budgeting() {
                     company there is none to total. */}
                 {consolidated && (
                   <th style={{
-                    ...pg.th, textAlign: 'right', width: `${layout.year}px`, background: '#0A1525',
-                    borderLeft: '0.5px solid rgba(255,255,255,0.10)',
+                    ...pg.th, textAlign: 'right', width: `${layout.year}px`, background: 'var(--surface-deep)',
+                    borderLeft: '0.5px solid var(--ink-a10)',
                     fontSize: '12px', fontWeight: '500', textTransform: 'none', letterSpacing: '0',
                   }}>
                     Godina
-                    <div style={{ fontSize: '10px', fontWeight: '400', color: '#7A9BB8' }}>svih 12 meseci</div>
+                    <div style={{ fontSize: '10px', fontWeight: '400', color: 'var(--text-2)' }}>svih 12 meseci</div>
                   </th>
                 )}
               </tr>
@@ -990,22 +990,22 @@ export default function Budgeting() {
                 <th style={{ ...pg.thSub, paddingLeft: '16px', textAlign: 'left' }}>
                   {companyId === '' ? groupLabel : companies.find(c => c.id === companyId)?.name}
                 </th>
-                <th style={{ ...pg.thSub, color: 'rgba(255,255,255,0.45)', textAlign: 'right', paddingRight: '8px', background: '#070F1C', borderRight: '0.5px solid rgba(255,255,255,0.10)' }}>
+                <th style={{ ...pg.thSub, color: 'var(--ink-a45)', textAlign: 'right', paddingRight: '8px', background: 'var(--surface-sunk)', borderRight: '0.5px solid var(--ink-a10)' }}>
                   REFERENCA
                 </th>
                 {visibleMonths.map(m => (
                   <React.Fragment key={m.key}>
-                    <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.45)', textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', borderLeft: '1px solid rgba(255,255,255,0.05)' }}>OSTVARENO</th>
+                    <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'var(--ink-a20)' : 'var(--ink-a45)', textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', borderLeft: '1px solid var(--ink-a05)' }}>OSTVARENO</th>
                     {consolidated && (
                       <>
-                        <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'rgba(255,255,255,0.20)' : '#5DCAA5', textAlign: 'right', paddingRight: '8px' }}>PROCENA</th>
-                        <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'rgba(255,255,255,0.20)' : 'rgba(255,255,255,0.30)', textAlign: 'right', paddingRight: '12px' }}>ODST.</th>
+                        <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'var(--ink-a20)' : 'var(--mint)', textAlign: 'right', paddingRight: '8px' }}>PROCENA</th>
+                        <th style={{ ...pg.thSub, ...nowSubCell(m.key), color: m.isPast ? 'var(--ink-a20)' : 'var(--text-3)', textAlign: 'right', paddingRight: '12px' }}>ODST.</th>
                       </>
                     )}
                   </React.Fragment>
                 ))}
                 {consolidated && (
-                  <th style={{ ...pg.thSub, color: '#5DCAA5', textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid rgba(255,255,255,0.10)' }}>BUDŽET</th>
+                  <th style={{ ...pg.thSub, color: 'var(--mint)', textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid var(--ink-a10)' }}>BUDŽET</th>
                 )}
               </tr>
             </thead>
@@ -1035,7 +1035,7 @@ export default function Budgeting() {
 
                 return (
                   <React.Fragment key={row.key}>
-                  <tr style={{ background: style.background, borderBottom: depth === 0 ? '1px solid rgba(255,255,255,0.06)' : '0.5px solid rgba(255,255,255,0.03)' }}>
+                  <tr style={{ background: style.background, borderBottom: depth === 0 ? '1px solid var(--ink-a06)' : '0.5px solid var(--ink-a03)' }}>
                     <td style={{
                       ...pg.td,
                       paddingLeft: `${16 + levelIndent[depth]}px`,
@@ -1053,7 +1053,7 @@ export default function Budgeting() {
                     onClick={() => isCollapsible && toggleCollapse(row.key)}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {isCollapsible
-                          ? <span style={{ fontSize: '9px', color: '#7A9BB8', width: '12px', flexShrink: 0 }}>{isCollapsed ? '▶' : '▼'}</span>
+                          ? <span style={{ fontSize: '9px', color: 'var(--text-2)', width: '12px', flexShrink: 0 }}>{isCollapsed ? '▶' : '▼'}</span>
                           : <span style={{ width: '12px', flexShrink: 0 }} />
                         }
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1092,19 +1092,19 @@ export default function Budgeting() {
                         exactly as a month's actual does: same row, same
                         `classKeysUnder`, so the list matches the number. */}
                     <td style={{
-                      ...pg.td, textAlign: 'right', paddingRight: '8px', background: 'rgba(0,0,0,0.18)',
-                      borderRight: '0.5px solid rgba(255,255,255,0.10)',
+                      ...pg.td, textAlign: 'right', paddingRight: '8px', background: 'var(--shade-a18)',
+                      borderRight: '0.5px solid var(--ink-a10)',
                       fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace",
                     }}>
                       {benchActual !== 0 ? (
                         <span
-                          style={{ color: '#4EA8FF', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textDecorationColor: 'rgba(78,168,255,0.4)', textUnderlineOffset: '3px' }}
+                          style={{ color: 'var(--blue)', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textDecorationColor: 'var(--blue-a40)', textUnderlineOffset: '3px' }}
                           title="Kliknite da vidite transakcije referentnog meseca"
                           onClick={() => openDrill(row, { key: benchmark, label: monthLabel(benchmark), isPast: true }, 'actual')}
                         >
                           {fmtFigure(benchActual)}
                         </span>
-                      ) : <span style={{ color: 'rgba(255,255,255,0.15)' }}>—</span>}
+                      ) : <span style={{ color: 'var(--ink-a15)' }}>—</span>}
                     </td>
 
                     {visibleMonths.map(m => {
@@ -1117,16 +1117,16 @@ export default function Budgeting() {
                       return (
                         <React.Fragment key={m.key}>
                           {/* ACTUAL */}
-                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', borderLeft: '1px solid rgba(255,255,255,0.04)', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
+                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', borderLeft: '1px solid var(--ink-a04)', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                             {actual !== 0 ? (
                               <span
-                                style={{ color: actual < 0 ? '#00D47E' : '#FF8080', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textDecorationColor: 'rgba(255,128,128,0.4)', textUnderlineOffset: '3px' }}
+                                style={{ color: actual < 0 ? 'var(--green)' : 'var(--salmon)', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textDecorationColor: 'var(--salmon-a40)', textUnderlineOffset: '3px' }}
                                 title="Kliknite da vidite transakcije"
                                 onClick={() => openDrill(row, m, 'actual')}
                               >
                                 {fmtFigure(actual)}
                               </span>
-                            ) : <span style={{ color: 'rgba(255,255,255,0.15)' }}>—</span>}
+                            ) : <span style={{ color: 'var(--ink-a15)' }}>—</span>}
                           </td>
 
                           {/* BUDGET — seed plus ledger plus every child.
@@ -1136,7 +1136,7 @@ export default function Budgeting() {
                             <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                               <span
                                 style={{
-                                  color: edited ? '#4EA8FF' : (budget !== 0 ? '#00D47E' : 'rgba(255,255,255,0.15)'),
+                                  color: edited ? 'var(--blue)' : (budget !== 0 ? 'var(--green)' : 'var(--ink-a15)'),
                                   cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px',
                                   // A parent's figure is a subtotal and a leaf's
                                   // is a figure. A parent with one child prints
@@ -1152,7 +1152,7 @@ export default function Budgeting() {
                                 onClick={() => openBudgetCell(row, m)}
                               >
                                 {budget !== 0 ? fmtFigure(budget) : '—'}
-                                {edited && <span style={{ fontSize: '8px', color: '#4EA8FF' }}>✎</span>}
+                                {edited && <span style={{ fontSize: '8px', color: 'var(--blue)' }}>✎</span>}
                               </span>
                             </td>
                           )}
@@ -1162,7 +1162,7 @@ export default function Budgeting() {
                             <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '12px', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                               {(actual !== 0 || budget !== 0)
                                 ? <span style={{ color: varianceColor(varAmt), fontSize: '11px', fontWeight: '500' }}>{varAmt === 0 ? '—' : fmtFigure(varAmt, true)}</span>
-                                : <span style={{ color: 'rgba(255,255,255,0.15)' }}>—</span>}
+                                : <span style={{ color: 'var(--ink-a15)' }}>—</span>}
                             </td>
                           )}
                         </React.Fragment>
@@ -1171,14 +1171,14 @@ export default function Budgeting() {
 
                     {/* YEAR */}
                     {consolidated && (
-                      <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid rgba(255,255,255,0.10)', fontWeight: '500', color: '#00D47E', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
+                      <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid var(--ink-a10)', fontWeight: '500', color: 'var(--green)', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                         {fmtFigure(months.reduce((s, m) => s + (at(row.key, m.key)?.budget || 0), 0))}
                       </td>
                     )}
                   </tr>
 
                   {showDirect && (
-                    <tr style={{ borderBottom: '0.5px solid rgba(255,255,255,0.03)' }}>
+                    <tr style={{ borderBottom: '0.5px solid var(--ink-a03)' }}>
                       {/* The label leads with what this money IS, because the
                           label column truncates and the tail is what goes.
                           `direct — not attributed to a sub-line` truncated to
@@ -1188,22 +1188,22 @@ export default function Budgeting() {
                           on the parent. The first three words now carry it, and
                           the full sentence is on hover. */}
                       <td
-                        style={{ ...pg.td, paddingLeft: `${16 + levelIndent[Math.min(depth + 1, levelIndent.length - 1)]}px`, fontSize: '11px', color: '#7A9BB8', fontStyle: 'italic' }}
+                        style={{ ...pg.td, paddingLeft: `${16 + levelIndent[Math.min(depth + 1, levelIndent.length - 1)]}px`, fontSize: '11px', color: 'var(--text-2)', fontStyle: 'italic' }}
                         title={`Budžetirano na samoj stavci ${row.label}, a ne na nekoj od stavki ispod nje. Nije nerazvrstano i nije greška: iznos nadređene stavke je zbir svega ispod nje plus onoga što je uneto na nju samu, a ovaj red je taj drugi deo.`}
                       >
                         na samoj stavci {row.label} — ne na stavci ispod nje
                       </td>
-                      <td style={{ ...pg.td, background: 'rgba(0,0,0,0.18)', borderRight: '0.5px solid rgba(255,255,255,0.10)' }} />
+                      <td style={{ ...pg.td, background: 'var(--shade-a18)', borderRight: '0.5px solid var(--ink-a10)' }} />
                       {visibleMonths.map(m => (
                         <React.Fragment key={m.key}>
-                          <td style={{ ...pg.td, ...nowCell(m.key), borderLeft: '1px solid rgba(255,255,255,0.04)' }} />
-                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', fontSize: '11px', color: '#7A9BB8', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
+                          <td style={{ ...pg.td, ...nowCell(m.key), borderLeft: '1px solid var(--ink-a04)' }} />
+                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', fontSize: '11px', color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                             {fmtFigure(at(row.key, m.key)?.direct || 0)}
                           </td>
                           <td style={{ ...pg.td, ...nowCell(m.key) }} />
                         </React.Fragment>
                       ))}
-                      <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid rgba(255,255,255,0.10)', fontSize: '11px', color: '#7A9BB8', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
+                      <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid var(--ink-a10)', fontSize: '11px', color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                         {fmtFigure(months.reduce((s, m) => s + (at(row.key, m.key)?.direct || 0), 0))}
                       </td>
                     </tr>
@@ -1214,11 +1214,11 @@ export default function Budgeting() {
 
 
               {/* TOTALS */}
-              <tr style={{ background: '#0A1525', borderTop: '2px solid #00D47E' }}>
-                <td style={{ ...pg.td, paddingLeft: '16px', fontWeight: '700', fontSize: '11px', color: '#DCE9F6', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+              <tr style={{ background: 'var(--surface-deep)', borderTop: '2px solid var(--green)' }}>
+                <td style={{ ...pg.td, paddingLeft: '16px', fontWeight: '700', fontSize: '11px', color: 'var(--text-1)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
                   Ukupni troškovi
                 </td>
-                <td style={{ ...pg.td, textAlign: 'right', paddingRight: '8px', background: 'rgba(0,0,0,0.18)', borderRight: '0.5px solid rgba(255,255,255,0.10)', color: (totals[benchmark]?.actual || 0) !== 0 ? '#4EA8FF' : 'rgba(255,255,255,0.20)', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
+                <td style={{ ...pg.td, textAlign: 'right', paddingRight: '8px', background: 'var(--shade-a18)', borderRight: '0.5px solid var(--ink-a10)', color: (totals[benchmark]?.actual || 0) !== 0 ? 'var(--blue)' : 'var(--ink-a20)', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
                   {(totals[benchmark]?.actual || 0) !== 0 ? fmtFigure(totals[benchmark].actual) : '—'}
                 </td>
                 {visibleMonths.map(m => {
@@ -1229,12 +1229,12 @@ export default function Budgeting() {
                   const varAmt = variance(forecast, cell.actual)
                   return (
                     <React.Fragment key={m.key}>
-                      <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', color: cell.actual < 0 ? '#00D47E' : cell.actual > 0 ? '#FF8080' : 'rgba(255,255,255,0.20)', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace", borderLeft: '1px solid rgba(255,255,255,0.06)' }}>
+                      <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: consolidated ? '8px' : '12px', color: cell.actual < 0 ? 'var(--green)' : cell.actual > 0 ? 'var(--salmon)' : 'var(--ink-a20)', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace", borderLeft: '1px solid var(--ink-a06)' }}>
                         {cell.actual !== 0 ? fmtFigure(cell.actual) : '—'}
                       </td>
                       {consolidated && (
                         <>
-                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', color: '#00D47E', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
+                          <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', color: 'var(--green)', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
                             {forecast !== 0 ? fmtFigure(forecast) : '—'}
                           </td>
                           <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '12px', fontWeight: '600', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
@@ -1248,7 +1248,7 @@ export default function Budgeting() {
                   )
                 })}
                 {consolidated && (
-                  <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid rgba(255,255,255,0.10)', color: '#00D47E', fontWeight: '700', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
+                  <td style={{ ...pg.td, textAlign: 'right', paddingRight: '12px', borderLeft: '0.5px solid var(--ink-a10)', color: 'var(--green)', fontWeight: '700', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', monospace" }}>
                     {fmtFigure(months.reduce((s, m) => s + (totals[m.key]?.budget || 0), 0))}
                   </td>
                 )}
@@ -1265,8 +1265,8 @@ export default function Budgeting() {
       {!loading && notCarried > 0 && (
         <div style={{
           marginTop: '14px', padding: '10px 14px',
-          background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-          borderRadius: '8px', fontSize: '12px', color: '#F5A623',
+          background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--amber)',
         }}>
           ⚠ {fmtFigure(notCarried)} potrošnje iz referentnog meseca{benchmark ? ` (${monthLongLabel(benchmark)})` : ''} ne
           prenosi se dalje — jednokratno, kapitalno ili nerazvrstano. Naredni meseci su potcenjeni najmanje za toliko.
@@ -1280,8 +1280,8 @@ export default function Budgeting() {
       {consolidated && !loading && driftingCount > 0 && (
         <div style={{
           marginTop: '14px', padding: '10px 14px',
-          background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-          borderRadius: '8px', fontSize: '12px', color: '#F5A623', lineHeight: 1.6,
+          background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--amber)', lineHeight: 1.6,
         }}>
           ⚠ {countOf(driftingCount, 'budžetski iznos', 'budžetska iznosa', 'budžetskih iznosa')} {plural(driftingCount, 'je unet', 'su uneta', 'je uneto')} pre
           nego što su budžeti fiksirani, pa se još {plural(driftingCount, 'pomera', 'pomeraju', 'pomera')} sa
@@ -1297,8 +1297,8 @@ export default function Budgeting() {
       {consolidated && !loading && creditUnpriced[shownCurrency] > 0 && (
         <div style={{
           marginTop: '14px', padding: '10px 14px',
-          background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-          borderRadius: '8px', fontSize: '12px', color: '#F5A623',
+          background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--amber)',
         }}>
           ⚠ Kurs NBS nije dostupan, pa {countOf(creditUnpriced[shownCurrency], 'rata kredita', 'rate kredita', 'rata kredita')}{' '}
           {plural(creditUnpriced[shownCurrency], 'nije uračunata', 'nisu uračunate', 'nije uračunato')} u procene
@@ -1309,28 +1309,28 @@ export default function Budgeting() {
       {consolidated && !loading && creditUnclassified > 0 && (
         <div role="alert" style={{
           marginTop: '14px', padding: '10px 14px',
-          background: 'rgba(245,166,35,0.12)', border: '0.5px solid rgba(245,166,35,0.3)',
-          borderRadius: '8px', fontSize: '12px', color: '#F5A623',
+          background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
+          borderRadius: '8px', fontSize: '12px', color: 'var(--amber)',
         }}>
           ⚠ {countOf(creditUnclassified, 'rata kredita', 'rate kredita', 'rata kredita')}{' '}
           {plural(creditUnclassified, 'nije uračunata', 'nisu uračunate', 'nije uračunato')} u procene:
           sistemske kategorije „Otplata glavnice kredita“ i „Kamata na kredit“ nisu podešene, pa
           nema reda na koji bi se rata stavila. Podesite ih u{' '}
-          <a href={SYSTEM_CATEGORIES_HREF} style={{ color: '#F5A623' }}>Podešavanja → Sistemske kategorije</a>.
+          <a href={SYSTEM_CATEGORIES_HREF} style={{ color: 'var(--amber)' }}>Podešavanja → Sistemske kategorije</a>.
         </div>
       )}
 
       {/* Legend */}
       {rows.length > 0 && (
         <div style={pg.legend}>
-          <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: '#FF8080' }} /> Ostvareno — kliknite da vidite transakcije</div>
+          <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--salmon)' }} /> Ostvareno — kliknite da vidite transakcije</div>
           {/* The rest of the legend explains columns that are only drawn for
               the group. Left standing on one company it would name three
               colours that are not on screen. */}
           {consolidated && <>
-            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: '#00D47E' }} /> Budžet — preuzet iz referentnog meseca, kliknite da ga izmenite</div>
-            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: '#4EA8FF' }} /> <span style={{ fontSize: '9px' }}>✎</span> Promenjeno izmenom budžeta</div>
-            <div style={pg.legendItem}><span style={{ color: '#00D47E', fontWeight: '600' }}>+</span> Ispod budžeta · <span style={{ color: '#FF5B5A', fontWeight: '600' }}>−</span> Iznad budžeta</div>
+            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--green)' }} /> Budžet — preuzet iz referentnog meseca, kliknite da ga izmenite</div>
+            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--blue)' }} /> <span style={{ fontSize: '9px' }}>✎</span> Promenjeno izmenom budžeta</div>
+            <div style={pg.legendItem}><span style={{ color: 'var(--green)', fontWeight: '600' }}>+</span> Ispod budžeta · <span style={{ color: 'var(--red)', fontWeight: '600' }}>−</span> Iznad budžeta</div>
           </>}
         </div>
       )}
@@ -1408,7 +1408,7 @@ export default function Budgeting() {
 
       <style>{`
         @keyframes bgtpulse { 0%,100%{opacity:1} 50%{opacity:.4} }
-        tbody tr:hover { background: rgba(255,255,255,0.03) !important; }
+        tbody tr:hover { background: var(--ink-a03) !important; }
       `}</style>
     </div>
   )
@@ -1423,7 +1423,7 @@ const pg: Record<string, React.CSSProperties> = {
     minHeight: '100%',
     // The background lives in `.app-surface`: an inline colour would
     // paint straight over it.
-    color: '#DCE9F6',
+    color: 'var(--text-1)',
   },
   pageHeader: {
     display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
@@ -1433,22 +1433,22 @@ const pg: Record<string, React.CSSProperties> = {
     fontFamily: "'DM Serif Display', Georgia, serif",
     fontSize: '24px',
     fontWeight: '400',
-    color: '#DCE9F6',
+    color: 'var(--text-1)',
     letterSpacing: '-0.01em',
     marginBottom: '4px',
   },
   pageSub: {
     fontSize: '13px',
-    color: '#7A9BB8',
+    color: 'var(--text-2)',
   },
   companySelect: {
     fontFamily: "'Inter', sans-serif",
     fontSize: '13px',
     padding: '7px 12px',
-    border: '1px solid rgba(255,255,255,0.075)',
+    border: '1px solid var(--border)',
     borderRadius: '8px',
-    background: '#0D1B2C',
-    color: '#DCE9F6',
+    background: 'var(--surface)',
+    color: 'var(--text-1)',
     outline: 'none',
     minWidth: '240px',
     cursor: 'pointer',
@@ -1481,10 +1481,10 @@ const pg: Record<string, React.CSSProperties> = {
     fontFamily: "'Inter', sans-serif",
     fontSize: '12px',
     padding: '7px 14px',
-    border: '1px solid rgba(78,168,255,0.4)',
+    border: '1px solid var(--blue-a40)',
     borderRadius: '8px',
-    background: 'rgba(78,168,255,0.08)',
-    color: '#4EA8FF',
+    background: 'var(--blue-a08)',
+    color: 'var(--blue)',
     cursor: 'pointer',
     fontWeight: '500',
   },
@@ -1492,10 +1492,10 @@ const pg: Record<string, React.CSSProperties> = {
     fontFamily: "'Inter', sans-serif",
     fontSize: '12px',
     padding: '7px 14px',
-    border: '1px solid rgba(0,212,126,0.4)',
+    border: '1px solid var(--green-a40)',
     borderRadius: '8px',
-    background: 'rgba(0,212,126,0.08)',
-    color: '#00D47E',
+    background: 'var(--green-a08)',
+    color: 'var(--green)',
     cursor: 'pointer',
     fontWeight: '500',
   },
@@ -1503,10 +1503,10 @@ const pg: Record<string, React.CSSProperties> = {
     display: 'flex', flexDirection: 'column' as const,
     alignItems: 'center', justifyContent: 'center',
     minHeight: '400px',
-    color: '#7A9BB8',
+    color: 'var(--text-2)',
     textAlign: 'center' as const,
-    background: '#0D1B2C',
-    border: '1px solid rgba(255,255,255,0.06)',
+    background: 'var(--surface)',
+    border: '1px solid var(--ink-a06)',
     borderRadius: '12px',
   },
   // The line that stands where the budget columns are not. Blue, like every
@@ -1515,11 +1515,11 @@ const pg: Record<string, React.CSSProperties> = {
   groupNote: {
     marginBottom: '14px',
     padding: '10px 14px',
-    background: 'rgba(78,168,255,0.08)',
-    border: '0.5px solid rgba(78,168,255,0.28)',
+    background: 'var(--blue-a08)',
+    border: '0.5px solid var(--blue-a28)',
     borderRadius: '8px',
     fontSize: '12px',
-    color: '#7A9BB8',
+    color: 'var(--text-2)',
     lineHeight: 1.5,
   },
   tableWrap: {
@@ -1529,9 +1529,9 @@ const pg: Record<string, React.CSSProperties> = {
     // is what the three-month horizon exists to avoid having to do at all.
     overflowX: 'auto' as const,
     overflowY: 'hidden' as const,
-    boxShadow: '0 4px 20px rgba(0,0,0,0.4)',
-    background: '#0D1B2C',
-    border: '1px solid rgba(255,255,255,0.06)',
+    boxShadow: '0 4px 20px var(--shade-a40)',
+    background: 'var(--surface)',
+    border: '1px solid var(--ink-a06)',
   },
   // `minWidth` is NOT here: it is the horizon's, from `LAYOUT`, and a default
   // left behind in this object would be the width the table falls back to the
@@ -1547,17 +1547,17 @@ const pg: Record<string, React.CSSProperties> = {
     fontWeight: '600',
     letterSpacing: '0.08em',
     textTransform: 'uppercase' as const,
-    color: '#DCE9F6',
+    color: 'var(--text-1)',
     whiteSpace: 'nowrap' as const,
-    borderBottom: '1px solid rgba(255,255,255,0.08)',
+    borderBottom: '1px solid var(--ink-a08)',
   },
   thSub: {
     padding: '7px 8px',
     fontSize: '9.5px',
     fontWeight: '600',
     letterSpacing: '0.1em',
-    background: '#0A1525',
-    borderBottom: '1px solid rgba(0,212,126,0.25)',
+    background: 'var(--surface-deep)',
+    borderBottom: '1px solid var(--green-a25)',
     whiteSpace: 'nowrap' as const,
   },
   /**
@@ -1574,10 +1574,10 @@ const pg: Record<string, React.CSSProperties> = {
     height: '20px',
     lineHeight: '17px',
     padding: 0,
-    border: '1px solid rgba(255,255,255,0.14)',
+    border: '1px solid var(--border-strong)',
     borderRadius: '6px',
-    background: 'rgba(255,255,255,0.04)',
-    color: '#7A9BB8',
+    background: 'var(--ink-a04)',
+    color: 'var(--text-2)',
     fontSize: '14px',
     cursor: 'pointer',
     fontFamily: "'Inter', system-ui, sans-serif",
@@ -1585,7 +1585,7 @@ const pg: Record<string, React.CSSProperties> = {
   td: {
     padding: '9px 8px',
     fontSize: '12px',
-    color: '#DCE9F6',
+    color: 'var(--text-1)',
     whiteSpace: 'nowrap' as const,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
@@ -1596,8 +1596,8 @@ const pg: Record<string, React.CSSProperties> = {
     marginTop: '14px',
     flexWrap: 'wrap' as const,
     padding: '10px 14px',
-    background: '#0D1B2C',
-    border: '1px solid rgba(255,255,255,0.06)',
+    background: 'var(--surface)',
+    border: '1px solid var(--ink-a06)',
     borderRadius: '10px',
   },
   legendItem: {
@@ -1605,7 +1605,7 @@ const pg: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: '6px',
     fontSize: '11px',
-    color: '#7A9BB8',
+    color: 'var(--text-2)',
   },
   legendDot: {
     width: '8px',

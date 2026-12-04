@@ -375,7 +375,7 @@ export default function ExpenseAnalysis() {
           style={{
             ...s.row,
             opacity: isHidden ? 0.35 : 1,
-            background: selected === n.key ? 'rgba(0,212,126,0.07)' : undefined,
+            background: selected === n.key ? 'var(--green-a07)' : undefined,
           }}>
           <td style={{ ...s.td, paddingLeft: `${12 + n.depth * 20}px` }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
@@ -388,7 +388,7 @@ export default function ExpenseAnalysis() {
                 onClick={() => setSelected(selected === n.key ? null : n.key)}
                 style={{
                   cursor: 'pointer',
-                  color: n.label === UNASSIGNED ? '#F5A623' : '#DCE9F6',
+                  color: n.label === UNASSIGNED ? 'var(--amber)' : 'var(--text-1)',
                   fontWeight: n.depth === 0 ? 600 : 400,
                   textDecoration: isHidden ? 'line-through' : undefined,
                 }}>
@@ -402,18 +402,18 @@ export default function ExpenseAnalysis() {
             </div>
           </td>
           <td style={{ ...s.td, ...s.num, fontWeight: n.depth === 0 ? 600 : 400 }}>{money(n.amount)}</td>
-          <td style={{ ...s.td, ...s.num, color: '#7A9BB8' }}>{share === null ? '—' : `${share.toFixed(1)}%`}</td>
-          <td style={{ ...s.td, ...s.num, color: '#7A9BB8' }}>{money(n.priorAmount)}</td>
-          <td style={{ ...s.td, ...s.num, color: n.delta > 0 ? '#FF5B5A' : n.delta < 0 ? '#00D47E' : '#7A9BB8' }}>
+          <td style={{ ...s.td, ...s.num, color: 'var(--text-2)' }}>{share === null ? '—' : `${share.toFixed(1)}%`}</td>
+          <td style={{ ...s.td, ...s.num, color: 'var(--text-2)' }}>{money(n.priorAmount)}</td>
+          <td style={{ ...s.td, ...s.num, color: n.delta > 0 ? 'var(--red)' : n.delta < 0 ? 'var(--green)' : 'var(--text-2)' }}>
             {n.delta === 0 ? '—' : money(n.delta)}
           </td>
-          <td style={{ ...s.td, ...s.num, color: n.delta > 0 ? '#FF5B5A' : n.delta < 0 ? '#00D47E' : '#7A9BB8', fontSize: '11px' }}>
+          <td style={{ ...s.td, ...s.num, color: n.delta > 0 ? 'var(--red)' : n.delta < 0 ? 'var(--green)' : 'var(--text-2)', fontSize: '11px' }}>
             {pct(n.deltaPct)}
           </td>
           <td style={{ ...s.td, width: '92px' }}>
             <Spark values={spark} max={sparkMax} rising={n.delta > 0} />
           </td>
-          <td style={{ ...s.td, ...s.num, color: 'rgba(255,255,255,0.30)', fontSize: '11px' }}>{n.count}</td>
+          <td style={{ ...s.td, ...s.num, color: 'var(--text-3)', fontSize: '11px' }}>{n.count}</td>
           <td style={{ ...s.td, textAlign: 'right' }}>
             <button style={s.hideBtn} onClick={() => toggle(hidden, n.key, setHidden)}
               title={isHidden ? 'Uključi u ukupno' : 'Isključi iz ukupnog'}>
@@ -464,7 +464,7 @@ export default function ExpenseAnalysis() {
           </div>
         </div>
 
-        {error && <div style={{ ...s.banner, borderColor: 'rgba(255,91,90,0.3)', background: 'rgba(255,91,90,0.08)', color: '#FF5B5A' }}>{error}</div>}
+        {error && <div style={{ ...s.banner, borderColor: 'var(--red-a30)', background: 'var(--red-a08)', color: 'var(--red)' }}>{error}</div>}
 
         {/* The figures that stay on screen no matter which chart is open:
             the number, its movement, whether it is stable month to month, how
@@ -527,7 +527,7 @@ export default function ExpenseAnalysis() {
         )}
 
         {drifting && (
-          <div style={{ ...s.banner, borderColor: 'rgba(245,166,35,0.35)', background: 'rgba(245,166,35,0.08)', color: '#F5A623' }}>
+          <div style={{ ...s.banner, borderColor: 'var(--amber-a35)', background: 'var(--amber-a08)', color: 'var(--amber)' }}>
             Ovaj prikaz daje ukupno {money(total)}, što je {money(Math.abs(drift))} {drift > 0 ? 'više' : 'manje'} od
             {' '}{money(recon.plTotal)} koliko pokazuju ostali prikazi. Svi prikazi raspoređuju iste redove, pa je ovo
             greška u izveštaju, a ne u knjigama — molimo prijavite je.
@@ -580,7 +580,7 @@ export default function ExpenseAnalysis() {
             subtitle={
               <>
                 {selectedNode.path.join(' › ')}
-                <span style={{ marginLeft: '12px', color: '#FF5B5A', fontWeight: '600', fontFamily: "'DM Mono', monospace" }}>
+                <span style={{ marginLeft: '12px', color: 'var(--red)', fontWeight: '600', fontFamily: "'DM Mono', monospace" }}>
                   ukupno {money(selectedNode.amount)}
                 </span>
                 {selectedShare !== null && (
@@ -632,12 +632,12 @@ export default function ExpenseAnalysis() {
 function Spark({ values, max, rising }: { values: number[]; max: number; rising: boolean }) {
   const W = 84, H = 20
   if (values.length === 0) return <svg width={W} height={H} />
-  const col = rising ? '#FF5B5A' : '#4EA8FF'
+  const col = rising ? 'var(--red)' : 'var(--blue)'
   if (values.length === 1) {
     return (
       <svg width={W} height={H} style={{ display: 'block' }}>
         <rect x={W / 2 - 3} y={H - 2 - (drawn(values[0]) / max) * (H - 4)} width="6"
-          height={Math.max((drawn(values[0]) / max) * (H - 4), 1)} fill={col} opacity="0.7" />
+          height={Math.max((drawn(values[0]) / max) * (H - 4), 1)} style={{ fill: col }} opacity="0.7" />
       </svg>
     )
   }
@@ -648,8 +648,8 @@ function Spark({ values, max, rising }: { values: number[]; max: number; rising:
   return (
     <svg width={W} height={H} style={{ display: 'block' }}>
       <path d={`${line} L${x(values.length - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z`}
-        fill={col} opacity="0.14" />
-      <path d={line} fill="none" stroke={col} strokeWidth="1.3" strokeLinejoin="round" opacity="0.9" />
+        style={{ fill: col }} opacity="0.14" />
+      <path d={line} fill="none" style={{ stroke: col }} strokeWidth="1.3" strokeLinejoin="round" opacity="0.9" />
     </svg>
   )
 }
@@ -666,35 +666,35 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.2rem', gap: '16px', flexWrap: 'wrap' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
-  sel: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  exportBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12.5px', fontWeight: 600, border: 'none', borderRadius: '8px', padding: '9px 16px', background: '#00D47E', color: '#060E1A', cursor: 'pointer' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
+  sel: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  exportBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12.5px', fontWeight: 600, border: 'none', borderRadius: '8px', padding: '9px 16px', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer' },
   banner: { border: '1px solid', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', marginBottom: '14px' },
-  reconStrip: { display: 'flex', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', marginBottom: '14px', overflow: 'hidden' },
-  reconCell: { flex: 1, padding: '12px 16px', borderRight: '1px solid rgba(255,255,255,0.06)' },
-  reconLabel: { fontSize: '10px', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '5px' },
-  reconVal: { fontSize: '15px', fontWeight: 600, color: '#DCE9F6' },
-  headline: { display: 'flex', gap: '28px', alignItems: 'flex-start', flexWrap: 'wrap', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '16px 20px', marginBottom: '14px' },
-  hLabel: { fontSize: '10px', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '4px' },
-  hValue: { fontSize: '30px', fontWeight: 600, color: '#DCE9F6', fontFamily: "'DM Mono', 'Fira Mono', monospace" },
+  reconStrip: { display: 'flex', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', marginBottom: '14px', overflow: 'hidden' },
+  reconCell: { flex: 1, padding: '12px 16px', borderRight: '1px solid var(--ink-a06)' },
+  reconLabel: { fontSize: '10px', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '5px' },
+  reconVal: { fontSize: '15px', fontWeight: 600, color: 'var(--text-1)' },
+  headline: { display: 'flex', gap: '28px', alignItems: 'flex-start', flexWrap: 'wrap', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '16px 20px', marginBottom: '14px' },
+  hLabel: { fontSize: '10px', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '4px' },
+  hValue: { fontSize: '30px', fontWeight: 600, color: 'var(--text-1)', fontFamily: "'DM Mono', 'Fira Mono', monospace" },
   toolbar: { display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap' },
-  branchToggle: { display: 'flex', gap: 0, borderRadius: '8px', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.10)' },
-  branchBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12.5px', padding: '8px 16px', border: 'none', background: '#0D1B2C', color: '#7A9BB8', cursor: 'pointer' },
-  branchBtnOn: { background: 'rgba(0,212,126,0.14)', color: '#00D47E', fontWeight: 600 },
-  ghost: { background: 'transparent', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '7px', padding: '7px 13px', fontSize: '12px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
-  treemapWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '8px', marginBottom: '14px' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
+  branchToggle: { display: 'flex', gap: 0, borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--ink-a10)' },
+  branchBtn: { fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12.5px', padding: '8px 16px', border: 'none', background: 'var(--surface)', color: 'var(--text-2)', cursor: 'pointer' },
+  branchBtnOn: { background: 'var(--green-a14)', color: 'var(--green)', fontWeight: 600 },
+  ghost: { background: 'transparent', color: 'var(--text-2)', border: '1px solid var(--ink-a12)', borderRadius: '7px', padding: '7px 13px', fontSize: '12px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
+  treemapWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '8px', marginBottom: '14px' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' },
   table: { width: '100%', borderCollapse: 'collapse', fontSize: '13px' },
-  theadRow: { background: '#060E1A' },
-  th: { padding: '10px 12px', textAlign: 'left', fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap' },
-  row: { borderBottom: '0.5px solid rgba(255,255,255,0.04)' },
-  td: { padding: '7px 12px', color: '#DCE9F6', fontSize: '12.5px', whiteSpace: 'nowrap' },
+  theadRow: { background: 'var(--page-bg)' },
+  th: { padding: '10px 12px', textAlign: 'left', fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.08em', whiteSpace: 'nowrap' },
+  row: { borderBottom: '0.5px solid var(--ink-a04)' },
+  td: { padding: '7px 12px', color: 'var(--text-1)', fontSize: '12.5px', whiteSpace: 'nowrap' },
   num: { textAlign: 'right', fontFamily: "'DM Mono', 'Fira Mono', monospace" },
-  totalRow: { background: '#060E1A', borderTop: '2px solid rgba(255,255,255,0.14)' },
-  caret: { background: 'none', border: 'none', color: '#7A9BB8', cursor: 'pointer', padding: 0, fontSize: '11px', width: '14px' },
-  hideBtn: { background: 'transparent', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '5px', color: '#7A9BB8', fontSize: '10px', padding: '2px 8px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
-  warnPill: { fontSize: '9.5px', fontWeight: 600, padding: '1px 6px', borderRadius: '4px', background: 'rgba(245,166,35,0.15)', color: '#F5A623' },
-  loading: { padding: '2rem', textAlign: 'center', color: '#7A9BB8', fontSize: '13px' },
-  footnote: { fontSize: '11px', color: '#7A9BB8', marginTop: '14px', lineHeight: 1.7, maxWidth: '980px' },
+  totalRow: { background: 'var(--page-bg)', borderTop: '2px solid var(--border-strong)' },
+  caret: { background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', padding: 0, fontSize: '11px', width: '14px' },
+  hideBtn: { background: 'transparent', border: '1px solid var(--ink-a12)', borderRadius: '5px', color: 'var(--text-2)', fontSize: '10px', padding: '2px 8px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
+  warnPill: { fontSize: '9.5px', fontWeight: 600, padding: '1px 6px', borderRadius: '4px', background: 'var(--amber-a15)', color: 'var(--amber)' },
+  loading: { padding: '2rem', textAlign: 'center', color: 'var(--text-2)', fontSize: '13px' },
+  footnote: { fontSize: '11px', color: 'var(--text-2)', marginTop: '14px', lineHeight: 1.7, maxWidth: '980px' },
 }

@@ -133,6 +133,9 @@
   --chart-teal: #2FBDB4;
   --chart-text: #5A7A94;
   --chart-text-faded: #5A7A94;
+  --chart-tip-bg: #0D1B2A;
+  --chart-tip-in: #9FE1CB;
+  --chart-tip-out: #F5A9A9;
 
   --chip-amber-bg: #FAEEDA;
   --chip-amber-border: #E8C98F;
@@ -247,6 +250,7 @@
   --ink-a28: rgba(255,255,255,0.28);
   --ink-a32: rgba(255,255,255,0.32);
   --ink-a35: rgba(255,255,255,0.35);
+  --ink-a36: rgba(255,255,255,0.36);
   --ink-a40: rgba(255,255,255,0.4);
   --ink-a42: rgba(255,255,255,0.42);
   --ink-a44: rgba(255,255,255,0.44);
@@ -518,6 +522,9 @@
   --chart-teal: #269A93;
   --chart-text: #50697F;
   --chart-text-faded: #3D5061;
+  --chart-tip-bg: #FFFFFF;
+  --chart-tip-in: #0F6E56;
+  --chart-tip-out: #AD2323;
 
   --chip-amber-bg: #FAEEDA;
   --chip-amber-border: #E8C98F;
@@ -631,6 +638,7 @@
   --ink-a28: rgba(13,27,44,0.67);
   --ink-a32: rgba(13,27,44,0.69);
   --ink-a35: rgba(13,27,44,0.7);
+  --ink-a36: rgba(13,27,44,0.71);
   --ink-a40: rgba(13,27,44,0.72);
   --ink-a42: rgba(13,27,44,0.73);
   --ink-a44: rgba(13,27,44,0.74);

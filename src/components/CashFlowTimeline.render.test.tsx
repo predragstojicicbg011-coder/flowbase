@@ -155,7 +155,7 @@ describe('a month whose refunds exceed its spending', () => {
 
   it('draws no outflow bar and sizes nothing negative or NaN', () => {
     const { container } = render(<CashFlowTimeline timeline={refundMonths()} dated={{}} />)
-    const red = Array.from(container.querySelectorAll('rect')).filter(r => r.getAttribute('fill') === '#FF5B5A')
+    const red = Array.from(container.querySelectorAll('rect')).filter(r => (r as SVGElement).style.fill === 'var(--red)')
     // One outflow bar, August's. September's refunds outweigh its spending.
     expect(red).toHaveLength(1)
     for (const r of Array.from(container.querySelectorAll('rect'))) {
@@ -189,11 +189,11 @@ describe('a month whose refunds exceed its spending', () => {
   it('prints a negative outflow in the in colour and a plain outflow in the out colour', () => {
     const first = render(<CashFlowTimeline timeline={refundMonths()} dated={{}} />)
     hover(first.container, 1)
-    expect((screen.getByText('Odliv').nextElementSibling as HTMLElement).style.color).toBe('rgb(0, 212, 126)')
+    expect((screen.getByText('Odliv').nextElementSibling as HTMLElement).style.color).toBe('var(--green)')
     first.unmount()
     const second = render(<CashFlowTimeline timeline={refundMonths()} dated={{}} />)
     hover(second.container, 0)
-    expect((screen.getByText('Odliv').nextElementSibling as HTMLElement).style.color).toBe('rgb(255, 91, 90)')
+    expect((screen.getByText('Odliv').nextElementSibling as HTMLElement).style.color).toBe('var(--red)')
   })
 
   it('prints an outflow of exactly zero with no sign, and a plain outflow with a minus', () => {

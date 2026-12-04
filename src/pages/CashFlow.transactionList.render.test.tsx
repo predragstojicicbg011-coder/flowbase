@@ -102,8 +102,8 @@ describe('the list of recent transactions in the cash flow', () => {
     await openPage()
     const refundBadge = within(rowOf('Povratnik Primer')).getByText('📥 Povraćaj')
     const expenseBadge = within(rowOf('Dobavljac Primer')).getByText('📤 Direktna isplata')
-    expect(refundBadge.style.color).toBe('rgb(8, 80, 65)')
-    expect(expenseBadge.style.color).toBe('rgb(163, 45, 45)')
+    expect(refundBadge.style.color).toBe('var(--chip-green-fg)')
+    expect(expenseBadge.style.color).toBe('var(--chip-red-fg)')
   })
 
   it('totals the outflow as the expense less the refund', async () => {

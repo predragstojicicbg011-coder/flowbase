@@ -79,14 +79,14 @@ export function KeyFigures(p: KeyFigureProps) {
         <div style={kf.label}>Ukupni troškovi · {p.periodLabel}</div>
         <div style={kf.hero}>{money(p.total)}</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-          <span style={{ ...kf.chip, background: change > 0 ? 'rgba(255,91,90,0.13)' : 'rgba(0,212,126,0.13)', color: change > 0 ? C.up : C.down }}>
+          <span style={{ ...kf.chip, background: change > 0 ? 'var(--red-bg)' : 'var(--green-a13)', color: change > 0 ? C.up : C.down }}>
             {change > 0 ? '▲' : change < 0 ? '▼' : '■'} {money(Math.abs(change))}
             {changePct !== null && ` · ${Math.abs(changePct).toFixed(1).replace('.', ',')}%`}
           </span>
           <span style={{ fontSize: '11px', color: C.dim }}>u odnosu na {p.priorLabel}</span>
         </div>
         {p.excluded > 0 && (
-          <div style={{ fontSize: '11px', color: '#F5A623', marginTop: '7px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--amber)', marginTop: '7px' }}>
             {money(p.excluded)} isključeno · korigovano <strong style={{ color: C.text }}>{money(p.adjusted)}</strong>
           </div>
         )}
@@ -108,7 +108,7 @@ export function KeyFigures(p: KeyFigureProps) {
         <div style={kf.label}>Koncentracija</div>
         <div style={kf.value}>{p.paretoCutoff}<span style={{ fontSize: '13px', color: C.dim, fontWeight: 400 }}> od {p.leafCount}</span></div>
         <div style={kf.sub}>stavki čini {p.paretoShare.toFixed(0)}% troškova</div>
-        <div style={{ marginTop: '8px', height: '5px', background: 'rgba(255,255,255,0.06)', borderRadius: '3px', overflow: 'hidden' }}>
+        <div style={{ marginTop: '8px', height: '5px', background: 'var(--ink-a06)', borderRadius: '3px', overflow: 'hidden' }}>
           <div style={{
             width: `${p.leafCount > 0 ? Math.max((p.paretoCutoff / p.leafCount) * 100, 1.5) : 0}%`,
             height: '100%', background: C.accent,
@@ -140,8 +140,8 @@ function Ring({ pct }: { pct: number }) {
   const on = Math.min(Math.max(pct, 0), 100) / 100 * circ
   return (
     <svg width="48" height="48" viewBox="0 0 48 48" style={{ flexShrink: 0 }}>
-      <circle cx="24" cy="24" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
-      <circle cx="24" cy="24" r={r} fill="none" style={{ stroke: pct > 5 ? '#F5A623' : C.down }} strokeWidth="5"
+      <circle cx="24" cy="24" r={r} fill="none" style={{ stroke: 'var(--ink-a08)' }} strokeWidth="5" />
+      <circle cx="24" cy="24" r={r} fill="none" style={{ stroke: pct > 5 ? 'var(--amber)' : C.down }} strokeWidth="5"
         strokeDasharray={`${on} ${circ}`} strokeLinecap="round" transform="rotate(-90 24 24)" />
       <text x="24" y="28" textAnchor="middle" fontSize="11.5" fontWeight="600" style={{ fill: C.text }}>
         {pct.toFixed(0)}%
@@ -515,7 +515,7 @@ function BridgeChart({ steps, w, h, onTip, onSelect, priorLabel, periodLabel }: 
   const maxLabel = Math.max(Math.floor(band / 6.6), 6)
 
   const fill = (kind: string) =>
-    kind === 'start' || kind === 'end' ? '#4EA8FF'
+    kind === 'start' || kind === 'end' ? 'var(--blue)'
       : kind === 'up' ? C.up
         : kind === 'down' ? C.down : MUTED
 
@@ -529,7 +529,7 @@ function BridgeChart({ steps, w, h, onTip, onSelect, priorLabel, periodLabel }: 
       ))}
       {/* Say it out loud when the axis does not start at zero. */}
       {scale.zoomed && (
-        <text x={PAD.l - 9} y={PAD.t + ih + 13} textAnchor="end" fontSize="9" fill="#F5A623" opacity="0.8">
+        <text x={PAD.l - 9} y={PAD.t + ih + 13} textAnchor="end" fontSize="9" style={{ fill: 'var(--amber-faded)' }} opacity="0.8">
           ⌁ axis starts at {shortMoney(scale.floor)}
         </text>
       )}
@@ -644,8 +644,8 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
       {/* The 80% line is the whole point of a Pareto: everything left of where
           the curve crosses it is the shortlist worth a meeting. */}
       <line x1={PAD.l} x2={w - PAD.r} y1={yPct(80)} y2={yPct(80)}
-        stroke="#F5A623" strokeWidth="1" strokeDasharray="5 4" opacity="0.6" />
-      <text x={PAD.l + 4} y={yPct(80) - 5} fontSize="9.5" fill="#F5A623" opacity="0.85">80% troškova</text>
+        style={{ stroke: 'var(--amber)' }} strokeWidth="1" strokeDasharray="5 4" opacity="0.6" />
+      <text x={PAD.l + 4} y={yPct(80) - 5} fontSize="9.5" style={{ fill: 'var(--amber-faded)' }} opacity="0.85">80% troškova</text>
 
       {points.map((p, i) => (
         <g key={p.key} style={{ cursor: 'pointer' }}
@@ -671,10 +671,10 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
         </g>
       ))}
 
-      <path d={curve} fill="none" stroke="#F5A623" strokeWidth="1.8" strokeLinejoin="round" />
+      <path d={curve} fill="none" style={{ stroke: 'var(--amber)' }} strokeWidth="1.8" strokeLinejoin="round" />
       {points.map((p, i) => (
         <circle key={p.key} cx={cx(i)} cy={yPct(p.cumulativePct)} r="2.6"
-          style={{ fill: C.bgDeep }} stroke="#F5A623" strokeWidth="1.3" />
+          style={{ stroke: 'var(--amber)', fill: C.bgDeep }} strokeWidth="1.3" />
       ))}
     </svg>
   )

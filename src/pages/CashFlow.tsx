@@ -198,7 +198,7 @@ export default function CashFlow() {
 
   const cashFlowSections = [
     {
-      section: 'Poslovne aktivnosti', color: '#00D47E', bg: 'rgba(0,212,126,0.12)',
+      section: 'Poslovne aktivnosti', color: 'var(--green)', bg: 'var(--green-bg)',
       items: [
         { name: 'Naplaćeno od kupaca', amount: operatingIn },
         { name: 'Plaćeno dobavljačima (fakture i direktno)', amount: -operatingOut },
@@ -211,10 +211,10 @@ export default function CashFlow() {
   const sectionTotal = (items: { amount: number }[]) => items.reduce((s, i) => s + i.amount, 0)
 
   const currencyColor = (cur: string) => {
-    if (cur === 'USD') return { bg: 'rgba(78,168,255,0.13)', color: '#4EA8FF' }
-    if (cur === 'RSD') return { bg: 'rgba(245,166,35,0.13)', color: '#F5A623' }
-    if (cur === 'EUR') return { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' }
-    return { bg: '#FBEAF0', color: '#72243E' }
+    if (cur === 'USD') return { bg: 'var(--blue-bg)', color: 'var(--blue)' }
+    if (cur === 'RSD') return { bg: 'var(--amber-bg)', color: 'var(--amber)' }
+    if (cur === 'EUR') return { bg: 'var(--green-bg)', color: 'var(--green)' }
+    return { bg: 'var(--chip-pink-bg)', color: 'var(--chip-pink-fg)' }
   }
 
   const fmtAmt = (n: number) => {
@@ -266,7 +266,7 @@ export default function CashFlow() {
         {/* ── The line, before the period ──────────────────────────────
             Twelve months whatever period is selected below. The question it
             answers crosses today, and a period picker cannot ask it. */}
-        {lineError && <div style={{ ...s.summaryCard, color: '#FF5B5A', marginBottom: '14px' }}>
+        {lineError && <div style={{ ...s.summaryCard, color: 'var(--red)', marginBottom: '14px' }}>
           Linija novčanog toka nije učitana: {lineError}
         </div>}
         {line && (
@@ -293,17 +293,17 @@ export default function CashFlow() {
         <div style={s.summaryGrid} className="mf-stagger">
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Ukupni prilivi</div>
-            <div style={{ ...s.summaryValue, color: '#00D47E' }}>{loading ? '...' : format(totalInflows, 0)}</div>
+            <div style={{ ...s.summaryValue, color: 'var(--green)' }}>{loading ? '...' : format(totalInflows, 0)}</div>
             <div style={s.summarySub}>Naplaćeni prihodi. Prenosi između sopstvenih računa se ne računaju.</div>
           </div>
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Ukupni odlivi</div>
-            <div style={{ ...s.summaryValue, color: '#FF5B5A' }}>{loading ? '...' : format(totalOutflows, 0)}</div>
+            <div style={{ ...s.summaryValue, color: 'var(--red)' }}>{loading ? '...' : format(totalOutflows, 0)}</div>
             <div style={s.summarySub}>Troškovi, fakture, bankarske provizije i porezi. Bez prenosa.</div>
           </div>
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Neto novčani tok</div>
-            <div style={{ ...s.summaryValue, color: netCashFlow >= 0 ? '#0F6E56' : '#A32D2D' }}>
+            <div style={{ ...s.summaryValue, color: netCashFlow >= 0 ? 'var(--chip-green-fg-2)' : 'var(--chip-red-fg)' }}>
               {loading ? '...' : format(netCashFlow, 0)}
             </div>
             <div style={s.summarySub}>Za izabrani period</div>
@@ -313,8 +313,8 @@ export default function CashFlow() {
         {!loading && transactions.length === 0 && (
           <div style={s.emptyState}>
             <div style={{ fontSize: '32px', marginBottom: '12px' }}>💸</div>
-            <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '6px' }}>Nema podataka o novčanom toku za ovaj period</div>
-            <div style={{ fontSize: '13px', color: '#7A9BB8' }}>Proknjižite transakcije da biste ovde videli stvarni novčani tok.</div>
+            <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '6px' }}>Nema podataka o novčanom toku za ovaj period</div>
+            <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>Proknjižite transakcije da biste ovde videli stvarni novčani tok.</div>
           </div>
         )}
 
@@ -347,14 +347,14 @@ export default function CashFlow() {
                           {sec.items.map(item => (
                             <tr key={item.name} style={s.dataRow}>
                               <td style={s.td}>{item.name}</td>
-                              <td style={{ ...s.td, textAlign: 'right' as const, fontWeight: '500', color: item.amount > 0 ? '#0F6E56' : item.amount < 0 ? '#A32D2D' : '#888' }}>
+                              <td style={{ ...s.td, textAlign: 'right' as const, fontWeight: '500', color: item.amount > 0 ? 'var(--chip-green-fg-2)' : item.amount < 0 ? 'var(--chip-red-fg)' : 'var(--neutral-500)' }}>
                                 {fmtAmt(item.amount)}
                               </td>
                             </tr>
                           ))}
                           <tr style={s.subTotalRow}>
                             <td style={s.subTotalCell}>Net {sec.section}</td>
-                            <td style={{ ...s.subTotalCell, textAlign: 'right' as const, color: sectionTotal(sec.items) >= 0 ? '#0F6E56' : '#A32D2D' }}>
+                            <td style={{ ...s.subTotalCell, textAlign: 'right' as const, color: sectionTotal(sec.items) >= 0 ? 'var(--chip-green-fg-2)' : 'var(--chip-red-fg)' }}>
                               {fmtAmt(sectionTotal(sec.items))}
                             </td>
                           </tr>
@@ -362,7 +362,7 @@ export default function CashFlow() {
                       ))}
                       <tr style={s.netRow}>
                         <td style={s.netCell}>NETO PROMENA NOVCA</td>
-                        <td style={{ ...s.netCell, textAlign: 'right' as const, color: netCashFlow >= 0 ? '#5DCAA5' : '#F09595' }}>
+                        <td style={{ ...s.netCell, textAlign: 'right' as const, color: netCashFlow >= 0 ? 'var(--mint)' : 'var(--chip-red-border)' }}>
                           {fmtAmt(netCashFlow)}
                         </td>
                       </tr>
@@ -401,14 +401,14 @@ export default function CashFlow() {
                               <td style={s.td}>{tx.partners?.name || '—'}</td>
                               <td style={s.td}>{tx.banks?.name || '—'}</td>
                               <td style={s.td}>
-                                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '20px', background: tx.type === 'direct' ? (inBadge ? 'rgba(0,212,126,0.12)' : 'rgba(255,91,90,0.13)') : 'rgba(78,168,255,0.13)', color: tx.type === 'direct' ? (inBadge ? '#085041' : '#A32D2D') : '#0C447C' }}>
+                                <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '20px', background: tx.type === 'direct' ? (inBadge ? 'var(--green-bg)' : 'var(--red-bg)') : 'var(--blue-bg)', color: tx.type === 'direct' ? (inBadge ? 'var(--chip-green-fg)' : 'var(--chip-red-fg)') : 'var(--chip-blue-fg)' }}>
                                   {tx.is_advance ? 'Avans' : isRefund ? `📥 ${REFUND_TAG}` : tx.type === 'direct' ? (tx.tx_subtype === 'revenue' ? '📥 Direktna uplata' : '📤 Direktna isplata') : (isIn ? '💳 Naplata fakture' : '💳 Plaćanje fakture')}
                                 </span>
                               </td>
-                              <td style={{ ...s.td, textAlign: 'right' as const, color: isIn ? '#0F6E56' : '#A32D2D', fontWeight: '500' }}>
+                              <td style={{ ...s.td, textAlign: 'right' as const, color: isIn ? 'var(--chip-green-fg-2)' : 'var(--chip-red-fg)', fontWeight: '500' }}>
                                 {isIn ? '+' : '-'}{fmtMoney(Math.abs(tx.amount || 0), tx.currency || 'RSD')}
                               </td>
-                              <td style={{ ...s.td, textAlign: 'right' as const, color: '#7A9BB8' }}>
+                              <td style={{ ...s.td, textAlign: 'right' as const, color: 'var(--text-2)' }}>
                                 {pick(tx) === null ? '—' : format(Math.abs(pick(tx) as number))}
                               </td>
                             </tr>
@@ -416,7 +416,7 @@ export default function CashFlow() {
                         })}
                         {transactions.length > 15 && (
                           <tr style={s.dataRow}>
-                            <td colSpan={6} style={{ ...s.td, textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontStyle: 'italic' }}>
+                            <td colSpan={6} style={{ ...s.td, textAlign: 'center' as const, color: 'var(--text-3)', fontStyle: 'italic' }}>
                               + još {transactions.length - 15} — sve su u Glavnoj knjizi
                             </td>
                           </tr>
@@ -433,7 +433,7 @@ export default function CashFlow() {
               <div style={s.sectionLabel}>Tekući računi</div>
               <div style={s.accountsWrap}>
                 {filteredBanks.length === 0 ? (
-                  <div style={{ padding: '20px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '13px', background: '#0D1B2C', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.075)' }}>
+                  <div style={{ padding: '20px', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '13px', background: 'var(--surface)', borderRadius: '10px', border: '1px solid var(--border)' }}>
                     Nema tekućih računa.
                   </div>
                 ) : filteredBanks.map(bank => {
@@ -452,18 +452,18 @@ export default function CashFlow() {
                       <div style={s.accountBalances}>
                         <div>
                           <div style={s.balLabel}>Prilivi</div>
-                          <div style={{ ...s.balValue, color: '#00D47E' }}>{format(flow.income, 0)}</div>
+                          <div style={{ ...s.balValue, color: 'var(--green)' }}>{format(flow.income, 0)}</div>
                         </div>
-                        <div style={{ fontSize: '14px', color: 'rgba(255,255,255,0.30)', alignSelf: 'flex-end', paddingBottom: '2px' }}>→</div>
+                        <div style={{ fontSize: '14px', color: 'var(--text-3)', alignSelf: 'flex-end', paddingBottom: '2px' }}>→</div>
                         <div>
                           <div style={s.balLabel}>Odlivi</div>
-                          <div style={{ ...s.balValue, color: '#FF5B5A' }}>{format(flow.expense, 0)}</div>
+                          <div style={{ ...s.balValue, color: 'var(--red)' }}>{format(flow.expense, 0)}</div>
                         </div>
-                        <div style={{ ...s.diffBadge, background: flow.net >= 0 ? 'rgba(0,212,126,0.12)' : 'rgba(255,91,90,0.13)', color: flow.net >= 0 ? '#085041' : '#A32D2D' }}>
+                        <div style={{ ...s.diffBadge, background: flow.net >= 0 ? 'var(--green-bg)' : 'var(--red-bg)', color: flow.net >= 0 ? 'var(--chip-green-fg)' : 'var(--chip-red-fg)' }}>
                           {format(flow.net, 0)}
                         </div>
                       </div>
-                      <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.30)', marginTop: '6px' }}>
+                      <div style={{ fontSize: '11px', color: 'var(--text-3)', marginTop: '6px' }}>
                         {countOf(flow.txCount, 'transakcija', 'transakcije', 'transakcija')} u periodu
                       </div>
                     </div>
@@ -485,41 +485,41 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
-  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
+  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
   summaryGrid: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '12px', marginBottom: '1.5rem' },
   enterCash: {
     fontFamily: "'Inter', system-ui, sans-serif", fontSize: '12px', padding: '8px 14px',
-    border: 'none', borderRadius: '8px', background: '#F5A623', color: '#060E1A',
+    border: 'none', borderRadius: '8px', background: 'var(--amber)', color: 'var(--on-accent)',
     cursor: 'pointer', fontWeight: 600,
   },
-  summaryCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '1rem 1.25rem' },
-  summaryLabel: { fontSize: '11px', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '8px' },
+  summaryCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '1rem 1.25rem' },
+  summaryLabel: { fontSize: '11px', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '8px' },
   summaryValue: { fontSize: '22px', fontWeight: '500' },
-  summarySub: { fontSize: '11px', color: '#7A9BB8', marginTop: '4px' },
-  emptyState: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '60px', textAlign: 'center' as const },
+  summarySub: { fontSize: '11px', color: 'var(--text-2)', marginTop: '4px' },
+  emptyState: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '60px', textAlign: 'center' as const },
   contentGrid: { display: 'grid', gridTemplateColumns: '1fr 320px', gap: '16px' },
-  sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
+  sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  theadRow: { background: '#060E1A' },
-  th: { padding: '10px 16px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' },
+  theadRow: { background: 'var(--page-bg)' },
+  th: { padding: '10px 16px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' },
   catCell: { padding: '8px 16px', fontSize: '11px', fontWeight: '500', letterSpacing: '0.1em' },
-  dataRow: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
-  td: { padding: '9px 16px', color: '#DCE9F6', fontSize: '13px' },
-  subTotalRow: { background: '#111F30', borderTop: '0.5px solid rgba(255,255,255,0.075)' },
-  subTotalCell: { padding: '8px 16px', fontSize: '12px', fontWeight: '500', color: '#7A9BB8' },
-  netRow: { background: '#060E1A' },
-  netCell: { padding: '14px 16px', fontSize: '14px', fontWeight: '500', color: '#DCE9F6' },
+  dataRow: { borderBottom: '0.5px solid var(--ink-a05)' },
+  td: { padding: '9px 16px', color: 'var(--text-1)', fontSize: '13px' },
+  subTotalRow: { background: 'var(--surface-2)', borderTop: '0.5px solid var(--border)' },
+  subTotalCell: { padding: '8px 16px', fontSize: '12px', fontWeight: '500', color: 'var(--text-2)' },
+  netRow: { background: 'var(--page-bg)' },
+  netCell: { padding: '14px 16px', fontSize: '14px', fontWeight: '500', color: 'var(--text-1)' },
   accountsWrap: { display: 'flex', flexDirection: 'column' as const, gap: '8px' },
-  accountCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '12px 14px' },
+  accountCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' },
   accountHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '10px' },
-  accountName: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6' },
-  accountCompany: { fontSize: '11px', color: '#7A9BB8', marginTop: '2px' },
+  accountName: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' },
+  accountCompany: { fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' },
   currBadge: { fontSize: '10px', fontWeight: '500', padding: '2px 8px', borderRadius: '20px' },
   accountBalances: { display: 'flex', alignItems: 'center', gap: '10px' },
-  balLabel: { fontSize: '10px', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: '3px' },
-  balValue: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6' },
+  balLabel: { fontSize: '10px', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: '3px' },
+  balValue: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' },
   diffBadge: { fontSize: '11px', fontWeight: '500', padding: '3px 8px', borderRadius: '20px', marginLeft: 'auto' },
 }
