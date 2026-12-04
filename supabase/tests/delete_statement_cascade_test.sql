@@ -354,7 +354,8 @@ begin
   r := public.delete_transaction_cascade(current_setting('ds.t9')::uuid, '0d5c0000-0000-4000-8000-0000000000c1');
   execute format('set local role %I', back);
   perform set_config('request.jwt.claims', '', true);
-  assert r = '{"invoice_links_removed":0,"installments_unlinked":1,"credits_reopened":1}'::jsonb, 'T9: ' || r::text;
+  -- `movements_deleted` since 20261204100000 (no movement here).
+  assert r = '{"invoice_links_removed":0,"installments_unlinked":1,"credits_reopened":1,"movements_deleted":0}'::jsonb, 'T9: ' || r::text;
   assert (select status from public.credits where id = current_setting('ds.cr2')::uuid) = 'active', 'credit 2 left closed';
   assert (select status || '/' || coalesce(transaction_id::text, 'null') from public.credit_installments
            where credit_id = current_setting('ds.cr2')::uuid) = 'outstanding/null', 'instalment of credit 2 not reopened';
