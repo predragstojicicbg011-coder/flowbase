@@ -196,10 +196,18 @@ comment on column public.credit_movements.note is
 -- -- 1b. Row level security ---------------------------------------------------
 --
 -- `credit_rate_resets`' policies (baseline): every member reads; the
--- administrator, the owner and the administrative assistant write. Unlike the
--- resets, a movement may also be corrected and removed by the same roles: a
--- repayment recorded against the wrong line is not superseded by anything,
--- and a compensating draw would read as money the owner never received.
+-- administrator, the owner and the administrative assistant record. Unlike
+-- the resets, a movement may also be REMOVED by the same roles: a repayment
+-- recorded against the wrong line is not superseded by anything, and a
+-- compensating draw would read as money the owner never received.
+--
+-- UPDATE is granted to nobody signed in, as in Mintflow. A movement is three
+-- facts -- which line, which day, how much -- and changing any of them is a
+-- different movement; deleting and recording again is the same act with a
+-- trail, and it passes the limit check (20261204110000), which judges an
+-- INSERT. An update could take a line past its limit unchecked. The mirror
+-- still fires on UPDATE, because `service_role` and the owner bypass these
+-- policies and a mirror that is only right for some writers is not a mirror.
 --
 -- `authenticated` is named in the revoke as well as `anon` because Supabase's
 -- default privileges on the public schema already grant it everything;
@@ -207,7 +215,7 @@ comment on column public.credit_movements.note is
 alter table public.credit_movements enable row level security;
 
 revoke all on table public.credit_movements from anon, authenticated;
-grant select, insert, update, delete on table public.credit_movements to authenticated;
+grant select, insert, delete on table public.credit_movements to authenticated;
 grant all on table public.credit_movements to service_role;
 
 drop policy if exists members_only on public.credit_movements;
@@ -224,11 +232,8 @@ create policy credit_movements_insert on public.credit_movements
   for insert to authenticated
   with check (public.get_my_role() = any (array['administrator', 'owner', 'administrative_assistant']));
 
+-- No update policy: see above. Dropped in case an earlier draft made one.
 drop policy if exists credit_movements_update on public.credit_movements;
-create policy credit_movements_update on public.credit_movements
-  for update to authenticated
-  using (public.get_my_role() = any (array['administrator', 'owner', 'administrative_assistant']))
-  with check (public.get_my_role() = any (array['administrator', 'owner', 'administrative_assistant']));
 
 drop policy if exists credit_movements_delete on public.credit_movements;
 create policy credit_movements_delete on public.credit_movements
@@ -554,6 +559,15 @@ begin
     if v_priv is not null then
       raise exception 'anon holds % on public.credit_movements -- rolling back', v_priv;
     end if;
+  end if;
+
+  -- Append-only for everybody signed in: no UPDATE privilege, no update
+  -- policy (the limit judges an INSERT; section 1b).
+  if has_table_privilege('authenticated', 'public.credit_movements', 'update')
+     or exists (select 1 from pg_policies
+                 where schemaname = 'public' and tablename = 'credit_movements'
+                   and cmd in ('UPDATE', 'ALL') and permissive = 'PERMISSIVE') then
+    raise exception 'authenticated may UPDATE public.credit_movements, so a movement could be moved past its line''s limit without the limit check -- rolling back';
   end if;
 
   if not exists (select 1 from pg_class

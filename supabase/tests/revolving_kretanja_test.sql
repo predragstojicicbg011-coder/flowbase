@@ -162,6 +162,9 @@ begin
 end $$;
 
 -- ══ 2. The mirror: insert, update, delete ══════════════════════════════════
+--
+-- As the database owner: no signed-in role may UPDATE a movement (section 7),
+-- but the owner and service_role can, and the mirror must follow them too.
 
 do $$
 declare v_m uuid;
@@ -380,7 +383,19 @@ begin
   a := pg_temp.rk_as(null, 'select count(*)::text from public.credit_movements');
   assert a = '00000||0', 'no profile sees nothing: ' || a;
 
-  -- The assistant may also correct and remove one (credit_rate_resets' roles).
+  -- But may not change one: a movement is append-only for every signed-in
+  -- role (no UPDATE privilege at all), because the limit judges an INSERT.
+  -- A correction is a delete and a new movement.
+  assert not has_table_privilege('authenticated', 'public.credit_movements', 'update'), 'authenticated holds UPDATE';
+  a := pg_temp.rk_as('7e570000-0000-4000-8000-0000000000a2', format(
+         'with u as (update public.credit_movements set amount = 5000 where credit_id = %L and moved_on = %L returning id) select count(*)::text from u',
+         current_setting('rk.l2'), '2026-09-01'));
+  assert a = '42501|permission denied for table credit_movements|', 'assistant update refused: ' || a;
+  assert (select amount from public.credit_movements where credit_id = current_setting('rk.l2')::uuid and moved_on = '2026-09-01') = 50,
+         'the refused update changed nothing';
+  assert pg_temp.rk_owed('rk.l2') = 2450.50, 'principal unchanged by the refused update';
+
+  -- And may remove one (credit_rate_resets' roles).
   a := pg_temp.rk_as('7e570000-0000-4000-8000-0000000000a2', format(
          'with d as (delete from public.credit_movements where credit_id = %L and moved_on = %L returning id) select count(*)::text from d',
          current_setting('rk.l2'), '2026-09-01'));
