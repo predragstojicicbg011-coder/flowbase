@@ -22,16 +22,16 @@ import path from 'path'
  * make. The count is the point: a NEW call site has to declare itself here
  * rather than slip in unexamined.
  *
- * BANK STATEMENT MAKES THREE, AND THE THIRD IS DELIBERATE. Two are the
- * principal and interest legs of an instalment. The third is the principal leg
- * of a REPAYMENT ON A REVOLVING LINE, which pays no instalment at all — a
- * facility has no scheduled principal row — so it passes `null` where the
- * others pass an instalment number and the note prints no `#`. The transaction
- * dialog and the bulk import gain theirs with the tasks that port the same
- * repayment to them, and move their count here when they do.
+ * THE BANK STATEMENT AND THE TRANSACTION DIALOG MAKE THREE, AND THE THIRD IS
+ * DELIBERATE. Two are the principal and interest legs of an instalment. The
+ * third is the principal leg of a REPAYMENT ON A REVOLVING LINE, which pays no
+ * instalment at all — a facility has no scheduled principal row — so it passes
+ * `null` where the others pass an instalment number and the note prints no
+ * `#`. The bulk import gains its third with the task that ports the same
+ * repayment to it, and moves its count here when it does.
  */
 const SETTLERS: [string, number][] = [
-  ['src/components/TransactionDialog.tsx', 2],
+  ['src/components/TransactionDialog.tsx', 3],
   ['src/components/BankStatementDialog.tsx', 3],
   ['src/components/BulkImport.tsx', 2],
 ]
@@ -118,12 +118,19 @@ describe('a movement on a revolving line', () => {
   it('is priced in the line’s currency by the same rule an instalment is paid by', () => {
     // Review Focus 2: a drawdown or a repayment from an account in another
     // currency is converted, and the bank account's figure is never written
-    // as the line's. The statement reads the line's share off the bank line's
-    // book columns with `payableInCreditCurrency`, after checking the line's
-    // currency. (The bulk import and the transaction dialog join this list
-    // with the tasks that port the movement to them.)
-    const src = read('src/components/BankStatementDialog.tsx')
-    expect(src).toMatch(/payableInCreditCurrency\(\s*checkCreditCurrency\(/)
+    // as the line's. The statement and the transaction dialog read the line's
+    // share off the payment's book columns with `payableInCreditCurrency`,
+    // after checking the line's currency. (The bulk import joins this list
+    // with the task that ports the movement to it.)
+    for (const file of [
+      'src/components/BankStatementDialog.tsx',
+      'src/components/TransactionDialog.tsx',
+    ]) {
+      const src = read(file)
+      expect(src).toMatch(/payableInCreditCurrency\(\s*checkCreditCurrency\(/)
+      // The movement is handed the converted figure, never `amount` as typed.
+      expect(src).not.toMatch(/kind:\s*'repay',\s*amount:\s*parseFloat\(/)
+    }
   })
 })
 

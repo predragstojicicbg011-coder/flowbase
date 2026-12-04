@@ -287,13 +287,14 @@ describe('deleteTransactionSafely — the atomic path', () => {
   beforeEach(() => { db = freshDb(); seed(db) })
 
   it('does the whole delete in one call and touches no table from here', async () => {
-    db.rpc.data = { invoice_links_removed: 1, installments_unlinked: 1 }
+    db.rpc.data = { invoice_links_removed: 1, installments_unlinked: 1, movements_deleted: 1 }
     const out = await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1', deletedBy: 'u-1' })
 
     expect(out.ok).toBe(true)
     expect(out.atomic).toBe(true)
     expect(out.invoiceLinksRemoved).toBe(1)
     expect(out.installmentsUnlinked).toBe(1)
+    expect(out.movementsDeleted).toBe(1)
     expect(db.rpcCalls).toEqual([{ fn: 'delete_transaction_cascade', args: { p_transaction_id: 'tx-1', p_deleted_by: 'u-1' } }])
     // Not one write from the client. The database did all three or none.
     expect(db.calls).toEqual([])
@@ -318,6 +319,16 @@ describe('deleteTransactionSafely — the atomic path', () => {
     db.rpc.error = { message: 'new row violates row-level security policy', code: '42501' }
     await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1' })
     expect(db.calls).toEqual([])
+  })
+
+  it('reads 0 movements from a database still on the cascade that never deleted one', async () => {
+    // `20261204100000` added the key. The function before it answers without
+    // one, and 0 is then the truth rather than a default standing in for an
+    // unknown: that version deleted no movement because it never looked.
+    db.rpc.data = { invoice_links_removed: 0, installments_unlinked: 0 }
+    const out = await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1' })
+    expect(out.ok).toBe(true)
+    expect(out.movementsDeleted).toBe(0)
   })
 
   it('falls back when the migration has not reached this database', async () => {
@@ -386,6 +397,16 @@ describe('deleteTransactionInSteps — the path for a database without the RPC',
     await deleteTransactionInSteps(makeClient(db), { transactionId: 'tx-1' })
     const writes = db.calls.filter(c => c.op !== 'select').map(c => c.table)
     expect(writes).toEqual(['transactions', 'invoice_transaction_links', 'credit_installments'])
+  })
+
+  it('does not touch credit_movements from here, and must not', async () => {
+    // `credit_movements` is removed by `delete_transaction_cascade` itself
+    // (migration 20261204100000). These steps run only when THAT function is
+    // missing, and a database without it has no movements table either.
+    // See `DeleteStep`.
+    const out = await deleteTransactionInSteps(makeClient(db), { transactionId: 'tx-1' })
+    expect(db.calls.some(c => c.table === 'credit_movements')).toBe(false)
+    expect(out.movementsDeleted).toBe(0)
   })
 
   it('refuses a transaction that is not there rather than deleting links for it', async () => {

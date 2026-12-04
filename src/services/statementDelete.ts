@@ -128,9 +128,21 @@ export function deletionSummary(r: any, counts?: Pick<DeletionCounts, 'creditLeg
     + `, uklonjeno raspodela: ${d.allocations_removed ?? 0}`
     + ((d.installments_reopened ?? 0) > 0 ? `, ponovo otvoreno rata kredita: ${d.installments_reopened}` : '')
     + ((d.credits_reopened ?? 0) > 0 ? `, ponovo otvoreno kredita: ${d.credits_reopened}` : '')
+    // A movement is the one thing here that MOVED A BALANCE, and no screen in
+    // this application can remove one — so when the cascade has removed some
+    // (20261204100000), the owner is told, and told that the interest
+    // schedule they rewrote is the one thing the delete could not put back
+    // (Mintflow 2a5d69c).
+    + ((d.movements_deleted ?? 0) > 0
+      ? `, uklonjeno povlačenja i povraćaja glavnice sa revolving linija: ${d.movements_deleted}`
+      : '')
     + ((d.invoices_restated ?? 0) > 0 ? `, faktura kojima se promenio status: ${d.invoices_restated}` : '')
     + ((d.statement_lines_removed ?? 0) > 0 ? `, uklonjeno redova izvoda: ${d.statement_lines_removed}` : '')
     + '.'
+    + ((d.movements_deleted ?? 0) > 0
+      ? ' Te linije duguju koliko su dugovale pre ovog izvoda, ali njihov plan otplate kamate to još ne zna'
+        + ' — otvorite svaku na stranici Krediti i pritisnite „Napravi plan otplate“.'
+      : '')
 }
 
 /** Count what a batch holds, before asking. Soft-deleted rows are excluded. */

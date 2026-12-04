@@ -171,6 +171,80 @@ describe('planSave', () => {
     expect(plan.kind).toBe('refuse')
   })
 
+  // ── The one door: a principal repayment on a revolving line ─────────────
+  //
+  // Ported from Mintflow 3cba289 and d521bb0. A credit payment posted earlier
+  // that paid nothing on its credit is corrected here, not by importing the
+  // statement again; a principal repayment settles no instalment and its
+  // movement carries the row's id, so saving it twice is found, not doubled.
+
+  it('a saved credit payment MAY be saved as a principal repayment on a revolving line', () => {
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
+      nextType: 'credit_payment', paysRevolvingPrincipal: true,
+    })
+    expect(plan).toEqual({ kind: 'update', table: 'transactions' })
+  })
+
+  it('and only from a row that is already a credit payment', () => {
+    // A direct expense turned into one would keep its own P&L classification
+    // beside the principal leg, and the same money would be counted twice.
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct',
+      nextType: 'credit_payment', paysRevolvingPrincipal: true,
+    })
+    expect(plan.kind).toBe('refuse')
+    if (plan.kind === 'refuse') expect(plan.reason).toContain('novu transakciju')
+  })
+
+  it('and not from a row that is itself one of the legs a credit payment writes', () => {
+    // Every row in that family carries `type = 'credit_payment'` — the bank
+    // line AND each principal and interest leg. A leg is what a repayment
+    // PRODUCES: re-marking a principal leg writes a second movement for money
+    // already off the balance.
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
+      nextType: 'credit_payment', paysRevolvingPrincipal: true, rowIsCreditLeg: true,
+    })
+    expect(plan.kind).toBe('refuse')
+    if (plan.kind === 'refuse') {
+      expect(plan.reason).toContain('jedan od P&L redova koje otplata kredita upisuje')
+      expect(plan.reason).toContain('Glavnoj knjizi')
+    }
+  })
+
+  it('and not from a bank line that has already settled an instalment', () => {
+    // The same money would pay the line's interest AND come off its balance.
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
+      nextType: 'credit_payment', paysRevolvingPrincipal: true,
+      settledInstallmentCount: 1,
+    })
+    expect(plan.kind).toBe('refuse')
+    if (plan.kind === 'refuse') {
+      expect(plan.reason).toContain('već je zatvorila 1 ratu kredita')
+      expect(plan.reason).toContain('Krediti')
+    }
+  })
+
+  it('names two settled instalments in the plural', () => {
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
+      nextType: 'credit_payment', paysRevolvingPrincipal: true,
+      settledInstallmentCount: 2,
+    })
+    expect(plan.kind === 'refuse' && plan.reason).toContain('već je zatvorila 2 rate kredita')
+  })
+
+  it('a saved credit payment that pays an INSTALMENT is still refused', () => {
+    // The flag is the whole of the exception.
+    const plan = planSave({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
+      nextType: 'credit_payment', paysRevolvingPrincipal: false,
+    })
+    expect(plan.kind).toBe('refuse')
+  })
+
   it('never plans an update against a table the row is not in', () => {
     const cases: Array<[('transactions' | 'passthrough'), ('direct' | 'invoice_payment' | 'passthrough')]> = [
       ['transactions', 'direct'], ['transactions', 'invoice_payment'], ['transactions', 'passthrough'],

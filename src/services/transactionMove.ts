@@ -70,6 +70,34 @@ export interface SaveContext {
   invoiceLinkCount?: number
   /** Rows in `credit_installments` this transaction settled. */
   settledInstallmentCount?: number
+  /**
+   * This save records a PRINCIPAL REPAYMENT ON A REVOLVING LINE.
+   *
+   * The one credit payment that settles no instalment: a facility has no
+   * scheduled principal row. It writes one movement — which carries the row's
+   * id, so a second save finds it rather than recording it again — and one
+   * expense leg. See `planSave`.
+   */
+  paysRevolvingPrincipal?: boolean
+  /**
+   * This row is itself one of the P&L LEGS a credit payment writes, not the
+   * bank line it was written from.
+   *
+   * `pl_impact` is the discriminator and it is not a convention invented here:
+   * every dialog that posts a credit payment writes its bank line with
+   * `pl_impact: false` and each principal/interest leg with `pl_impact: true`.
+   * A leg is what a repayment PRODUCES, so recording a repayment from one is a
+   * loop — and the leg of a principal repayment would write a second movement
+   * for money already taken off the balance once.
+   *
+   * THAT CONVENTION IS HELD, because this refusal is only as true as it is.
+   * `creditPayment.callers.test.ts` asserts it from both ends over the three
+   * files that write these rows — every classified leg carries
+   * `pl_impact: true`, and nothing else written as a `credit_payment` does.
+   * A writer that emitted a leg with `pl_impact: false` would turn this
+   * refusal off in silence; that test is what goes red instead.
+   */
+  rowIsCreditLeg?: boolean
 }
 
 /**
@@ -136,6 +164,13 @@ export type SavePlan =
  * untouched under its old type. `statementEdit.allowedTypes` states the same
  * rule from the statement grid's side: a saved row may become `direct` or
  * `invoice_payment`, and a credit payment may become nothing at all.
+ *
+ * ONE EXCEPTION, AND IT IS NARROW IN THREE WAYS: the row is already a credit
+ * payment, it is the BANK LINE and not one of the legs, and it has settled no
+ * instalment. That path settles nothing and its movement carries the row's id,
+ * so saving it twice is caught rather than doubled. See the comment at the
+ * branch for what each of the three refusals prevents. (Mintflow 3cba289,
+ * d521bb0.)
  */
 export function planSave(ctx: SaveContext): SavePlan {
   const to = tableForType(ctx.nextType)
@@ -148,6 +183,65 @@ export function planSave(ctx: SaveContext): SavePlan {
   }
 
   if (ctx.nextType === 'credit_payment') {
+    // ── The one door a saved row may go through ───────────────────────────
+    //
+    // A credit payment is refused on a saved row because saving it again
+    // settles its instalments a second time and posts a second pair of legs.
+    // A PRINCIPAL REPAYMENT ON A REVOLVING LINE settles no instalment at all:
+    // it records one movement, which carries this row's id and is therefore
+    // FOUND rather than written twice, plus one expense leg beside it.
+    //
+    // It is the case of a repayment already posted as a credit payment that
+    // paid nothing: a posted row is corrected in the transaction dialog, not
+    // by importing the statement again.
+    //
+    // ONLY FROM A ROW THAT IS ALREADY A CREDIT PAYMENT. Turning a `direct`
+    // expense into one would leave its own P&L classification standing beside
+    // the principal leg and count the same money twice.
+    //
+    // AND ONLY FROM A BANK LINE THAT HAS PAID NOTHING YET. `currentType` is
+    // the row's `type` column, and EVERY row this family writes carries
+    // `credit_payment` there — the bank line, and each principal and interest
+    // leg beside it. So the type alone opens the door far too wide, and the
+    // two refusals below are what make it the one row it was meant for:
+    //
+    //   A LEG is what a repayment produces, not a repayment. Recording one
+    //   from a leg writes a second movement for money already taken off the
+    //   balance, and the duplicate check cannot stop it: a principal leg's own
+    //   amount and date match the movement that wrote it, so the owner is
+    //   asked a question he answers by pressing again.
+    //
+    //   A BANK LINE THAT ALREADY SETTLED AN INSTALMENT has spent its money. If
+    //   it also became a principal repayment, the same dinars would pay the
+    //   line's interest AND come off its balance: the expense is counted twice
+    //   in P&L analiza, Budžet i prognoza and on the home page, and the whole
+    //   interest schedule is repriced from that month off a balance that never
+    //   fell. Nothing on screen would say so.
+    //
+    // `settledInstallmentCount` is therefore read for THIS save and not only
+    // for a move. A credit payment staying a credit payment is not a move, so
+    // a caller that only counts on a move hands this branch a hard zero.
+    if (ctx.paysRevolvingPrincipal && ctx.currentType === 'credit_payment') {
+      if (ctx.rowIsCreditLeg) {
+        return {
+          kind: 'refuse',
+          reason: 'Ova stavka je jedan od P&L redova koje otplata kredita upisuje — glavnica ili '
+            + 'kamata — a ne stavka izvoda iz koje su nastali, pa sama ne može da se upiše kao '
+            + 'povraćaj glavnice: takav red je ono što povraćaj proizvodi. Otvorite stavku izvoda u '
+            + 'Glavnoj knjizi i upišite povraćaj na njoj.',
+        }
+      }
+      const settled = ctx.settledInstallmentCount ?? 0
+      if (settled > 0) {
+        return {
+          kind: 'refuse',
+          reason: `Ova transakcija već je zatvorila ${countOf(settled, 'ratu kredita', 'rate kredita', 'rata kredita')}, `
+            + 'pa ne može da se upiše i kao povraćaj glavnice: isti novac bi platio kamatu linije I '
+            + 'skinuo se sa njenog duga. Prvo ispravite ratu na stranici Krediti.',
+        }
+      }
+      return { kind: 'update', table: to }
+    }
     return {
       kind: 'refuse',
       reason: 'Otplata kredita ne može da se proknjiži iz postojeće stavke. Ona zatvara rate i '

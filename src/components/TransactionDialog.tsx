@@ -1,6 +1,6 @@
 import { advancePaymentProblem, advanceProformaSide, advancesPayableBy, paymentSide, proformaFromPayment, proformaSidesOffered } from '../services/advances'
 import { isPayable } from '../services/documentType'
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
 import { matchesAmount } from '../services/amountSearch'
 import { brand } from '../config/brand'
@@ -38,7 +38,14 @@ import { creditLegsFrom, creditNote, allocatePayment, type CreditLegs } from '..
 import { CREDIT_ROLES } from '../services/systemCategories'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import SystemCategoryNotice from './SystemCategoryNotice'
-import { creditLegBooker } from '../services/creditPayment'
+import { creditLegBooker, checkCreditCurrency, payableInCreditCurrency } from '../services/creditPayment'
+import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
+import {
+  refuseMovement, identicalMovements, type CreditMovement,
+} from '../services/creditMovements'
+import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
+import { fetchAllPages } from '../utils/fetchAllPages'
+import { fmtDate } from './RevolvingCredits'
 import { planSave, isCrossTableMove, type TxTable, type TxType } from '../services/transactionMove'
 import { softDeleteRow } from '../services/writeOrder'
 import { fetchAllPartners } from '../services/allPartners'
@@ -145,6 +152,21 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   const storedRefund: boolean = rowType === 'direct' && rowTable === 'transactions'
     && !transaction?.is_advance && isRefundRow(transaction)
 
+  /**
+   * Is the row being edited one of the LEGS a credit payment writes, rather
+   * than the bank line it came from? (Mintflow d521bb0.)
+   *
+   * Every row in that family carries `type = 'credit_payment'`, so the type
+   * cannot tell them apart. `pl_impact` can, and not by accident: all three
+   * dialogs that post a credit payment write the bank line with
+   * `pl_impact: false` and each principal/interest leg with `pl_impact: true`,
+   * because the leg is the row the P&L reads. See `planSave`, which refuses a
+   * leg: a leg is what a repayment PRODUCES, and recording a repayment from a
+   * principal leg writes a second movement for money already off the balance.
+   */
+  const rowIsCreditLeg: boolean =
+    !!rowId && rowType === 'credit_payment' && transaction?.pl_impact === true
+
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
   const [success, setSuccess] = useState(false)
@@ -236,9 +258,96 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   const {
     credits, selectedCreditId, setSelectedCreditId,
     creditInstallments, selectedInstallmentIds,
-    toggleInstallment, toggleAll: toggleAllInstallments,
+    toggleInstallment, toggleAll: toggleAllInstallments, clearInstallments,
     selectedTotal: creditSelectedTotal, selectedCurrency: creditCurrency, reset: resetCredit,
   } = useCreditPayment()
+
+  /**
+   * What a payment against a REVOLVING line is paying (Mintflow 3cba289).
+   *
+   * `installment` is the schedule — the only thing an annuity has, and the
+   * interest row of a revolving line. `principal` is a repayment on the
+   * facility itself, which has no scheduled row to tick: the whole payment
+   * becomes one `repay` movement and one principal expense leg. Only ever read
+   * for a `credit_payment` whose credit is revolving.
+   */
+  const [creditLeg, setCreditLeg] = useState<'installment' | 'principal'>('installment')
+
+  const isRevolving = (creditId: string) =>
+    !!creditId && credits.some(c => c.id === creditId && c.kind === 'revolving')
+
+  /** Does this payment repay a revolving line's principal rather than an instalment? */
+  const paysPrincipal =
+    txType === 'credit_payment' && creditLeg === 'principal' && isRevolving(selectedCreditId)
+
+  /**
+   * Saved, and still on screen holding something that has to be read.
+   *
+   * The success screen closes itself a second and a half later, which is no
+   * place for "the schedule could not be rewritten". So the save succeeds, the
+   * dialog stays open with the sentence — AND THE BUTTON GOES OFF. Pressing it
+   * again would weigh a repayment that is already recorded against the balance
+   * it just lowered and print a refusal that is false about the press before
+   * it, or, where the repayment fits twice, record it twice.
+   */
+  const [heldOpen, setHeldOpen] = useState(false)
+
+  /**
+   * What a recorded movement wrote into the schedule, for the success screen.
+   *
+   * It rides the screen that CLOSES BY ITSELF, unlike `postError`, because a
+   * count of rows is something to see and not something to decide about. See
+   * `sayWhatTheScheduleWrote` (Mintflow 02794ee).
+   */
+  const [wroteNote, setWroteNote] = useState('')
+
+  /**
+   * One save at a time, and one answer to each question.
+   *
+   * `saving` is state: two clicks in the same tick both read the value React
+   * has not re-rendered yet and both write. The ref is written synchronously.
+   * `acknowledgedDuplicate` holds the movement the owner has already been
+   * asked about, so pressing the button again records it rather than asking
+   * for ever — two real movements CAN be identical.
+   */
+  const writing = useRef(false)
+  const acknowledgedDuplicate = useRef('')
+  /** The same-day settlement the owner has already been asked about (Mintflow ec3d6f3). */
+  const acknowledgedSameDay = useRef('')
+
+  /**
+   * A principal repayment ticks no instalment, and KEEPS ticking none.
+   *
+   * `useCreditPayment` ticks the first outstanding instalment when a credit is
+   * picked, and it does that after the read comes back. Clearing once, on the
+   * click, is therefore a race: press „Povraćaj glavnice“ before the list
+   * resolves and the tick is made after the clear, so the row carries a
+   * selection nobody made in that mode. This runs again whenever the list
+   * changes, so a read already in flight cannot undo the answer.
+   */
+  useEffect(() => {
+    if (paysPrincipal && selectedInstallmentIds.length > 0) clearInstallments()
+  }, [paysPrincipal, creditInstallments, selectedInstallmentIds]) // eslint-disable-line
+
+  /** The line's name, which is how the owner knows which one is being talked about. */
+  const creditLabel = (creditId: string) =>
+    credits.find(c => c.id === creditId)?.name || 'kredit'
+
+  /**
+   * The movements already on file for a line, paged.
+   *
+   * PostgREST answers at most 1000 rows and does not say it stopped, so past a
+   * thousand movements an unpaged read would weigh a repayment against an
+   * arbitrary thousand of them — refusing or accepting it with no error. Paged
+   * on a unique sort: `id` last, since paging against a tie can put a row on
+   * two pages or on none.
+   */
+  const movementsOf = (creditId: string) => fetchAllPages<CreditMovement>((from, to) =>
+    supabase.from('credit_movements')
+      .select('id, moved_on, kind, amount')
+      .eq('credit_id', creditId)
+      .order('moved_on').order('id')
+      .range(from, to))
 
   const [plCatId, setPlCatId] = useState('')
   const [plCatName, setPlCatName] = useState('')
@@ -462,7 +571,20 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     if (!amount || parseFloat(amount) <= 0) e.amount = 'Iznos mora biti veći od 0'
     if (currency && parseFloat(amount) > 0 && !book.amounts) e.exRate = book.error || 'Kurs je obavezan'
     if (txType === 'invoice_payment' && linkedInvoices.length === 0) e.linkedInvoices = 'Izaberite bar jednu fakturu koju plaćanje zatvara'
-    if (txType === 'credit_payment' && selectedInstallmentIds.length === 0) e.creditInstallments = 'Izaberite bar jednu ratu'
+    // ── A credit payment that pays nothing is refused by name ──────────────
+    //
+    // A principal repayment is the ONE case that legitimately selects no
+    // instalment — a facility has no scheduled principal row — so the guard is
+    // relaxed for that and for nothing else (Mintflow 3cba289).
+    //
+    // THE MESSAGE NAMES THE PRINCIPAL CHOICE ONLY WHERE THE CHOICE EXISTS. On
+    // an annuity there is no such card on screen, and telling somebody to
+    // press a control that is not there is worse than saying less.
+    if (txType === 'credit_payment' && selectedInstallmentIds.length === 0 && !paysPrincipal) {
+      e.creditInstallments = isRevolving(selectedCreditId)
+        ? 'Izaberite bar jednu ratu ili označite povraćaj glavnice — ovako se na kreditu ništa ne plaća'
+        : 'Izaberite bar jednu ratu — ovako se na kreditu ništa ne plaća'
+    }
     if (txType === 'direct') {
       if (directSubtype === 'expense') {
         // A split payment is classified by its lines, and the fields below
@@ -483,7 +605,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
   useEffect(() => {
     setErrors(runValidation())
-  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, selectedInstallmentIds, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines]) // eslint-disable-line
+  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, selectedInstallmentIds, selectedCreditId, creditLeg, credits, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines]) // eslint-disable-line
 
   useEffect(() => {
     const load = async () => {
@@ -969,11 +1091,30 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     return '—'
   }
 
+  /**
+   * One save at a time.
+   *
+   * `saving` disables the button, but a second click in the same tick reads
+   * the state before React has re-rendered and gets `false` too. The ref is
+   * written synchronously, so the second call returns having done nothing.
+   * Every other write this dialog makes is an update by id or is caught by a
+   * unique index; a MOVEMENT carries no fingerprint, so a second pass would
+   * step the balance down twice.
+   */
   const handlePost = async () => {
+    if (writing.current) return
+    writing.current = true
+    try { await postTransaction() } finally { writing.current = false }
+  }
+
+  const postTransaction = async () => {
     // A refusal that does not depend on the form's contents comes before the
     // form is judged. Telling someone to pick an instalment on a row that may
     // not be saved at all is an answer to a question they did not ask.
-    const upFront = planSave({ rowId, sourceTable: rowTable, currentType: rowType, nextType: txType })
+    const upFront = planSave({
+      rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
+      paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
+    })
     if (upFront.kind === 'refuse') { setShowValidationSummary(false); setPostError(upFront.reason); return }
 
     setTouched({ companyId: true, bankId: true, currency: true, txDate: true, linkedInvoices: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true })
@@ -1007,9 +1148,37 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     //
     // Anything that would leave a reference dangling is refused here, before a
     // single row is written.
+    //
+    // AND FOR ANY SAVE THAT WOULD RECORD A CREDIT PAYMENT ON A ROW THAT
+    // ALREADY EXISTS, which is not a move (Mintflow d521bb0). A credit payment
+    // staying a credit payment never crosses tables, so a count taken only on
+    // a move is a hard zero here — and `planSave` would then let a bank line
+    // that has ALREADY settled an instalment become a principal repayment as
+    // well, paying the line's interest and taking the same money off its
+    // balance.
+    //
+    // ── WHAT THIS COUNT CAN AND CANNOT SEE ────────────────────────────────
+    //
+    // It asks `credit_installments.transaction_id`, and that column does not
+    // mean one thing everywhere. `BankStatementDialog` and `BulkImport` stamp
+    // it with the BANK LINE that paid the instalment — which is the row this
+    // dialog opens, so for them this count is the real answer. This file
+    // stamps it with the principal LEG's id, and leaves it null for an
+    // interest-only instalment. And an instalment paid by two bank lines
+    // remembers only the second one.
+    //
+    // It is therefore a guard that catches most of what a row settled, and not
+    // a proof that it settled nothing (Mintflow a98af79, where the statement
+    // did not stamp the column at all).
+    //
+    // WHAT COVERS THE REST OF IT IS A QUESTION, NOT A RULE. A same-day
+    // settlement on the line is asked about before the first write — see the
+    // pre-flight below. A warning does not need the certainty a refusal does,
+    // which is how the half this count cannot see is reached at all.
     let links = 0
     let instalments = 0
-    if (rowTable === 'transactions' && isCrossTableMove({ rowId, sourceTable: rowTable, nextType: txType })) {
+    const isMove = isCrossTableMove({ rowId, sourceTable: rowTable, nextType: txType })
+    if (rowTable === 'transactions' && rowId && (isMove || txType === 'credit_payment')) {
       const [linkRes, instRes] = await Promise.all([
         supabase.from('invoice_transaction_links')
           .select('invoice_id', { count: 'exact', head: true }).eq('transaction_id', rowId),
@@ -1018,7 +1187,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       ])
       const checkErr = linkRes.error || instRes.error
       if (checkErr) {
-        setPostError(`Nije moguće proveriti da li ova transakcija sme da se premesti: ${checkErr.message}. Ništa nije promenjeno.`)
+        setPostError(isMove
+          ? `Nije moguće proveriti da li ova transakcija sme da se premesti: ${checkErr.message}. Ništa nije promenjeno.`
+          : `Nije moguće proveriti da li je ova transakcija već zatvorila neku ratu: ${checkErr.message}. Ništa nije promenjeno.`)
         return
       }
       links = linkRes.count ?? 0
@@ -1028,6 +1199,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     const plan = planSave({
       rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
       invoiceLinkCount: links, settledInstallmentCount: instalments,
+      paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
     })
     if (plan.kind === 'refuse') { setPostError(plan.reason); return }
 
@@ -1059,6 +1231,156 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         return
       }
     }
+
+    // ── The movement this payment would record, weighed before any write ──
+    //
+    // `recordCreditMovement` asks `refuseMovement` again against what the
+    // database holds at the moment it writes, and it stays the ONLY write
+    // path: an insert straight to the table skips the after-today,
+    // before-drawn, after-maturity and amount checks. This asks the same pure
+    // function first, so a repayment the ledger will not take stops the save
+    // instead of leaving a principal expense leg posted against a balance that
+    // never moved (Mintflow 3cba289).
+    let repayment: (CreditMovement & { credit_id: string }) | null = null
+    /** The movement this row already carries, when it carries one. */
+    let alreadyRecorded: { credit_id?: string; moved_on: string; kind: string; amount: number | string } | null = null
+    if (paysPrincipal && creditLegs) {
+      const theCredit = credits.find(c => c.id === selectedCreditId)
+      // The whole payment, in the LINE's own money, by the rule an instalment
+      // is paid by: the payment's dinar figure for a dinar line, its euro
+      // figure for a euro one. A euro payment against a dinar line becomes
+      // dinars before it becomes an amount, and the payment's own figure is
+      // never written as the line's. The principal leg below books the same
+      // figure through `creditLegs`.
+      const repaid = payableInCreditCurrency(
+        checkCreditCurrency(theCredit?.currency, theCredit?.name), booked)
+      repayment = {
+        credit_id: selectedCreditId,
+        moved_on: txDate,
+        kind: 'repay',
+        amount: Math.round(repaid * 100) / 100,
+      }
+      try {
+        // ── Already recorded, and not recorded twice ──────────────────────
+        //
+        // A posted row corrected into a movement carries its own id onto the
+        // movement, so the two can be read together afterwards — AND so that
+        // saving the same row again does not step the balance down a second
+        // time. A movement carries no fingerprint of its own; the row it came
+        // from is the only thing that can say "this one is already on file".
+        //
+        // THE ROW IS STILL SAVED (Mintflow d521bb0). Refusing the whole save
+        // left the corrected row editable exactly once and for ever. Only the
+        // MOVEMENT and its leg are skipped, and what that leaves behind is
+        // said out loud.
+        if (rowId) {
+          const { data: already, error: alreadyErr } = await supabase
+            .from('credit_movements')
+            .select('id, credit_id, moved_on, kind, amount')
+            .eq('transaction_id', rowId)
+          if (alreadyErr) throw alreadyErr
+          if (already && already.length > 0) alreadyRecorded = already[0]
+        }
+
+        // Weighed only when there is still a movement to record. Against a
+        // row that already carries one, the ledger read, the refusal and the
+        // questions are all answering about a write that will not happen —
+        // and `refuseMovement` would refuse the repayment for being larger
+        // than a balance this save is not going to lower.
+        if (!alreadyRecorded) {
+          const ledger = await movementsOf(selectedCreditId)
+          const refused = refuseMovement(repayment, ledger, {
+            drawnOn: theCredit?.disbursement_date,
+            maturity: theCredit?.maturity_date,
+            today: new Date().toISOString().slice(0, 10),
+            limit: theCredit?.credit_limit == null ? null : Number(theCredit.credit_limit),
+            name: theCredit?.name ?? undefined,
+            currency: theCredit?.currency ?? undefined,
+          })
+          if (refused) {
+            setPostError(`${creditLabel(selectedCreditId)}: ${refused} Ništa nije sačuvano.`)
+            return
+          }
+
+          const again = transaction ? '„Sačuvaj izmene“' : '„Proknjiži transakciju“'
+
+          // ── The question the count above cannot answer ────────────────
+          //
+          // The settled-instalment refusal asks
+          // `credit_installments.transaction_id`, which is not stamped
+          // everywhere (see the count above), so a bank line that has
+          // already settled an instalment can still reach here. A WARNING
+          // DOES NOT NEED CERTAINTY, which is why this can be asked where a
+          // refusal cannot be made (Mintflow ec3d6f3). If anything on THIS
+          // line was settled on this row's own date, say so and let him
+          // decide: he may legitimately repay principal on the same day
+          // another bank line paid an instalment. Pressing again is his
+          // answer, exactly as it is for an identical movement below.
+          //
+          // SAVED ROWS ONLY. A row being posted for the first time has paid
+          // nothing yet, so the question would be noise on every repayment
+          // entered on an instalment's due date.
+          if (rowId) {
+            const { data: sameDay, error: sameDayErr } = await supabase
+              .from('credit_installments')
+              .select('id, installment_no')
+              .eq('credit_id', selectedCreditId)
+              .eq('paid_date', txDate)
+            if (sameDayErr) throw sameDayErr
+            const settledSignature = `${selectedCreditId}|${txDate}|`
+              + (sameDay || []).map((i: any) => i.id).sort().join(',')
+            if (sameDay && sameDay.length > 0 && acknowledgedSameDay.current !== settledSignature) {
+              acknowledgedSameDay.current = settledSignature
+              setPostError(
+                `${creditLabel(selectedCreditId)}: na dan ${fmtDate(txDate)} `
+                + `${sameDay.length === 1 ? 'zatvorena je jedna rata' : `zatvoreno je ${countOf(sameDay.length, 'rata', 'rate', 'rata')}`}. `
+                + `Ako ${sameDay.length === 1 ? 'ju' : 'ih'} je platila ova stavka, upis povraćaja glavnice računa isti novac dvaput — `
+                + 'jednom na rati i jednom sa duga linije. Ništa nije sačuvano — pritisnite '
+                + `${again} ponovo da ga ipak upišete.`)
+              return
+            }
+          }
+
+          // ── A duplicate is a QUESTION, not a refusal ──────────────────
+          //
+          // A line may legitimately be repaid the same sum twice in one day,
+          // so this cannot be a rule. It can only be asked in the moment
+          // before the row is written, because afterwards nothing about it
+          // reads as wrong: both movements are individually legitimate and the
+          // balance has simply stepped down twice.
+          const same = identicalMovements(repayment, ledger)
+          const signature = JSON.stringify(repayment)
+          if (same.length > 0 && acknowledgedDuplicate.current !== signature) {
+            acknowledgedDuplicate.current = signature
+            setPostError(
+              `${creditLabel(selectedCreditId)} već ima `
+              + `${same.length === 1 ? 'kretanje' : `${same.length} kretanja`} od `
+              + `${fmtMoney(Number(repayment.amount), creditLegs.currency)} (povraćaj glavnice) `
+              + `na dan ${fmtDate(repayment.moved_on)}. Ništa nije sačuvano — pritisnite `
+              + `${again} ponovo da ga ipak upišete.`)
+            return
+          }
+        }
+      } catch (err: any) {
+        setPostError(`Kretanja linije nisu mogla da se pročitaju, pa ništa nije sačuvano: ${err?.message || err}`)
+        return
+      }
+    }
+
+    /** What a recorded movement left standing, or kept at its old price. */
+    const creditNotes: string[] = []
+    /**
+     * What a recorded movement WROTE: rows now in Budžet i prognoza and
+     * Novčani tok.
+     *
+     * A separate list from `creditNotes` because they leave by different
+     * doors. A note holds the dialog open with the button dead, which is what
+     * something to act on deserves; this rides the success screen and goes
+     * with it (Mintflow 02794ee).
+     */
+    const scheduleWrote: string[] = []
+    /** Set when a credit payment settled nothing at all — see below. */
+    let paidNothing = ''
 
     setSaving(true)
     try {
@@ -1179,7 +1501,135 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         if (!creditLegs) throw new Error('Otplata kredita nije pripremljena — ništa nije proknjiženo.')
         const legs = creditLegs
         const creditName = credits.find(c => c.id === selectedCreditId)?.name || 'Kredit'
+
+        // ── A principal repayment on a revolving line ────────────────────
+        //
+        // No instalment is selected and none is asked for: a facility has no
+        // scheduled principal row to tick. The whole payment becomes one
+        // `repay` movement — which is what moves the balance, reprices the
+        // interest schedule from that month on and feeds Budžet i prognoza
+        // and Novčani tok — plus one expense leg on the principal heading,
+        // exactly where an annuity's principal lands (Mintflow 3cba289).
+        //
+        // THE MOVEMENT IS WRITTEN FIRST. It is the write that can still be
+        // refused, and a refusal after the leg was written would leave an
+        // expense posted against a balance that never moved.
+        if (repayment) {
+          if (alreadyRecorded) {
+            // ── Recorded once, and the row still saveable ──────────────
+            //
+            // The movement and its leg were written the first time this row
+            // was corrected; neither is written again. The row IS saved, so a
+            // later correction to the date, the amount or the partner is not
+            // refused for ever — and if that correction moves the figures away
+            // from what the movement holds, it is named, because the balance
+            // and the interest schedule follow the MOVEMENT. A recorded
+            // movement cannot be changed from any screen in this app, so this
+            // sentence points at no control: it says what is true and where it
+            // can be seen (Mintflow d521bb0).
+            const held = {
+              amount: Number(alreadyRecorded.amount),
+              on: alreadyRecorded.moved_on,
+              name: creditLabel(alreadyRecorded.credit_id || repayment.credit_id),
+            }
+            const moved = held.amount !== Number(repayment.amount) || held.on !== repayment.moved_on
+            creditNotes.push(
+              `${held.name}: ova transakcija već nosi `
+              + `${alreadyRecorded.kind === 'repay' ? 'povraćaj glavnice' : 'povlačenje'} od `
+              + `${fmtMoney(held.amount, legs.currency)} na dan ${fmtDate(held.on)}, pa nije upisano ni `
+              + 'drugo kretanje ni drugi red glavnice.'
+              + (moved
+                ? ` Stavka sada glasi ${fmtMoney(Number(repayment.amount), legs.currency)}`
+                  + ` na dan ${fmtDate(repayment.moved_on)}, a dug i plan otplate kamate prate`
+                  + ' kretanje, ne stavku. To dvoje se može uporediti ispod linije na stranici Krediti.'
+                : ''))
+          } else {
+            const done = await recordCreditMovement(
+              // The posted row this correction is being made on, carried onto
+              // the movement so the two can be read together — and so saving it
+              // again finds the movement rather than writing a second. A NEW
+              // credit payment has no row to point at: this dialog writes no
+              // bank line of its own on this path, only the leg below.
+              supabase, { ...repayment, transaction_id: rowId })
+            if (!done.ok) {
+              // RECORDED, with only the schedule rewrite failed (Mintflow
+              // 3901898): the money moved and the movement says so, so the
+              // row and the leg beside it are saved too. The sentence — "do
+              // not enter it again", and where to make the schedule — holds
+              // the dialog open with its button dead. Anything else stored
+              // nothing, and stops the save before the row or the leg.
+              if (!done.recorded) throw new Error(`${creditName}: ${done.message}`)
+              creditNotes.push(`${creditName}: ${done.message}`)
+            } else {
+              // Two channels on purpose. `creditNotes` HOLDS THIS DIALOG OPEN
+              // with the button dead; `scheduleWrote` rides the success screen,
+              // which closes by itself. A stale forecast or a month kept at its
+              // old price is something to act on; a count of rows written is not.
+              sayWhatTheScheduleDid(creditNotes, creditName, done)
+              sayWhatTheScheduleWrote(scheduleWrote, creditName, done)
+            }
+          }
+
+          // ── The posted row, corrected ────────────────────────────────
+          //
+          // This is the only credit payment that can be saved from a row that
+          // already exists, so it is the only one whose row can be edited at
+          // the same time. Without this the dialog would say "Transakcija je
+          // izmenjena" over a row it had not touched, and a corrected date or
+          // amount would reach the movement and not the row it came from.
+          //
+          // `.select()` is what turns a zero-row update into an error: without
+          // it PostgREST answers 200 whether or not it changed anything.
+          if (plan.kind === 'update') {
+            const { data: updated, error: updErr } = await supabase
+              .from('transactions').update(payload).eq('id', rowId).select('id')
+            if (updErr) throw updErr
+            if (!updated || updated.length === 0) {
+              throw new Error(alreadyRecorded
+                ? `${creditName}: transakcija ${rowId} nije izmenjena — ništa nije sačuvano. `
+                  + 'Ni kretanje koje ova stavka već nosi nije menjano.'
+                : `${creditName}: kretanje JE upisano, ali transakcija ${rowId} nije izmenjena. `
+                  + 'Ne upisujte povraćaj ponovo — ispravite stavku u Glavnoj knjizi.')
+            }
+          }
+
+          if (!alreadyRecorded) {
+            const { error: legErr } = await supabase.from('transactions').insert({
+              company_id: companyId || null,
+              bank_id: bankId || null,
+              partner_id: finalPartnerId || null,
+              transaction_date: txDate,
+              statement_number: statement || null,
+              type: 'credit_payment',
+              tx_subtype: 'expense',
+              // The same figure the movement carries: the line's share of the
+              // payment, read off the same book columns.
+              ...legs.book(legs.payable),
+              pl_impact: true,
+              ...creditHeads!.principal,
+              // NOT `recurring`. A revolving line is repaid when the owner
+              // decides to, and a repayment marked monthly would put this
+              // figure into every following month of the cash forecast.
+              cf_type: 'one_time',
+              cf_frequency: null,
+              note: creditNote('principal', creditName, null, legs.payable, note, legs.currency),
+              status: 'posted',
+            })
+            if (legErr) throw legErr
+          }
+          // NO CLOSE. A revolving facility repaid to nothing is still a line —
+          // it may be drawn again, and closing it would stop its interest
+          // schedule — so `closeCreditIfSettled` returns early for every one of
+          // them and a call here could only ever do nothing.
+        } else {
+
         let remaining = legs.payable
+
+        // What this payment actually settled, in the credit's currency. A
+        // payment that settles NOTHING — every instalment it names already
+        // settled since the list was read, or an amount too small to put
+        // against one — can only be known after the loop has read them all.
+        let settledHere = 0
 
         // Sort selected installments by due_date (oldest first)
         const sortedInstIds = [...selectedInstallmentIds].sort((a, b) => {
@@ -1282,6 +1732,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             if (txIErr) throw txIErr
           }
 
+          settledHere += instPaid
+
           // Update installment
           const totalPaid = alreadyPaid + instPaid
           const instStatus = totalPaid >= inst.total_amount - 0.01 ? 'paid' : 'outstanding'
@@ -1298,18 +1750,50 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             throw new Error(`Rata ${inst.installment_no} nije označena kao plaćena — stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.`)
         }
 
-        // Close credit if all installments paid
-        if (selectedCreditId) {
-          const { data: remaining, error: remErr } = await supabase
-            .from('credit_installments').select('id')
-            .eq('credit_id', selectedCreditId).eq('status', 'outstanding')
-          if (remErr) throw remErr
-          if (remaining && remaining.length === 0) {
-            const { error: closeErr } = await supabase.from('credits')
-              .update({ status: 'closed', updated_at: new Date().toISOString() })
-              .eq('id', selectedCreditId)
-            if (closeErr) throw closeErr
-          }
+        // ── A green tick that was not earned ──────────────────────────
+        //
+        // Validation refuses a credit payment that selects no instalment. It
+        // cannot refuse this one: the instalments ARE selected, and only
+        // reading them says that every one of them was already settled —
+        // `useCreditPayment` reads the outstanding list when the credit is
+        // picked and never refreshes it, so one settled in another tab since
+        // then is still tickable (Mintflow 3cba289).
+        //
+        // NOTHING WAS WRITTEN ON THIS PATH — no leg, no instalment — so it is
+        // reported and the success screen is not shown. Glavna knjiga is not
+        // named: this dialog writes no bank line of its own here, so there is
+        // no row there to correct.
+        //
+        // AND THE CLOSE IS SKIPPED WITH IT, so the sentence is true of every
+        // write this branch makes and not only of most of them.
+        if (settledHere <= 0) {
+          paidNothing =
+            `${creditName}: ništa nije sačuvano i na kreditu se ništa nije promenilo — svaka rata `
+            + 'koju ovo plaćanje navodi već je bila plaćena, ili je iznos premali da bi se stavio na '
+            + 'neku od njih. Nijedna rata nije označena kao plaćena i nije upisan nijedan red troška. '
+            + 'Otvorite kredit na stranici Krediti da vidite šta je još neplaćeno.'
+        } else {
+
+        // ── Close the credit if nothing of it is still owed ────────────
+        //
+        // Through the one rule. This file used to carry its own copy — "no
+        // outstanding instalment, so close it" — which is right for an annuity,
+        // whose schedule is the bank's and ends, and wrong for a revolving
+        // facility: it may be drawn again tomorrow, and closing it stops its
+        // interest schedule with nobody deciding to. `closeCreditIfSettled`
+        // knows the difference (Mintflow 3cba289; carry-forward C1).
+        //
+        // A failure is SAID, not thrown: the legs and the instalments are
+        // already written, and a throw would print "Transakcija nije
+        // proknjižena" over a payment that was. It goes into `creditNotes`,
+        // which hold the dialog open with the button dead, as the statement
+        // dialog does with the same failure.
+        const { error: closeErr } = await closeCreditIfSettled(selectedCreditId)
+        if (closeErr) {
+          creditNotes.push(
+            `${creditName}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${closeErr.message}`)
+        }
+        }
         }
       } else {
         // ── Invoice payment or Direct transaction ─────────────────────────────
@@ -1556,11 +2040,35 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           setLinkSummary(describeChanges(plan))
         }
       }
-      if (plan.kind === 'move') setMovedTo(plan.to)
-      setSuccess(true)
-      // Long enough to read a warning, and no auto-close at all when there is
-      // one: a dialog that shuts itself is a dialog that was not read.
-      if (!settlementWarning) setTimeout(() => { setSuccess(false); onClose() }, 1500)
+      // ── Saved, and something still has to be said ────────────────────
+      //
+      // A credit payment that settled nothing, a movement that left a stale
+      // schedule standing, a month kept at its old price: each is something
+      // the owner has to act on. The success screen replaces this dialog and
+      // closes it a second and a half later, which is no place for any of
+      // them (Mintflow 3cba289, 9220c79, 02794ee).
+      if (paidNothing) {
+        setPostError(paidNothing)
+      } else if (creditNotes.length > 0) {
+        // AND THE BUTTON GOES OFF. Every other path that leaves this dialog
+        // open is reporting a failure; this one is reporting success, so the
+        // control that would repeat the work must not stay live — a second
+        // press would weigh a repayment that is already recorded against the
+        // balance it just lowered.
+        //
+        // What the rewrite WROTE rides along here rather than being dropped:
+        // the success screen it normally travels on is not shown on this path,
+        // and the rows are in Budžet i prognoza either way.
+        setPostError(`${transaction ? 'Transakcija je izmenjena.' : 'Transakcija je proknjižena.'} ${[...creditNotes, ...scheduleWrote].join(' ')}`)
+        setHeldOpen(true)
+      } else {
+        if (plan.kind === 'move') setMovedTo(plan.to)
+        setWroteNote(scheduleWrote.join(' '))
+        setSuccess(true)
+        // Long enough to read a warning, and no auto-close at all when there is
+        // one: a dialog that shuts itself is a dialog that was not read.
+        if (!settlementWarning) setTimeout(() => { setSuccess(false); onClose() }, 1500)
+      }
     } catch (err: any) {
       console.error(err)
       setPostError(`Transakcija nije proknjižena: ${err?.message || err}`)
@@ -1582,6 +2090,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             maxWidth: '520px', textAlign: 'left' as const,
           }}>
             ⚠ {settlementWarning}
+          </div>
+        )}
+        {wroteNote && (
+          <div style={{
+            fontSize: '12px', lineHeight: 1.5, color: DIALOG.blue, background: DIALOG.blueFill,
+            border: '0.5px solid ' + DIALOG.blue, borderRadius: '8px', padding: '10px 14px',
+            maxWidth: '520px', textAlign: 'left' as const,
+          }}>
+            {wroteNote}
           </div>
         )}
         <div style={{ fontSize: '13px', color: DIALOG.dim }}>{
@@ -1992,7 +2509,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     <div style={s.typeCardTitle}>Prolazna stavka</div>
                     <div style={s.typeCardSub}>Novac u prolazu — bez uticaja na P&L. Uparene UPLATA i ISPLATA.</div>
                   </div>
-                  <div style={{ ...s.typeCard, ...(txType === 'credit_payment' ? { border: '2px solid #4EA8FF', background: DIALOG.blueFill } : {}) }} onClick={() => { setTxType('credit_payment'); setIsRefund(false); resetCredit() }}>
+                  <div style={{ ...s.typeCard, ...(txType === 'credit_payment' ? { border: '2px solid #4EA8FF', background: DIALOG.blueFill } : {}) }} onClick={() => { setTxType('credit_payment'); setIsRefund(false); resetCredit(); setCreditLeg('installment') }}>
                     <div style={{ fontSize: '24px', marginBottom: '6px' }}>🏦</div>
                     <div style={s.typeCardTitle}>Otplata kredita</div>
                     <div style={s.typeCardSub}>Zatvara rate kredita. Označava ih kao plaćene u Kreditima.</div>
@@ -2028,10 +2545,55 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                 <div style={s.section}>
                   <SystemCategoryNotice what="Otplate kredita" roles={CREDIT_ROLES}
                     map={systemCategories.map} loading={systemCategories.loading} />
+                  {/* ── What a revolving line is being paid ────────────────
+                    *
+                    * Only a revolving line is asked. An annuity has no such
+                    * thing as a principal repayment outside its schedule: its
+                    * principal is in the rows the bank gave, and paying it is
+                    * ticking one.
+                    */}
+                  {isRevolving(selectedCreditId) && (
+                    <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                      {[
+                        { id: 'installment', label: 'Rata kamate', sub: 'Označite ratu iz plana otplate koju plaća' },
+                        { id: 'principal', label: 'Povraćaj glavnice', sub: 'Ceo iznos, sa duga linije' },
+                      ].map(choice => {
+                        const active = creditLeg === choice.id
+                        return (
+                          <div key={choice.id} role="button" style={{
+                            flex: 1,
+                            border: active ? `1.5px solid ${DIALOG.blue}` : '0.5px solid ' + DIALOG.border,
+                            background: active ? DIALOG.blueFill : DIALOG.raised,
+                            borderRadius: '8px', padding: '9px 11px', cursor: 'pointer',
+                          }}
+                            onClick={() => setCreditLeg(choice.id as 'installment' | 'principal')}>
+                            <div style={{ fontSize: '12px', fontWeight: '600', color: active ? DIALOG.blue : DIALOG.text }}>{choice.label}</div>
+                            <div style={{ fontSize: '10px', color: DIALOG.dim, marginTop: '3px' }}>{choice.sub}</div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {paysPrincipal && (
+                    <div style={{ marginBottom: '14px', fontSize: '11px', color: DIALOG.dim, background: DIALOG.raised, borderRadius: '6px', padding: '8px 10px' }}>
+                      Ceo iznos skida se sa duga linije {creditLabel(selectedCreditId)} na dan {fmtDate(txDate)}, a
+                      kamata se od tog meseca obračunava ponovo. Nijedna rata se ne bira, jer revolving linija nema ratu
+                      glavnice u planu otplate.
+                    </div>
+                  )}
                   <CreditInstallmentSelector
+                    asksForInstallments={!paysPrincipal}
                     credits={credits}
                     selectedCreditId={selectedCreditId}
-                    onCreditChange={setSelectedCreditId}
+                    onCreditChange={id => {
+                      setSelectedCreditId(id)
+                      // An annuity is never asked the question, so it must not
+                      // carry the answer either — and that reset is what stops
+                      // a principal repayment armed on one revolving line from
+                      // surviving a detour through another credit and landing
+                      // on a line nobody repaid (Mintflow ac263ba).
+                      if (!isRevolving(id)) setCreditLeg('installment')
+                    }}
                     installments={creditInstallments}
                     selectedInstallmentIds={selectedInstallmentIds}
                     onToggle={toggleInstallment}
@@ -2500,7 +3062,23 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           {step === 4 && (
             <div style={s.section}>
               <div style={s.sectionTitle}>Pregled</div>
-              {txType === 'credit_payment' && selectedInstallmentIds.length > 0 && (
+              {/* A PRINCIPAL REPAYMENT CLOSES NO INSTALMENT, so the summary
+                * beside it cannot be written in instalments. Saying "Zatvara
+                * se 0 rata" about the one payment that is not closing any is
+                * a confident wrong sentence. */}
+              {paysPrincipal ? (
+                <div style={{ ...s.infoBox, background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
+                  <span>🏦</span>
+                  <div>
+                    <div style={{ fontWeight: '500', marginBottom: '2px' }}>
+                      Povraćaj glavnice na liniji: {creditLabel(selectedCreditId)}
+                    </div>
+                    <div style={{ fontSize: '11px', fontFamily: "'DM Mono',monospace" }}>
+                      Ceo iznos skida se sa duga linije. Nijedna rata se ne zatvara.
+                    </div>
+                  </div>
+                </div>
+              ) : txType === 'credit_payment' && selectedInstallmentIds.length > 0 && (
                 <div style={{ ...s.infoBox, background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span>🏦</span>
                   <div>
@@ -2518,7 +3096,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   <span>✅</span>
                   <div>
                     <div style={{ fontWeight: '500', marginBottom: '2px' }}>Sva polja su ispravna — spremno za knjiženje</div>
-                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{advance ? 'Avans: novac primljen, obaveza prema investitoru — bez uticaja na bilans uspeha.' : txType === 'direct' ? 'Ova transakcija direktno utiče na P&L.' : txType === 'credit_payment' ? `Pravi P&L stavki: ${selectedInstallmentIds.length * 2} (glavnica i kamata po rati).` : `Ova transakcija zatvara ${countOf(linkedInvoices.length, 'fakturu', 'fakture', 'faktura')}. Bez uticaja na P&L.`}</div>
+                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{advance ? 'Avans: novac primljen, obaveza prema investitoru — bez uticaja na bilans uspeha.' : txType === 'direct' ? 'Ova transakcija direktno utiče na P&L.' : txType === 'credit_payment' ? (paysPrincipal ? 'Upisuje jedno kretanje (povraćaj glavnice) na liniji i jednu P&L stavku glavnice.' : `Pravi P&L stavki: ${selectedInstallmentIds.length * 2} (glavnica i kamata po rati).`) : `Ova transakcija zatvara ${countOf(linkedInvoices.length, 'fakturu', 'fakture', 'faktura')}. Bez uticaja na P&L.`}</div>
                   </div>
                 </div>
               ) : (
@@ -2590,11 +3168,11 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             {step < 4 && <button style={s.btnPrimary} onClick={() => { touchStep(step); setStep(step + 1) }}>Dalje</button>}
             {step === 4 && (
               <button
-                style={{ ...s.btnPrimary, opacity: saving || whySplit ? 0.55 : 1 }}
+                style={{ ...s.btnPrimary, opacity: saving || heldOpen || whySplit ? 0.55 : 1 }}
                 onClick={handlePost}
-                disabled={saving || !!whySplit}
+                disabled={saving || heldOpen || !!whySplit}
                 title={whySplit || undefined}>
-                {saving ? 'Čuvanje…' : transaction ? 'Sačuvaj izmene' : 'Proknjiži transakciju'}
+                {heldOpen ? 'Transakcija je sačuvana' : saving ? 'Čuvanje…' : transaction ? 'Sačuvaj izmene' : 'Proknjiži transakciju'}
               </button>
             )}
           </div>

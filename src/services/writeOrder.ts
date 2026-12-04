@@ -73,7 +73,19 @@ export function isMissingFunction(error: WriteError | null | undefined): boolean
 
 // ── Deleting a transaction ─────────────────────────────────────────────────
 
-/** The three tables a transaction delete touches, in the order it touches them. */
+/**
+ * The three tables a transaction delete touches, in the order it touches them.
+ *
+ * THE CREDIT MOVEMENT A BANK LINE RECORDED IS NOT ONE OF THEM, AND THAT IS
+ * DELIBERATE (Mintflow 2a5d69c). `credit_movements` (migration
+ * `20261204090000`) is removed by `delete_transaction_cascade` itself, in the
+ * database, where the whole delete is one transaction — see `20261204100000`.
+ * It is NOT removed here: these steps run only when
+ * `delete_transaction_cascade` is MISSING from the database. That function
+ * arrived with `20260920090000`, and migrations are applied in version order,
+ * so a database without it cannot have `credit_movements` either. There is
+ * nothing here for this path to delete.
+ */
 export type DeleteStep = 'transaction' | 'invoiceLinks' | 'installments'
 
 /**
@@ -174,10 +186,17 @@ export interface DeleteOutcome {
   atomic: boolean
   invoiceLinksRemoved: number
   installmentsUnlinked: number
+  /**
+   * Drawdowns and repayments on revolving lines the database removed with the
+   * transaction. Only the atomic path can report this, because only the
+   * database deletes them — see `DeleteStep`.
+   */
+  movementsDeleted: number
 }
 
 const nothingDone = (message: string): DeleteOutcome => ({
   ok: false, message, done: [], atomic: false, invoiceLinksRemoved: 0, installmentsUnlinked: 0,
+  movementsDeleted: 0,
 })
 
 /**
@@ -211,6 +230,10 @@ export async function deleteTransactionSafely(
       atomic: true,
       invoiceLinksRemoved: Number(data?.invoice_links_removed) || 0,
       installmentsUnlinked: Number(data?.installments_unlinked) || 0,
+      // `20261204100000` added this key. A database still on the cascade
+      // before it answers without it, and 0 is then the truth: that function
+      // deleted no movement because it had never heard of one.
+      movementsDeleted: Number(data?.movements_deleted) || 0,
     }
   }
 
@@ -324,7 +347,10 @@ export async function deleteTransactionInSteps(
   }
   done.push('installments')
 
-  return { ok: true, message: '', done, atomic: false, invoiceLinksRemoved: 0, installmentsUnlinked: 0 }
+  return {
+    ok: true, message: '', done, atomic: false,
+    invoiceLinksRemoved: 0, installmentsUnlinked: 0, movementsDeleted: 0,
+  }
 }
 
 // ── What the owner is asked before one transaction goes ────────────────────

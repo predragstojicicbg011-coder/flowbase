@@ -315,3 +315,34 @@ describe('the statement lines a delete takes off the account', () => {
   it('reads a failed count as unknown', async () =>
     expect((await gatherDeletion(client({ ...base, statement_lines: { count: null, error: { message: 'Failed to fetch' } } }), 'batch-1')).statementLines).toBeNull())
 })
+
+// ── The movements (Mintflow 2a5d69c) ──────────────────────────────────────
+//
+// The only rows in a statement delete that MOVED A BALANCE, and the only ones
+// no screen in this application can put back or take away by hand. The
+// cascade deletes them in the database (20261204100000); the summary says so.
+
+describe('the drawdowns and repayments a delete takes off a revolving line', () => {
+  it('names how many it removed', () => {
+    const t = deletionSummary({ transactions_deleted: 12, allocations_removed: 3, movements_deleted: 2 })
+    expect(t).toContain('uklonjeno povlačenja i povraćaja glavnice sa revolving linija: 2')
+  })
+
+  it('says the interest schedules of those lines do not know it yet, and where to fix it', () => {
+    const t = deletionSummary({ transactions_deleted: 1, movements_deleted: 1 })
+    expect(t).toContain('duguju koliko su dugovale pre ovog izvoda')
+    // Priced in the application, so no delete can rebuild them. The sentence
+    // names the page and the button that do.
+    expect(t).toContain('Krediti')
+    expect(t).toContain('„Napravi plan otplate“')
+  })
+
+  it('says nothing about movements when none were removed', () => {
+    const t = deletionSummary({
+      transactions_deleted: 12, allocations_removed: 3, installments_reopened: 1, movements_deleted: 0,
+    })
+    expect(t).not.toMatch(/revolving/)
+    expect(t).not.toMatch(/plan otplate/)
+    expect(t).toBe('Obrisano transakcija: 12, uklonjeno raspodela: 3, ponovo otvoreno rata kredita: 1.')
+  })
+})

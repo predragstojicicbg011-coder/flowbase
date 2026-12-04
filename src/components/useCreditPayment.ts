@@ -13,6 +13,22 @@ export interface CreditOption {
    * through the ordinary book-amount rules from this currency.
    */
   currency: string
+  /**
+   * `revolving` or `annuity`, and the transaction dialog cannot do without it
+   * (Mintflow 3cba289).
+   *
+   * A revolving facility is repaid by a MOVEMENT, outside the schedule — there
+   * is no scheduled principal row to tick — and an annuity never is. The
+   * principal/interest choice is offered on the strength of this column, so a
+   * list that left it out would read every line as an annuity and hide the one
+   * question it exists to ask.
+   */
+  kind?: string | null
+  /** The bounds `refuseMovement` weighs a repayment against. Null is no bound. */
+  disbursement_date?: string | null
+  maturity_date?: string | null
+  /** The line's limit; null is none. A repayment ignores it. */
+  credit_limit?: number | string | null
 }
 
 export interface CreditInstallment {
@@ -35,7 +51,7 @@ export function useCreditPayment() {
   useEffect(() => {
     supabase
       .from('credits')
-      .select('id, name, bank, rate_description, currency')
+      .select('id, name, bank, rate_description, currency, kind, disbursement_date, maturity_date, credit_limit')
       .eq('status', 'active')
       .order('name')
       .then(({ data }) => {
@@ -65,6 +81,18 @@ export function useCreditPayment() {
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
     )
 
+  /**
+   * Tick nothing, deliberately (Mintflow 3cba289).
+   *
+   * A PRINCIPAL REPAYMENT SELECTS NO INSTALMENT, and the effect above has just
+   * ticked the first outstanding one for whoever picked the credit. Leaving it
+   * ticked would show a payment of the whole bank line beside an instalment it
+   * is not paying, and the summary on the review step would count it.
+   * `toggleAll` cannot be used for this: it is a toggle, and it ticks
+   * everything when nothing is ticked.
+   */
+  const clearInstallments = () => setSelectedInstallmentIds([])
+
   const toggleAll = () =>
     setSelectedInstallmentIds(prev =>
       prev.length === creditInstallments.length ? [] : creditInstallments.map(i => i.id)
@@ -86,7 +114,7 @@ export function useCreditPayment() {
   return {
     credits, selectedCreditId, setSelectedCreditId,
     creditInstallments, selectedInstallmentIds,
-    toggleInstallment, toggleAll, selectedTotal, selectedCurrency, reset,
+    toggleInstallment, toggleAll, clearInstallments, selectedTotal, selectedCurrency, reset,
   }
 }
 
