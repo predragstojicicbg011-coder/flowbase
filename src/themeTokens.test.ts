@@ -241,4 +241,14 @@ describe('Light reaches AA on the pairs the FlowBase audit found (Task 6)', () =
   it.each(['--blue-line-a50', '--ink-line-a30'])('%s, a state line, on surface-deep too', token => {
     for (const s of [...SURFACES, '--surface-deep']) expect(ratio(light(token), light(s))).toBeGreaterThanOrEqual(3)
   })
+
+  // The remove × in the payroll dialog is a mark, 3:1 (WCAG 1.4.11).
+  it('the remove × in the payroll dialog on every surface', () => {
+    for (const s of SURFACES) expect(ratio(light('--red-a50'), light(s))).toBeGreaterThanOrEqual(3)
+  })
+
+  // The overdue invoice chip on a striped ledger row (found in Mintflow's audit).
+  it('the overdue invoice chip on a striped ledger row', () => {
+    expect(ratio(light('--red'), over(light('--red-a20'), light('--surface-2')))).toBeGreaterThanOrEqual(4.5)
+  })
 })
