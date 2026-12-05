@@ -991,14 +991,16 @@ export default function Reports() {
 }
 
 // ── Report Card component ─────────────────────────────────
-function ReportCard({ report, active, onClick, onView }: { report: any; active: boolean; onClick: () => void; onView: () => void }) {
+export function ReportCard({ report, active, onClick, onView }: { report: any; active: boolean; onClick: () => void; onView: () => void }) {
   const [hov, setHov] = useState(false)
   // The report's colour at an alpha. This was a hex alpha appended to the
   // colour (`${report.color}08`); with a token it is withAlpha(), the same
   // pixel (P = the hex alpha / 255). The Reference rows' colour was the
   // three-digit '#444', so the appended form was never a colour: the browser
-  // ignored it and kept the value it had. Those rows keep that, so Dark is
-  // unchanged; `kept` is the value the browser kept.
+  // ignored it and kept the value it had. Those rows keep that: a #444 tint
+  // would put the dark-grey button text on a dark-grey chip. Their active
+  // border is the Reference accent instead, because #444 on the dark page
+  // never showed which card was chosen.
   const tinted = report.color !== 'var(--neutral-700)'
   const tint = (pct: string, kept: string | undefined) =>
     tinted ? withAlpha(report.color, pct) : kept
@@ -1008,7 +1010,7 @@ function ReportCard({ report, active, onClick, onView }: { report: any; active: 
       onMouseLeave={() => setHov(false)}
       style={{
         ...s.reportCard,
-        border: active ? `1.5px solid ${report.color}` : hov ? '1px solid var(--ink-a12)' : '1px solid var(--ink-a06)',
+        border: active ? `1.5px solid ${tinted ? report.color : 'var(--text-2)'}` : hov ? '1px solid var(--ink-a12)' : '1px solid var(--ink-a06)',
         background: active ? tint('3.14%', 'var(--surface-2)') : hov ? 'var(--surface-2)' : 'var(--surface)',
         transform: hov ? 'translateY(-1px)' : 'none',
       }}
