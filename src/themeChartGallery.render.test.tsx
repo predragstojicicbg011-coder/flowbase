@@ -100,7 +100,7 @@ describe('the charts in Light keep a colour on every mark', () => {
       position: { amount: 612400, asOf: '2026-09-25' },
       postedAfterReading: { inflow: 0, outflow: 18400 }, currency: 'RSD',
     })
-    const dated = datedByMonth([{ date: '2026-10-05', label: 'Kredit Primer #18', amount: 6654.25, kind: 'instalment' }], MONTHS)
+    const dated = datedByMonth([{ date: '2026-10-05', label: 'Kredit Primer #18', amount: 5000, kind: 'instalment' }], MONTHS)
     const { container } = render(<DisplayCurrencyProvider><CashFlowTimeline timeline={timeline} dated={dated} /></DisplayCurrencyProvider>)
     expectColoured(container, 24)
     // The projected bars are dimmed by a token, so Light can dim them less.
