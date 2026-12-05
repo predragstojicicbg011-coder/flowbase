@@ -234,14 +234,14 @@ export default function CashFlowTimeline({ timeline, dated, datedIn = {}, onPick
                     is looking at, and the faintest thing on the chart. */}
                 <rect x={cx - bw - 1} y={yOf(r.inflow)} width={bw}
                   height={Math.max(1, mid - yOf(r.inflow))} rx={4}
-                  style={{ fill: IN }} opacity={r.basis === 'projected' ? 0.5 : 1} />
+                  style={{ fill: IN, opacity: r.basis === 'projected' ? 'var(--opacity-projected)' : 1 }} />
                 {/* A month whose refunds outweigh its spending has no outflow
                     to draw: a bar needs a size above zero, so none, and no
                     minimum-height sliver in its place. */}
                 {r.outflow > 0 && (
                   <rect x={cx + 1} y={mid} width={bw}
                     height={Math.max(1, yOf(-r.outflow) - mid)} rx={4}
-                    style={{ fill: OUT }} opacity={r.basis === 'projected' ? 0.5 : 1} />
+                    style={{ fill: OUT, opacity: r.basis === 'projected' ? 'var(--opacity-projected)' : 1 }} />
                 )}
                 {r.basis === 'partial' && (
                   <>

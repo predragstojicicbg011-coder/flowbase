@@ -362,7 +362,7 @@ export default function CashFlow() {
                       ))}
                       <tr style={s.netRow}>
                         <td style={s.netCell}>NETO PROMENA NOVCA</td>
-                        <td style={{ ...s.netCell, textAlign: 'right' as const, color: netCashFlow >= 0 ? 'var(--mint)' : 'var(--chip-red-border)' }}>
+                        <td style={{ ...s.netCell, textAlign: 'right' as const, color: netCashFlow >= 0 ? 'var(--mint)' : 'var(--cash-net-out)' }}>
                           {fmtAmt(netCashFlow)}
                         </td>
                       </tr>

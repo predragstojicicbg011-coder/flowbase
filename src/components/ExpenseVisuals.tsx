@@ -644,7 +644,7 @@ function ParetoChart({ points, w, h, onTip, onSelect }: {
       {/* The 80% line is the whole point of a Pareto: everything left of where
           the curve crosses it is the shortlist worth a meeting. */}
       <line x1={PAD.l} x2={w - PAD.r} y1={yPct(80)} y2={yPct(80)}
-        style={{ stroke: 'var(--amber)' }} strokeWidth="1" strokeDasharray="5 4" opacity="0.6" />
+        style={{ stroke: 'var(--amber-faded)' }} strokeWidth="1" strokeDasharray="5 4" opacity="0.6" />
       <text x={PAD.l + 4} y={yPct(80) - 5} fontSize="9.5" style={{ fill: 'var(--amber-faded)' }} opacity="0.85">80% troškova</text>
 
       {points.map((p, i) => (

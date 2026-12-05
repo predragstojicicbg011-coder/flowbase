@@ -392,7 +392,7 @@ export default function HR() {
                         ...s.tr,
                         background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)',
                         cursor: 'pointer',
-                        ...(r.absence || r.why ? { opacity: 0.72 } : {}),
+                        ...(r.absence || r.why ? { opacity: 'var(--opacity-row-off)' } : {}),
                       }}
                       onClick={() => setDialogFor(r.employee)}>
                       <td style={s.td}>
