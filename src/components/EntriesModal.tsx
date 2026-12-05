@@ -26,15 +26,15 @@ export interface EntryBadge {
 }
 
 export const CF_BADGES: Record<string, EntryBadge> = {
-  recurring: { label: 'Ponavljajući', color: '#00D47E', bg: 'rgba(0,212,126,0.12)' },
-  one_time: { label: 'Jednokratni', color: '#F5A623', bg: 'rgba(245,166,35,0.12)' },
-  accrual: { label: 'Razgraničenje', color: '#4EA8FF', bg: 'rgba(78,168,255,0.12)' },
-  capex: { label: 'Investicija', color: '#7A9BB8', bg: 'rgba(255,255,255,0.05)' },
-  reimbursable: { label: 'Refund.', color: '#A78BFA', bg: 'rgba(167,139,250,0.12)' },
+  recurring: { label: 'Ponavljajući', color: 'var(--green)', bg: 'var(--green-bg)' },
+  one_time: { label: 'Jednokratni', color: 'var(--amber)', bg: 'var(--amber-a12)' },
+  accrual: { label: 'Razgraničenje', color: 'var(--blue)', bg: 'var(--blue-a12)' },
+  capex: { label: 'Investicija', color: 'var(--text-2)', bg: 'var(--ink-a05)' },
+  reimbursable: { label: 'Refund.', color: 'var(--pill-purple-fg)', bg: 'var(--pill-purple-bg)' },
 }
 
 export const INVOICE_BADGE = (label: string): EntryBadge =>
-  ({ label, color: '#4EA8FF', bg: 'rgba(78,168,255,0.12)' })
+  ({ label, color: 'var(--blue)', bg: 'var(--blue-a12)' })
 
 /** Which row in which table the Edit button has to fetch back. */
 export interface EditTarget {
@@ -235,7 +235,7 @@ export function EntriesModal({
         <div style={em.body}>{children}</div>
 
         <div style={em.footer}>
-          {footerLeft && <div style={{ fontSize: '12px', color: '#7A9BB8' }}>{footerLeft}</div>}
+          {footerLeft && <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>{footerLeft}</div>}
           <div style={{ marginLeft: 'auto' }}>
             <button style={em.closeFooterBtn} onClick={onClose}>Zatvori</button>
           </div>
@@ -262,7 +262,7 @@ export function EntryRow({ item, onEdit, busy }: {
     <div style={em.txRow}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{item.title}</span>
+          <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{item.title}</span>
           {(item.badges || []).map((b, i) => (
             <span key={i} style={{
               fontSize: '10px', padding: '2px 8px', borderRadius: '20px',
@@ -272,15 +272,15 @@ export function EntryRow({ item, onEdit, busy }: {
           {refund && (
             <span style={{
               fontSize: '10px', padding: '2px 8px', borderRadius: '20px',
-              background: 'rgba(0,212,126,0.12)', color: '#00D47E', fontWeight: '500', letterSpacing: '0.02em',
+              background: 'var(--green-bg)', color: 'var(--green)', fontWeight: '500', letterSpacing: '0.02em',
             }}>{REFUND_TAG}</span>
           )}
         </div>
-        <div style={{ fontSize: '11px', color: '#7A9BB8' }}>
+        <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>
           {item.date}{item.path && <span> · {item.path}</span>}
         </div>
         {item.note && (
-          <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.30)', marginTop: '3px', fontStyle: 'italic' }}>
+          <div style={{ fontSize: '11px', color: 'var(--text-3)', marginTop: '3px', fontStyle: 'italic' }}>
             {item.note.slice(0, 80)}{item.note.length > 80 ? '…' : ''}
           </div>
         )}
@@ -291,11 +291,11 @@ export function EntryRow({ item, onEdit, busy }: {
           12.436 RSD and reads the header as wrong. The original amount stays,
           one line down, when it is in another currency. */}
       <div style={{ textAlign: 'right', flexShrink: 0, marginRight: '12px' }}>
-        <div style={{ fontSize: '13px', fontWeight: '600', color: refund ? '#00D47E' : '#FF5B5A', fontFamily: "'DM Mono', monospace" }}>
+        <div style={{ fontSize: '13px', fontWeight: '600', color: refund ? 'var(--green)' : 'var(--red)', fontFamily: "'DM Mono', monospace" }}>
           {book != null ? format(book) : fmtMoney(item.amount, item.currency)}
         </div>
         {item.currency !== currency && book != null && (
-          <div style={{ fontSize: '11px', color: '#7A9BB8', fontFamily: "'DM Mono', monospace" }}>
+          <div style={{ fontSize: '11px', color: 'var(--text-2)', fontFamily: "'DM Mono', monospace" }}>
             {fmtMoney(item.amount, item.currency)}
           </div>
         )}
@@ -311,75 +311,75 @@ export function EntryRow({ item, onEdit, busy }: {
 export const em: Record<string, React.CSSProperties> = {
   overlay: {
     position: 'fixed', inset: 0,
-    background: 'rgba(0,0,0,0.65)',
+    background: 'var(--shade-a65)',
     backdropFilter: 'blur(4px)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
     zIndex: 1001,
   },
   modal: {
-    background: '#0D1B2C',
-    border: '1px solid rgba(255,255,255,0.10)',
+    background: 'var(--surface)',
+    border: '1px solid var(--ink-a10)',
     borderRadius: '16px',
     width: '760px', maxWidth: '95vw', maxHeight: '85vh',
     display: 'flex', flexDirection: 'column',
     overflow: 'hidden',
-    boxShadow: '0 24px 60px rgba(0,0,0,0.6)',
+    boxShadow: '0 24px 60px var(--shade-a60)',
   },
   header: {
-    background: '#0A1525',
+    background: 'var(--surface-deep)',
     padding: '1.1rem 1.5rem',
     display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between',
-    borderBottom: '1px solid rgba(255,255,255,0.06)',
+    borderBottom: '1px solid var(--ink-a06)',
   },
-  headerKicker: { color: '#00D47E', fontSize: '10px', fontWeight: '600', letterSpacing: '0.1em', marginBottom: '4px' },
+  headerKicker: { color: 'var(--green)', fontSize: '10px', fontWeight: '600', letterSpacing: '0.1em', marginBottom: '4px' },
   headerTitle: {
-    color: '#DCE9F6', fontFamily: "'DM Serif Display', Georgia, serif",
+    color: 'var(--text-1)', fontFamily: "'DM Serif Display', Georgia, serif",
     fontSize: '18px', fontWeight: '400', marginBottom: '3px', letterSpacing: '-0.01em',
   },
-  headerSub: { color: '#7A9BB8', fontSize: '12px' },
+  headerSub: { color: 'var(--text-2)', fontSize: '12px' },
   closeBtn: {
-    background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)',
-    color: '#7A9BB8', fontSize: '20px', cursor: 'pointer', padding: '0',
+    background: 'var(--ink-a05)', border: '1px solid var(--ink-a08)',
+    color: 'var(--text-2)', fontSize: '20px', cursor: 'pointer', padding: '0',
     width: '28px', height: '28px', borderRadius: '8px', lineHeight: 1, flexShrink: 0,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
   },
   body: { padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 },
-  empty: { padding: '40px', textAlign: 'center', color: '#7A9BB8', fontSize: '13px' },
+  empty: { padding: '40px', textAlign: 'center', color: 'var(--text-2)', fontSize: '13px' },
   footer: {
-    padding: '0.75rem 1.5rem', borderTop: '1px solid rgba(255,255,255,0.06)',
-    display: 'flex', alignItems: 'center', background: '#0A1525',
+    padding: '0.75rem 1.5rem', borderTop: '1px solid var(--ink-a06)',
+    display: 'flex', alignItems: 'center', background: 'var(--surface-deep)',
   },
   txRow: {
     display: 'flex', alignItems: 'center', gap: '12px', padding: '11px 14px',
-    border: '1px solid rgba(255,255,255,0.06)', borderRadius: '10px',
-    background: '#111F30', marginBottom: '4px',
+    border: '1px solid var(--ink-a06)', borderRadius: '10px',
+    background: 'var(--surface-2)', marginBottom: '4px',
     transition: 'border-color 0.15s, background 0.15s',
   },
   editBtn: {
     fontFamily: "'Inter', sans-serif", fontSize: '11px', fontWeight: '500',
-    padding: '5px 12px', border: '1px solid rgba(0,212,126,0.4)', borderRadius: '6px',
-    background: 'rgba(0,212,126,0.08)', color: '#00D47E', cursor: 'pointer',
+    padding: '5px 12px', border: '1px solid var(--green-a40)', borderRadius: '6px',
+    background: 'var(--green-a08)', color: 'var(--green)', cursor: 'pointer',
     whiteSpace: 'nowrap', flexShrink: 0,
   },
   closeFooterBtn: {
     fontFamily: "'Inter', sans-serif", fontSize: '13px', padding: '7px 16px',
-    borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)',
-    background: 'transparent', color: '#7A9BB8', cursor: 'pointer',
+    borderRadius: '8px', border: '1px solid var(--ink-a08)',
+    background: 'transparent', color: 'var(--text-2)', cursor: 'pointer',
   },
   /** The rule between two lists that answer different questions. */
   sectionTitle: {
-    fontSize: '10px', fontWeight: '500', color: '#7A9BB8',
+    fontSize: '10px', fontWeight: '500', color: 'var(--text-2)',
     textTransform: 'uppercase', letterSpacing: '0.08em',
     margin: '16px 0 6px', paddingBottom: '5px',
-    borderBottom: '0.5px solid rgba(255,255,255,0.10)',
+    borderBottom: '0.5px solid var(--ink-a10)',
   },
   infoBox: {
-    background: 'rgba(0,212,126,0.06)', border: '1px solid rgba(0,212,126,0.25)',
+    background: 'var(--green-a06)', border: '1px solid var(--green-a25)',
     borderRadius: '10px', padding: '14px 16px', marginBottom: '14px',
   },
   errorBox: {
     marginBottom: '10px', padding: '9px 12px', borderRadius: '8px',
-    background: 'rgba(255,91,90,0.09)', border: '1px solid rgba(255,91,90,0.3)',
-    color: '#FF5B5A', fontSize: '12px',
+    background: 'var(--red-a09)', border: '1px solid var(--red-a30)',
+    color: 'var(--red)', fontSize: '12px',
   },
 }

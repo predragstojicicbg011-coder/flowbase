@@ -142,12 +142,12 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
       {!canEdit && <div style={s.readOnlyBanner}>👁 Samo pregled — banke mogu da uređuju samo administratori.</div>}
 
       {error && (
-        <div style={{ ...s.readOnlyBanner, background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', color: '#FF5B5A' }}>
+        <div style={{ ...s.readOnlyBanner, background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red)' }}>
           {error}
         </div>
       )}
       {notice && (
-        <div style={{ ...s.readOnlyBanner, background: 'rgba(0,212,126,0.10)', border: '1px solid rgba(0,212,126,0.3)', color: '#00D47E' }}>
+        <div style={{ ...s.readOnlyBanner, background: 'var(--green-a10)', border: '1px solid var(--green-a30)', color: 'var(--green)' }}>
           {notice}
         </div>
       )}
@@ -164,14 +164,14 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
               {byCompany.map(({ company, items }) => (
                 <div key={company.id}>
                   <div style={{
-                    padding: '7px 14px', background: '#111F30',
+                    padding: '7px 14px', background: 'var(--surface-2)',
                     fontSize: '10px', fontWeight: 600, letterSpacing: '0.07em',
-                    textTransform: 'uppercase', color: 'rgba(255,255,255,0.30)',
+                    textTransform: 'uppercase', color: 'var(--text-3)',
                   }}>
                     {company.name}
                   </div>
                   {items.length === 0 ? (
-                    <div style={{ ...s.itemRow, cursor: 'default', color: 'rgba(255,255,255,0.30)', fontSize: '12px' }}>
+                    <div style={{ ...s.itemRow, cursor: 'default', color: 'var(--text-3)', fontSize: '12px' }}>
                       još nijedna
                     </div>
                   ) : items.map(b => (
@@ -182,7 +182,7 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
                         <div style={{ ...s.itemName, opacity: b.is_active ? 1 : 0.45 }}>
                           {b.name}{b.is_active ? '' : ' · neaktivna'}
                         </div>
-                        <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.30)' }}>
+                        <div style={{ fontSize: '10px', color: 'var(--text-3)' }}>
                           {TYPES.find(t => t.value === b.type)?.label || b.type || '—'}
                           {b.currencies?.length ? ` · ${b.currencies.join('/')}` : ''}
                           {usage[b.id] ? ` · ${countOf(usage[b.id], 'zapis', 'zapisa', 'zapisa')}` : ' · ne koristi se'}
@@ -193,7 +193,7 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
                 </div>
               ))}
               {orphans.length > 0 && (
-                <div style={{ ...s.itemRow, cursor: 'default', color: '#F5A623', fontSize: '11px' }}>
+                <div style={{ ...s.itemRow, cursor: 'default', color: 'var(--amber)', fontSize: '11px' }}>
                   ⚠ {countOf(orphans.length, 'banka pripada', 'banke pripadaju', 'banaka pripada')} firmi koja više ne postoji
                 </div>
               )}
@@ -252,9 +252,9 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
                       <button key={c} disabled={!canEdit} onClick={() => toggleCurrency(c)}
                         style={{
                           fontSize: '12px', padding: '6px 14px', borderRadius: '7px',
-                          border: `1px solid ${on ? 'rgba(0,212,126,0.45)' : 'rgba(255,255,255,0.12)'}`,
-                          background: on ? 'rgba(0,212,126,0.12)' : '#111F30',
-                          color: on ? '#00D47E' : '#7A9BB8',
+                          border: `1px solid ${on ? 'var(--green-a45)' : 'var(--ink-a12)'}`,
+                          background: on ? 'var(--green-bg)' : 'var(--surface-2)',
+                          color: on ? 'var(--green)' : 'var(--text-2)',
                           cursor: canEdit ? 'pointer' : 'default',
                           fontFamily: "'Inter', system-ui, sans-serif",
                         }}>
@@ -271,15 +271,15 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
                   style={{
                     alignSelf: 'flex-start',
                     fontSize: '12px', padding: '7px 16px', borderRadius: '7px',
-                    border: `1px solid ${draft.is_active ? 'rgba(0,212,126,0.45)' : 'rgba(255,91,90,0.45)'}`,
-                    background: draft.is_active ? 'rgba(0,212,126,0.10)' : 'rgba(255,91,90,0.10)',
-                    color: draft.is_active ? '#00D47E' : '#FF5B5A',
+                    border: `1px solid ${draft.is_active ? 'var(--green-a45)' : 'var(--red-a45)'}`,
+                    background: draft.is_active ? 'var(--green-a10)' : 'var(--red-a10)',
+                    color: draft.is_active ? 'var(--green)' : 'var(--red)',
                     cursor: canEdit ? 'pointer' : 'default',
                     fontFamily: "'Inter', system-ui, sans-serif",
                   }}>
                   {draft.is_active ? 'Aktivna' : 'Neaktivna'}
                 </button>
-                <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '5px', lineHeight: 1.5 }}>
+                <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '5px', lineHeight: 1.5 }}>
                   Neaktivna banka ostaje na svim postojećim zapisima, ali se ne nudi u izboru.
                 </div>
               </div>
@@ -289,7 +289,7 @@ export default function BanksTab({ canEdit }: { canEdit: boolean }) {
                   <button style={{ ...s.addBtn, opacity: saving ? 0.5 : 1 }} disabled={saving} onClick={save}>
                     {saving ? 'Čuvanje…' : selected ? 'Sačuvaj izmene' : 'Dodaj banku'}
                   </button>
-                  <button style={{ ...s.addBtn, background: 'transparent', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.14)' }}
+                  <button style={{ ...s.addBtn, background: 'transparent', color: 'var(--text-2)', border: '1px solid var(--border-strong)' }}
                     onClick={() => { setDraft(null); setSelected(null); setError(''); setNotice('') }}>
                     Otkaži
                   </button>

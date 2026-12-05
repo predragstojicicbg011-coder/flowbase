@@ -76,10 +76,10 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
   })
 
   const typeColors: Record<string, { bg: string; color: string }> = {
-    vendor: { bg: 'rgba(255,91,90,0.13)', color: '#FF5B5A' },
-    customer: { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' },
-    both: { bg: 'rgba(78,168,255,0.13)', color: '#4EA8FF' },
-    company: { bg: 'rgba(255,255,255,0.06)', color: '#7A9BB8' },
+    vendor: { bg: 'var(--red-bg)', color: 'var(--red)' },
+    customer: { bg: 'var(--green-bg)', color: 'var(--green)' },
+    both: { bg: 'var(--blue-bg)', color: 'var(--blue)' },
+    company: { bg: 'var(--ink-a06)', color: 'var(--text-2)' },
   }
   const typeLabels: Record<string, string> = {
     vendor: 'Dobavljač', customer: 'Kupac', both: 'Kupac i dobavljač', company: 'Firma',
@@ -105,13 +105,13 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
           </div>
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Dobavljači</div>
-            <div style={{ ...s.summaryVal, color: '#FF5B5A' }}>
+            <div style={{ ...s.summaryVal, color: 'var(--red)' }}>
               {partners.filter(p => p.type === 'vendor' || p.type === 'both').length}
             </div>
           </div>
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Kupci</div>
-            <div style={{ ...s.summaryVal, color: '#00D47E' }}>
+            <div style={{ ...s.summaryVal, color: 'var(--green)' }}>
               {partners.filter(p => p.type === 'customer' || p.type === 'both').length}
             </div>
           </div>
@@ -121,7 +121,7 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
           </div>
           <div style={s.summaryCard}>
             <div style={s.summaryLabel}>Fizička lica</div>
-            <div style={{ ...s.summaryVal, color: '#9D97FF' }}>{partners.filter(p => p.is_individual === true).length}</div>
+            <div style={{ ...s.summaryVal, color: 'var(--violet)' }}>{partners.filter(p => p.is_individual === true).length}</div>
           </div>
         </div>
 
@@ -154,8 +154,8 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
           ) : filtered.length === 0 ? (
             <div style={s.emptyState}>
               <div style={{ fontSize: '32px', marginBottom: '12px' }}>🤝</div>
-              <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '6px' }}>Još nema partnera</div>
-              <div style={{ fontSize: '13px', color: '#7A9BB8', marginBottom: '20px' }}>Dodajte prvog dobavljača ili kupca.</div>
+              <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '6px' }}>Još nema partnera</div>
+              <div style={{ fontSize: '13px', color: 'var(--text-2)', marginBottom: '20px' }}>Dodajte prvog dobavljača ili kupca.</div>
               <button style={s.newBtn} onClick={() => setShowDialog(true)}>+ Novi partner</button>
             </div>
           ) : (
@@ -175,18 +175,18 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
               </thead>
               <tbody>
                 {filtered.map((p, i) => (
-                  <tr key={p.id} style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30', cursor: 'pointer' }}
+                  <tr key={p.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)', cursor: 'pointer' }}
                     onClick={() => { setEditPartner(p); setShowDialog(true) }}>
                     <td style={s.td}>
-                      <div style={{ fontWeight: '600', fontSize: '13px', color: '#00D47E' }}>{p.name}</div>
-                      {p.address && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '1px' }}>{p.address}</div>}
+                      <div style={{ fontWeight: '600', fontSize: '13px', color: 'var(--green)' }}>{p.name}</div>
+                      {p.address && <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '1px' }}>{p.address}</div>}
                     </td>
                     <td style={s.td}>
                       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' as const }}>
-                        <span style={{ ...s.badge, background: typeColors[p.type || 'vendor']?.bg || 'rgba(255,255,255,0.06)', color: typeColors[p.type || 'vendor']?.color || '#666' }}>
+                        <span style={{ ...s.badge, background: typeColors[p.type || 'vendor']?.bg || 'var(--ink-a06)', color: typeColors[p.type || 'vendor']?.color || 'var(--chip-gray-fg)' }}>
                           {typeLabels[p.type || 'vendor'] || p.type}
                         </span>
-                        {p.is_individual && <span style={{ ...s.badge, background: 'rgba(157,151,255,0.12)', color: '#9D97FF' }}>👤 Fizičko lice</span>}
+                        {p.is_individual && <span style={{ ...s.badge, background: 'var(--violet-a12)', color: 'var(--violet)' }}>👤 Fizičko lice</span>}
                       </div>
                     </td>
                     <td style={s.td}><span style={s.monoCell}>{p.tax_id || '—'}</span></td>
@@ -195,7 +195,7 @@ Partner je obrisan, ali su njegovi tekući računi ostali.`)
                     <td style={s.td}><span style={s.smallCell}>{p.contact_email || '—'}</span></td>
                     <td style={s.td}><span style={s.smallCell}>{p.contact_phone || '—'}</span></td>
                     <td style={s.td}>
-                      <span style={{ ...s.badge, background: p.is_active !== false ? 'rgba(0,212,126,0.12)' : 'rgba(255,255,255,0.06)', color: p.is_active !== false ? '#085041' : '#888' }}>
+                      <span style={{ ...s.badge, background: p.is_active !== false ? 'var(--green-bg)' : 'var(--ink-a06)', color: p.is_active !== false ? 'var(--chip-green-fg)' : 'var(--neutral-500)' }}>
                         {p.is_active !== false ? 'Aktivan' : 'Neaktivan'}
                       </span>
                     </td>
@@ -231,28 +231,28 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
-  newBtn: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,212,126,0.3)' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
+  newBtn: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer', boxShadow: '0 2px 8px var(--green-a30)' },
   summaryRow: { display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: '12px', marginBottom: '1.5rem' },
-  summaryCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
-  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
-  summaryVal: { fontSize: '26px', fontWeight: '600', color: '#DCE9F6' },
+  summaryCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px var(--shade-a40)' },
+  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
+  summaryVal: { fontSize: '26px', fontWeight: '600', color: 'var(--text-1)' },
   filterBar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem', flexWrap: 'wrap' as const },
-  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', flex: '1', minWidth: '200px' },
-  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  totalBadge: { fontSize: '13px', color: '#7A9BB8', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', marginLeft: 'auto', whiteSpace: 'nowrap' as const, fontWeight: '500' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'visible', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', flex: '1', minWidth: '200px' },
+  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  totalBadge: { fontSize: '13px', color: 'var(--text-2)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', marginLeft: 'auto', whiteSpace: 'nowrap' as const, fontWeight: '500' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'visible', boxShadow: '0 4px 20px var(--shade-a40)' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
   td: { padding: '10px 12px', verticalAlign: 'middle' as const },
-  emptyState: { padding: '3rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '14px' },
+  emptyState: { padding: '3rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '14px' },
   badge: { fontSize: '11px', fontWeight: '500', padding: '3px 9px', borderRadius: '20px', whiteSpace: 'nowrap' as const },
-  monoCell: { fontSize: '12px', fontFamily: 'monospace', color: '#7A9BB8', background: 'rgba(255,255,255,0.05)', padding: '2px 6px', borderRadius: '4px', border: '0.5px solid rgba(255,255,255,0.10)' },
-  smallCell: { fontSize: '12px', color: '#7A9BB8' },
+  monoCell: { fontSize: '12px', fontFamily: 'monospace', color: 'var(--text-2)', background: 'var(--ink-a05)', padding: '2px 6px', borderRadius: '4px', border: '0.5px solid var(--ink-a10)' },
+  smallCell: { fontSize: '12px', color: 'var(--text-2)' },
   deleteBtn: { background: 'none', border: 'none', cursor: 'pointer', fontSize: '14px', padding: '4px', opacity: 0.3 },
   // The card is what the row is opened for most: plain to see, not faded like delete.
-  cardBtn: { background: 'rgba(0,212,126,0.12)', border: '0.5px solid rgba(0,212,126,0.45)', color: '#00D47E', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 600, padding: '4px 10px', marginRight: '8px', whiteSpace: 'nowrap' },
+  cardBtn: { background: 'var(--green-bg)', border: '0.5px solid var(--green-a45)', color: 'var(--green)', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 600, padding: '4px 10px', marginRight: '8px', whiteSpace: 'nowrap' },
 }

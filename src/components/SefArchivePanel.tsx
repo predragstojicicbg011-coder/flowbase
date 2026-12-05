@@ -339,7 +339,7 @@ export default function SefArchivePanel({ isAdministrator }: { isAdministrator: 
           </div>
           {!booksStart && <div style={{ ...muted, marginTop: '8px' }}>{TEXT.booksStartOffHint}</div>}
           {notice && (
-            <div role="status" style={{ marginTop: '8px', fontSize: '12px', color: notice.ok ? '#00D47E' : '#FF5B5A' }}>
+            <div role="status" style={{ marginTop: '8px', fontSize: '12px', color: notice.ok ? 'var(--green)' : 'var(--red)' }}>
               {notice.text}
             </div>
           )}
@@ -359,7 +359,7 @@ export default function SefArchivePanel({ isAdministrator }: { isAdministrator: 
                   <>
                     {showRuns && period && (allFinished ? (
                       <>
-                        <span style={{ fontSize: '12px', color: '#00D47E' }}>{archiveDoneLine(periodLabel(period))}</span>
+                        <span style={{ fontSize: '12px', color: 'var(--green)' }}>{archiveDoneLine(periodLabel(period))}</span>
                         <button onClick={() => run('refresh')} style={ghostBtn}>{TEXT.refresh}</button>
                       </>
                     ) : (
@@ -377,7 +377,7 @@ export default function SefArchivePanel({ isAdministrator }: { isAdministrator: 
 
               {(phase === 'pdfs' || pdfMessage) && (
                 <div style={{ marginTop: '10px' }}>
-                  <div style={{ fontSize: '12px', color: '#DCE9F6', fontWeight: 500 }}>{TEXT.openingPdfs}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-1)', fontWeight: 500 }}>{TEXT.openingPdfs}</div>
                   <div style={muted} role="status">{pdfMessage || TEXT.openingPdfsRunning}</div>
                 </div>
               )}
@@ -388,7 +388,7 @@ export default function SefArchivePanel({ isAdministrator }: { isAdministrator: 
               {runError && <div role="alert" style={{ ...danger, marginTop: '10px' }}>{runError}</div>}
               {outcome === 'stopped' && !runError && <div role="status" style={{ ...muted, marginTop: '10px' }}>{TEXT.stopped}</div>}
               {outcome === 'done' && period && !periodIsEmpty(period) && (
-                <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: '#00D47E' }}>{doneLine(periodLabel(period))}</div>
+                <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: 'var(--green)' }}>{doneLine(periodLabel(period))}</div>
               )}
             </div>
           )}
@@ -408,7 +408,7 @@ function DirectionProgress({ direction, months, state, active }: {
   const next = state.finished ? null : months.find(m => !state.monthDone || m > state.monthDone) ?? null
   return (
     <div style={{ marginTop: '12px' }} data-testid={`archive-progress-${direction}`}>
-      <div style={{ fontSize: '12px', color: '#DCE9F6' }}>
+      <div style={{ fontSize: '12px', color: 'var(--text-1)' }}>
         <strong style={{ fontWeight: 500 }}>{DIRECTION_TITLE[direction]}</strong>: {status}
       </div>
       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '6px' }}>
@@ -419,9 +419,9 @@ function DirectionProgress({ direction, months, state, active }: {
             <span key={m} title={srMonth(m)} data-state={done ? 'done' : current ? 'current' : 'waiting'}
               style={{
                 fontSize: '11px', padding: '2px 7px', borderRadius: '5px',
-                background: done ? 'rgba(0,212,126,0.14)' : current ? 'rgba(245,166,35,0.14)' : 'rgba(255,255,255,0.04)',
-                color: done ? '#00D47E' : current ? '#F5A623' : '#7A9BB8',
-                border: `1px solid ${done ? 'rgba(0,212,126,0.30)' : current ? 'rgba(245,166,35,0.35)' : 'rgba(255,255,255,0.08)'}`,
+                background: done ? 'var(--green-a14)' : current ? 'var(--amber-a14)' : 'var(--ink-a04)',
+                color: done ? 'var(--green)' : current ? 'var(--amber)' : 'var(--text-2)',
+                border: `1px solid ${done ? 'var(--green-a30)' : current ? 'var(--amber-a35)' : 'var(--ink-a08)'}`,
               }}>
               {MONTHS_SHORT_SR[+m.slice(5, 7) - 1]}
             </span>
@@ -451,7 +451,7 @@ function UnmatchedList({ refreshKey }: { refreshKey: number }) {
 
   return (
     <div style={{ marginTop: '18px' }} data-testid="archive-unmatched">
-      <div style={{ fontSize: '12px', color: '#DCE9F6', fontWeight: 500 }}>
+      <div style={{ fontSize: '12px', color: 'var(--text-1)', fontWeight: 500 }}>
         {rows && rows.length > 0 ? unmatchedCount(rows.length) : TEXT.unmatchedTitle}
       </div>
       {error ? <div role="alert" style={danger}>{error}</div>
@@ -472,7 +472,7 @@ function UnmatchedList({ refreshKey }: { refreshKey: number }) {
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={`${r.direction}-${r.vatNumber ?? ''}-${i}`}>
-                    <td style={td}>{r.vatNumber ?? <span style={{ color: '#7A9BB8' }}>{TEXT.noVat}</span>}</td>
+                    <td style={td}>{r.vatNumber ?? <span style={{ color: 'var(--text-2)' }}>{TEXT.noVat}</span>}</td>
                     <td style={td}>{r.name ?? '—'}</td>
                     <td style={td}>{r.direction === 'sales' ? TEXT.salesWord : TEXT.purchaseWord}</td>
                     <td style={{ ...td, textAlign: 'right' }} title={countOf(r.invoices, 'faktura', 'fakture', 'faktura')}>{r.invoices}</td>
@@ -487,31 +487,31 @@ function UnmatchedList({ refreshKey }: { refreshKey: number }) {
 }
 
 const card: React.CSSProperties = {
-  background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px',
-  padding: '14px 16px', marginBottom: '16px', fontSize: '13px', color: '#DCE9F6',
+  background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px',
+  padding: '14px 16px', marginBottom: '16px', fontSize: '13px', color: 'var(--text-1)',
 }
-const muted: React.CSSProperties = { color: '#7A9BB8', fontSize: '12px', lineHeight: 1.5 }
-const danger: React.CSSProperties = { color: '#FF5B5A', fontSize: '12px', lineHeight: 1.5 }
+const muted: React.CSSProperties = { color: 'var(--text-2)', fontSize: '12px', lineHeight: 1.5 }
+const danger: React.CSSProperties = { color: 'var(--red)', fontSize: '12px', lineHeight: 1.5 }
 const field: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '4px' }
 const fieldLabel: React.CSSProperties = {
-  fontSize: '10px', fontWeight: 500, color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.07em',
+  fontSize: '10px', fontWeight: 500, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.07em',
 }
 const input: React.CSSProperties = {
-  fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid rgba(255,255,255,0.10)',
-  borderRadius: '8px', outline: 'none', color: '#DCE9F6', background: '#111F30', colorScheme: 'dark',
+  fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid var(--ink-a10)',
+  borderRadius: '8px', outline: 'none', color: 'var(--text-1)', background: 'var(--surface-2)', colorScheme: 'var(--color-scheme)',
 }
 const primaryBtn: React.CSSProperties = {
   fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 14px', border: 'none', borderRadius: '8px',
-  background: '#00D47E', color: '#060E1A', cursor: 'pointer', whiteSpace: 'nowrap',
+  background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', whiteSpace: 'nowrap',
 }
 const ghostBtn: React.CSSProperties = {
-  ...primaryBtn, background: 'transparent', color: '#00D47E', border: '1px solid rgba(0,212,126,0.4)',
+  ...primaryBtn, background: 'transparent', color: 'var(--green)', border: '1px solid var(--green-a40)',
 }
 const stopBtn: React.CSSProperties = {
-  ...primaryBtn, background: 'rgba(255,91,90,0.10)', color: '#FF5B5A', border: '1px solid rgba(255,91,90,0.45)',
+  ...primaryBtn, background: 'var(--red-a10)', color: 'var(--red)', border: '1px solid var(--red-a45)',
 }
 const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: '12px' }
 const th: React.CSSProperties = {
-  textAlign: 'left', fontWeight: 500, color: '#7A9BB8', padding: '4px 8px', borderBottom: '1px solid rgba(255,255,255,0.08)',
+  textAlign: 'left', fontWeight: 500, color: 'var(--text-2)', padding: '4px 8px', borderBottom: '1px solid var(--ink-a08)',
 }
-const td: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid rgba(255,255,255,0.04)', color: '#DCE9F6' }
+const td: React.CSSProperties = { padding: '4px 8px', borderBottom: '1px solid var(--ink-a04)', color: 'var(--text-1)' }

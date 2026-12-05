@@ -20,8 +20,8 @@ import {
 
 type Loaded = { rows: AccountBalanceRow[]; banksWithoutAccounts: BankWithoutAccount[] }
 
-const GREEN = '#00D47E'
-const RED = '#FF5B5A'
+const GREEN = 'var(--green)'
+const RED = 'var(--red)'
 
 export default function AccountBalancesPanel({ companyIds }: { companyIds: string[] }) {
   const key = companyIds.join(',')
@@ -100,7 +100,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
           </label>
         )}
       </div>
-      {withDate && typedNote && <div style={{ ...s.note, color: '#F5A623', marginBottom: '10px' }}>{typedNote}</div>}
+      {withDate && typedNote && <div style={{ ...s.note, color: 'var(--amber)', marginBottom: '10px' }}>{typedNote}</div>}
     </>
   )
 
@@ -165,7 +165,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
                 const check = openingCheck(r)
                 const isOpen = r.company_account_id === openId
                 return (
-                  <tr key={r.company_account_id} style={{ ...s.dataRow, cursor: 'pointer', background: isOpen ? '#111F30' : undefined }}
+                  <tr key={r.company_account_id} style={{ ...s.dataRow, cursor: 'pointer', background: isOpen ? 'var(--surface-2)' : undefined }}
                     onClick={() => setOpenId(isOpen ? null : r.company_account_id)}>
                     <td style={s.td}>{r.bank_id ? r.bank_name : `${r.bank_name} · nije povezan sa bankom iz uvoza`}</td>
                     <td style={{ ...s.td, whiteSpace: 'nowrap' as const }}>
@@ -236,10 +236,10 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
                 {daysError ? (
                   <tr style={s.dataRow}><td style={{ ...s.td, color: RED }} colSpan={5}>Dnevni pregled nije učitan: {daysError}</td></tr>
                 ) : days === null ? (
-                  <tr style={s.dataRow}><td style={{ ...s.td, color: '#7A9BB8' }} colSpan={5}>Učitavanje…</td></tr>
+                  <tr style={s.dataRow}><td style={{ ...s.td, color: 'var(--text-2)' }} colSpan={5}>Učitavanje…</td></tr>
                 ) : days.length === 0 ? (
                   <tr style={s.dataRow}>
-                    <td style={{ ...s.td, color: '#7A9BB8' }} colSpan={5}>{`Nema prometa od ${srDate(booksStart)} do ${srDate(on)}.`}</td>
+                    <td style={{ ...s.td, color: 'var(--text-2)' }} colSpan={5}>{`Nema prometa od ${srDate(booksStart)} do ${srDate(on)}.`}</td>
                   </tr>
                 ) : days.map(d => (
                   <tr key={d.day} style={s.dataRow}>
@@ -257,7 +257,7 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
       )}
 
       {banksWithoutAccounts.length > 0 && (
-        <div style={{ ...s.note, marginTop: '10px', color: '#F5A623' }}>
+        <div style={{ ...s.note, marginTop: '10px', color: 'var(--amber)' }}>
           {statementsWithoutAccountText(banksWithoutAccounts)}
         </div>
       )}
@@ -269,18 +269,18 @@ export default function AccountBalancesPanel({ companyIds }: { companyIds: strin
 const s: Record<string, React.CSSProperties> = {
   panel: { marginBottom: '1.5rem' },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' as const, marginBottom: '10px' },
-  sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
-  dateLabel: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#7A9BB8' },
-  dateInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '6px 10px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', colorScheme: 'dark' },
-  account: { font: 'inherit', color: 'inherit', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' as const, textDecoration: 'underline dotted rgba(255,255,255,0.30)' },
-  close: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '5px 12px', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  note: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '12px 16px', fontSize: '13px', color: '#7A9BB8' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
+  sectionLabel: { fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px' },
+  dateLabel: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-2)' },
+  dateInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 10px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', colorScheme: 'var(--color-scheme)' },
+  account: { font: 'inherit', color: 'inherit', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' as const, textDecoration: 'underline dotted var(--ink-line-a30)' },
+  close: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid var(--border)', borderRadius: '8px', padding: '5px 12px', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  note: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 16px', fontSize: '13px', color: 'var(--text-2)' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  theadRow: { background: '#060E1A' },
-  th: { padding: '10px 16px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' },
-  dataRow: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
-  td: { padding: '9px 16px', color: '#DCE9F6', fontSize: '13px' },
-  subTotalRow: { background: '#111F30', borderTop: '0.5px solid rgba(255,255,255,0.075)' },
-  subTotalCell: { padding: '8px 16px', fontSize: '12px', fontWeight: '500', color: '#7A9BB8' },
+  theadRow: { background: 'var(--page-bg)' },
+  th: { padding: '10px 16px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' },
+  dataRow: { borderBottom: '0.5px solid var(--ink-a05)' },
+  td: { padding: '9px 16px', color: 'var(--text-1)', fontSize: '13px' },
+  subTotalRow: { background: 'var(--surface-2)', borderTop: '0.5px solid var(--border)' },
+  subTotalCell: { padding: '8px 16px', fontSize: '12px', fontWeight: '500', color: 'var(--text-2)' },
 }

@@ -2948,12 +2948,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
   if (step === 'done') return (
     <div style={s.overlay}>
       <div style={{ ...s.dialog, alignItems: 'center', justifyContent: 'center', gap: '16px', minHeight: '260px' }}>
-        <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'rgba(0,212,126,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'var(--green-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
         {/* *(plan wording, Task 4)* for the refused record */}
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '22px', color: '#DCE9F6' }}>{recordRefusal ? 'Uvoz nije zapisan.' : 'Uvoz je završen.'}</div>
-        <div style={{ fontSize: '13px', color: '#7A9BB8', textAlign: 'center' as const }}>Proknjiženo stavki: {doneCounts.booked}.<br />Preskočeno: {doneCounts.skipped}.</div>
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '22px', color: 'var(--text-1)' }}>{recordRefusal ? 'Uvoz nije zapisan.' : 'Uvoz je završen.'}</div>
+        <div style={{ fontSize: '13px', color: 'var(--text-2)', textAlign: 'center' as const }}>Proknjiženo stavki: {doneCounts.booked}.<br />Preskočeno: {doneCounts.skipped}.</div>
         {recordRefusal && (
           <div role="alert" style={{
             fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
@@ -3084,10 +3084,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                       <div key={r.parsed.id} style={s.previewRow}>
                         <div style={{ flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{r.override_partner_name || r.parsed.partner_name || '—'}</div>
+                            <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{r.override_partner_name || r.parsed.partner_name || '—'}</div>
                             {r.override_partner_id && <span style={{ fontSize: '10px', color: DIALOG.accent, background: DIALOG.accentFill, padding: '1px 6px', borderRadius: '20px' }}>✓ prepoznat</span>}
                           </div>
-                          <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{r.parsed.date} · {r.parsed.description?.slice(0, 60)}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>{r.parsed.date} · {r.parsed.description?.slice(0, 60)}</div>
                         </div>
                         <div style={{ textAlign: 'right' as const }}>
                           {(r.parsed.debit || 0) > 0 && <div style={{ fontSize: '13px', fontWeight: '500', color: DIALOG.red }}>-{fmtMoney(r.parsed.debit || 0, r.parsed.currency)}</div>}
@@ -3101,40 +3101,40 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               )}
               {company && bank && (
                 <div style={{ ...s.section, marginTop: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.06)', marginBottom: '10px' }}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', paddingBottom: '6px', borderBottom: '1px solid var(--ink-a06)', marginBottom: '10px' }}
                     onClick={() => setHistoryExpanded(prev => !prev)}>
-                    <div style={{ fontSize: '10px', fontWeight: '600', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.1em' }}>
+                    <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.1em' }}>
                       🕐 Prethodni uvozi — ovaj račun
-                      {importHistory.length > 0 && <span style={{ marginLeft: '8px', background: 'rgba(0,212,126,0.15)', color: '#00D47E', padding: '1px 7px', borderRadius: '20px', fontSize: '10px' }}>{importHistory.length}</span>}
+                      {importHistory.length > 0 && <span style={{ marginLeft: '8px', background: 'var(--green-a15)', color: 'var(--green)', padding: '1px 7px', borderRadius: '20px', fontSize: '10px' }}>{importHistory.length}</span>}
                     </div>
-                    <span style={{ fontSize: '10px', color: '#7A9BB8' }}>{historyExpanded ? '▲ Sakrij' : '▼ Prikaži'}</span>
+                    <span style={{ fontSize: '10px', color: 'var(--text-2)' }}>{historyExpanded ? '▲ Sakrij' : '▼ Prikaži'}</span>
                   </div>
                   {historyNotice && (
-                    <div style={{ ...s.infoBox, background: 'rgba(0,212,126,0.08)', borderColor: 'rgba(0,212,126,0.25)', color: '#00D47E', marginBottom: '10px' }}>{historyNotice}</div>
+                    <div style={{ ...s.infoBox, background: 'var(--green-a08)', borderColor: 'var(--green-a25)', color: 'var(--green)', marginBottom: '10px' }}>{historyNotice}</div>
                   )}
                   {historyError && (
                     <div style={{ ...s.infoBox, background: DIALOG.redFill, borderColor: DIALOG.redSoft, color: DIALOG.red, marginBottom: '10px' }}>⚠️ {historyError}</div>
                   )}
                   {historyExpanded && (
                     importHistory.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: '#7A9BB8', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <div style={{ fontSize: '12px', color: 'var(--text-2)', padding: '10px 14px', background: 'var(--ink-a03)', borderRadius: '8px', border: '1px solid var(--ink-a06)' }}>
                         Za ovaj račun nema prethodnih uvoza.
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '6px', maxHeight: '220px', overflowY: 'auto' as const }}>
                         {importHistory.map(log => (
-                          <div key={log.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                          <div key={log.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 14px', background: 'var(--ink-a03)', borderRadius: '8px', border: '1px solid var(--ink-a06)' }}>
                             <div style={{ flex: 1 }}>
-                              <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{log.file_name || 'Nepoznat fajl'}</div>
-                              <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>
+                              <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{log.file_name || 'Nepoznat fajl'}</div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>
                                 {log.date_from && log.date_to ? `${log.date_from} → ${log.date_to}` : log.date_from || '—'}
                                 {log.row_count ? ` · stavki: ${log.row_count}` : ''}
                               </div>
                             </div>
-                            <div style={{ fontSize: '11px', color: '#7A9BB8', whiteSpace: 'nowrap' as const }}>
+                            <div style={{ fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' as const }}>
                               {new Date(log.created_at).toLocaleDateString('sr-Latn-RS')}
                             </div>
-                            <div style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '20px', background: 'rgba(0,212,126,0.10)', color: '#00D47E', whiteSpace: 'nowrap' as const }}>✓ Uvezeno</div>
+                            <div style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '20px', background: 'var(--green-a10)', color: 'var(--green)', whiteSpace: 'nowrap' as const }}>✓ Uvezeno</div>
                             {/* Without a batch id nothing ties this import's
                                 rows together, so there is no statement to
                                 reopen. Say so rather than offer a button that
@@ -3196,18 +3196,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                 </div>
               )}
               <div style={s.reviewSummary}>
-                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.accent }}>{accepted}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Prihvaćeno</span></div>
-                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.red }}>{rejected}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Odbijeno</span></div>
-                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.amber }}>{pending}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Na čekanju</span></div>
-                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.accent }}>{rows.filter(r => r.override_partner_id).length}</span><span style={{ fontSize: '11px', color: '#7A9BB8' }}>Prepoznato</span></div>
+                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.accent }}>{accepted}</span><span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Prihvaćeno</span></div>
+                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.red }}>{rejected}</span><span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Odbijeno</span></div>
+                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.amber }}>{pending}</span><span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Na čekanju</span></div>
+                <div style={s.reviewStat}><span style={{ fontSize: '20px', fontWeight: '600', color: DIALOG.accent }}>{rows.filter(r => r.override_partner_id).length}</span><span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Prepoznato</span></div>
                 {alreadyImported > 0 && (
                   <div style={s.reviewStat}>
-                    <span style={{ fontSize: '20px', fontWeight: '600', color: '#4EA8FF' }}>{alreadyImported}</span>
-                    <span style={{ fontSize: '11px', color: '#7A9BB8' }}>Već uvezeno</span>
+                    <span style={{ fontSize: '20px', fontWeight: '600', color: 'var(--blue)' }}>{alreadyImported}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>Već uvezeno</span>
                   </div>
                 )}
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px', alignItems: 'center' }}>
-                  <label style={{ fontSize: '11px', color: '#7A9BB8', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                  <label style={{ fontSize: '11px', color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
                     <input type="checkbox" checked={onlyToCheck} onChange={e => setOnlyToCheck(e.target.checked)} style={{ accentColor: DIALOG.amber }} />
                     Samo za proveru ({rows.filter(toCheck).length})
                   </label>
@@ -3248,7 +3248,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                         <div style={{ flexShrink: 0, width: '14px', fontSize: '11px', color: DIALOG.faint }}>{isExpanded ? '▼' : '▶'}</div>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px', flexWrap: 'wrap' as const }}>
-                            <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{row.override_partner_name || p.partner_name || '—'}</span>
+                            <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{row.override_partner_name || p.partner_name || '—'}</span>
                             {row.override_partner_id && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: DIALOG.accentFill, color: DIALOG.accent }}>✓ baza</span>}
                             {row.recognition && !row.already_imported && (
                               <span title={row.recognition.label} style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: row.recognition.sure ? DIALOG.accentFill : DIALOG.amberFill, color: row.recognition.sure ? DIALOG.accent : DIALOG.amber }}>
@@ -3261,7 +3261,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                             {row.already_imported && (
                               <span style={{
                                 fontSize: '10px', fontWeight: 600, padding: '2px 7px', borderRadius: '4px',
-                                background: 'rgba(78,168,255,0.15)', color: '#4EA8FF',
+                                background: 'var(--blue-a15)', color: 'var(--blue)',
                               }}>
                                 već uvezeno
                               </span>
@@ -3270,7 +3270,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                               <span style={ADVANCE_BADGE_STYLE}>{ADVANCE_LABEL}</span>
                             )}
                           </div>
-                          <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{p.date} · {p.description?.slice(0, 65)}{(p.description?.length || 0) > 65 ? '...' : ''}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>{p.date} · {p.description?.slice(0, 65)}{(p.description?.length || 0) > 65 ? '...' : ''}</div>
                           {row.override_tx_type === 'direct' && row.override_pl_category_name && (
                             <div style={{ fontSize: '11px', color: DIALOG.accent, marginTop: '2px' }}>📊 {row.override_pl_category_name}{row.override_department_name ? ` · ${row.override_department_name}` : ''}</div>
                           )}
@@ -3383,7 +3383,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   {row.override_partner_id ? '✓' : '✎'}
                                 </span>
                                 {!row.override_partner_id && (partnerFieldFocus === p.id || (reviewPartnerSearch[p.id] ?? '').length > 0 || row.override_partner_name.length > 0) && (
-                                  <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 300, boxShadow: '0 8px 24px rgba(0,0,0,0.15)', maxHeight: '220px', overflowY: 'auto' as const }}>
+                                  <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 300, boxShadow: '0 8px 24px var(--shade-a15)', maxHeight: '220px', overflowY: 'auto' as const }}>
                                     {partners.filter(pt => pt.name.toLowerCase().includes((reviewPartnerSearch[p.id] ?? row.override_partner_name).toLowerCase())).slice(0, 8).map(pt => (
                                       <div key={pt.id} style={{ padding: '7px 10px', fontSize: '12px', cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft, display: 'flex', flexDirection: 'column' as const }}
                                         onMouseDown={e => {
@@ -3566,11 +3566,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                     <div style={{ marginBottom: '6px' }}>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', border: '1px solid ' + DIALOG.amber, background: DIALOG.amberFill, marginBottom: '3px' }}>
                                         <span style={{ fontSize: '12px', fontWeight: '500', color: DIALOG.amber, flex: 1 }}>{row.override_pre_books.documentNumber || 'bez broja'} · {PRE_BOOKS_PICK_TEXT.label(booksStart)}</span>
-                                        <span style={{ fontSize: '10px', color: '#7A9BB8' }}>{fmtMoney(row.override_pre_books.amount, row.override_pre_books.currency)}</span>
-                                        <button aria-label="Ukloni izbor" style={{ background: 'none', border: 'none', color: '#FF5B5A', fontSize: '13px', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}
+                                        <span style={{ fontSize: '10px', color: 'var(--text-2)' }}>{fmtMoney(row.override_pre_books.amount, row.override_pre_books.currency)}</span>
+                                        <button aria-label="Ukloni izbor" style={{ background: 'none', border: 'none', color: 'var(--red)', fontSize: '13px', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}
                                           onClick={e => { e.stopPropagation(); updateRow(p.id, withoutPreBooks(row)) }}>×</button>
                                       </div>
-                                      <button style={{ fontSize: '11px', color: '#7A9BB8', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' }}
+                                      <button style={{ fontSize: '11px', color: 'var(--text-2)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' }}
                                         onClick={e => { e.stopPropagation(); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: true })) }}>
                                         ✎ Izmeni izbor
                                       </button>
@@ -3583,16 +3583,16 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                         const sel = openInvoices.find(i => i.id === invId)
                                         if (!sel) return null
                                         return (
-                                          <div key={invId} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', border: '1px solid rgba(0,212,126,0.4)', background: 'rgba(0,212,126,0.06)', marginBottom: '3px' }}>
-                                            <span style={{ fontSize: '10px', color: '#7A9BB8', width: '14px' }}>{idx + 1}.</span>
-                                            <span style={{ fontSize: '12px', fontWeight: '500', color: '#00D47E', flex: 1 }}>{sel.partner_name || '—'}</span>
-                                            <span style={{ fontSize: '10px', color: '#7A9BB8' }}>preostalo {fmtMoney(outstandingOwn(sel), sel.currency || 'RSD')}</span>
-                                            <button style={{ background: 'none', border: 'none', color: '#FF5B5A', fontSize: '13px', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}
+                                          <div key={invId} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--green-a40)', background: 'var(--green-a06)', marginBottom: '3px' }}>
+                                            <span style={{ fontSize: '10px', color: 'var(--text-2)', width: '14px' }}>{idx + 1}.</span>
+                                            <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--green)', flex: 1 }}>{sel.partner_name || '—'}</span>
+                                            <span style={{ fontSize: '10px', color: 'var(--text-2)' }}>preostalo {fmtMoney(outstandingOwn(sel), sel.currency || 'RSD')}</span>
+                                            <button style={{ background: 'none', border: 'none', color: 'var(--red)', fontSize: '13px', cursor: 'pointer', padding: '0 2px', lineHeight: 1 }}
                                               onClick={e => { e.stopPropagation(); updateRow(p.id, { override_linked_invoice_ids: row.override_linked_invoice_ids.filter(x => x !== invId), status: row.override_linked_invoice_ids.length <= 1 ? 'pending' as RowStatus : 'accepted' as RowStatus }) }}>×</button>
                                           </div>
                                         )
                                       })}
-                                      <button style={{ fontSize: '11px', color: '#7A9BB8', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' }}
+                                      <button style={{ fontSize: '11px', color: 'var(--text-2)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' }}
                                         onClick={e => { e.stopPropagation(); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: true })) }}>
                                         ✎ Izmeni izbor
                                       </button>
@@ -3620,13 +3620,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                         claimRows, p.id).exhausted).length
                                     if (hidden === 0) return null
                                     return (
-                                      <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <div style={{ fontSize: '11px', color: 'var(--text-2)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                         <span>
                                           Faktura koje su već zauzete drugom stavkom: {hidden}
                                           {showTaken[p.id] ? ' — prikazane, zasivljene' : ' — skrivene'}
                                         </span>
                                         <button
-                                          style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.14)', borderRadius: '6px', color: '#7A9BB8', fontSize: '10.5px', padding: '2px 8px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" }}
+                                          style={{ background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: '6px', color: 'var(--text-2)', fontSize: '10.5px', padding: '2px 8px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" }}
                                           onClick={e => { e.stopPropagation(); setShowTaken(prev => ({ ...prev, [p.id]: !prev[p.id] })) }}>
                                           {showTaken[p.id] ? 'Sakrij ih' : 'Prikaži ih'}
                                         </button>
@@ -3635,7 +3635,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   })()}
                                   <div style={{ maxHeight: '220px', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: '3px' }}>
                                     <div
-                                      style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)', cursor: 'pointer', fontSize: '12px', color: '#7A9BB8' }}
+                                      style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--ink-a08)', background: 'var(--ink-a03)', cursor: 'pointer', fontSize: '12px', color: 'var(--text-2)' }}
                                       onClick={e => { e.stopPropagation(); updateRow(p.id, { override_linked_invoice_ids: [], override_linked_invoice_id: '', status: 'pending' as RowStatus, ...(row.override_pre_books ? withoutPreBooks(row) : {}) }); setInvoiceSearch(prev => ({ ...prev, [p.id]: '' })); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: false })) }}>
                                       — Poništi izbor —
                                     </div>
@@ -3669,7 +3669,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                         return (
                                           <div key={inv.id}
                                             title={taken ? notice || undefined : undefined}
-                                            style={{ padding: '7px 10px', borderRadius: '6px', border: isChecked ? '1.5px solid #00D47E' : '1px solid rgba(255,255,255,0.08)', background: isChecked ? 'rgba(0,212,126,0.08)' : 'rgba(255,255,255,0.03)', cursor: taken ? 'not-allowed' : 'pointer', opacity: taken ? 0.45 : 1, display: 'flex', gap: '8px', alignItems: 'flex-start' }}
+                                            style={{ padding: '7px 10px', borderRadius: '6px', border: isChecked ? '1.5px solid var(--green)' : '1px solid var(--ink-a08)', background: isChecked ? 'var(--green-a08)' : 'var(--ink-a03)', cursor: taken ? 'not-allowed' : 'pointer', opacity: taken ? 0.45 : 1, display: 'flex', gap: '8px', alignItems: 'flex-start' }}
                                             onClick={e => {
                                               e.stopPropagation()
                                               // Fully covered by another row in this batch. Ticking it
@@ -3687,21 +3687,21 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                                 status: newIds.length > 0 ? 'accepted' as RowStatus : 'pending' as RowStatus
                                               })
                                             }}>
-                                            <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${isChecked ? '#00D47E' : 'rgba(255,255,255,0.2)'}`, background: isChecked ? '#00D47E' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '1px', fontSize: '10px', color: '#060E1A', fontWeight: '700' }}>
+                                            <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${isChecked ? 'var(--green)' : 'var(--ink-line-a20)'}`, background: isChecked ? 'var(--green)' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '1px', fontSize: '10px', color: 'var(--on-accent)', fontWeight: '700' }}>
                                               {isChecked ? orderNum : ''}
                                             </div>
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' as const }}>
-                                                <span style={{ fontSize: '12px', fontWeight: '600', color: '#DCE9F6' }}>{inv.partner_name || '—'}</span>
-                                                {inv.invoice_number && <span style={{ fontSize: '10px', color: '#7A9BB8', background: 'rgba(255,255,255,0.06)', padding: '1px 5px', borderRadius: '4px', fontFamily: 'monospace' }}>{inv.invoice_number}</span>}
+                                                <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-1)' }}>{inv.partner_name || '—'}</span>
+                                                {inv.invoice_number && <span style={{ fontSize: '10px', color: 'var(--text-2)', background: 'var(--ink-a06)', padding: '1px 5px', borderRadius: '4px', fontFamily: 'monospace' }}>{inv.invoice_number}</span>}
                                               </div>
-                                              <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '1px' }}>
+                                              <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '1px' }}>
                                                 {inv.invoice_date}{inv.due_date ? ` · Dospeće: ${inv.due_date}` : ''}
                                               </div>
                                             </div>
                                             <div style={{ textAlign: 'right' as const, flexShrink: 0 }}>
-                                              <div style={{ fontSize: '11px', fontWeight: '600', color: '#DCE9F6' }}>{fmtMoney(inv.amount || 0, inv.currency || 'RSD')}</div>
-                                              <div style={{ fontSize: '10px', color: remOwn > 0.01 ? '#FF5B5A' : '#00D47E', marginTop: '1px' }}>
+                                              <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-1)' }}>{fmtMoney(inv.amount || 0, inv.currency || 'RSD')}</div>
+                                              <div style={{ fontSize: '10px', color: remOwn > 0.01 ? 'var(--red)' : 'var(--green)', marginTop: '1px' }}>
                                                 Preostalo: {fmtMoney(remOwn, inv.currency || 'RSD')}
                                               </div>
                                             </div>
@@ -3723,13 +3723,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                     return (
                                       <div data-testid={`pre-books-${p.id}`} style={{ marginTop: '8px' }}>
                                         <div style={{ fontSize: '11px', color: DIALOG.amber, marginBottom: '4px' }}>{PRE_BOOKS_PICK_TEXT.groupTitle(booksStart)}</div>
-                                        {entry.error && <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '4px' }}>{entry.error}</div>}
+                                        {entry.error && <div style={{ fontSize: '11px', color: 'var(--text-2)', marginBottom: '4px' }}>{entry.error}</div>}
                                         <div style={{ maxHeight: '180px', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: '3px' }}>
                                           {shown.map(c => {
                                             const selected = !!row.override_pre_books && preBooksKey(row.override_pre_books) === preBooksKey(c)
                                             return (
                                               <div key={preBooksKey(c)} data-testid="pre-books-option"
-                                                style={{ padding: '7px 10px', borderRadius: '6px', border: selected ? '1.5px solid ' + DIALOG.amber : '1px solid rgba(255,255,255,0.08)', background: selected ? DIALOG.amberFill : 'rgba(255,255,255,0.03)', cursor: 'pointer' }}
+                                                style={{ padding: '7px 10px', borderRadius: '6px', border: selected ? '1.5px solid ' + DIALOG.amber : '1px solid var(--ink-a08)', background: selected ? DIALOG.amberFill : 'var(--ink-a03)', cursor: 'pointer' }}
                                                 onClick={e => {
                                                   e.stopPropagation()
                                                   updateRow(p.id, {
@@ -3741,14 +3741,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                                                   <div style={{ flex: 1, minWidth: 0 }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' as const }}>
-                                                      <span style={{ fontSize: '12px', fontWeight: '600', color: '#DCE9F6', fontFamily: 'monospace' }}>{c.documentNumber || 'bez broja'}</span>
+                                                      <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-1)', fontFamily: 'monospace' }}>{c.documentNumber || 'bez broja'}</span>
                                                       <span style={{ fontSize: '10px', color: DIALOG.amber, background: DIALOG.amberFill, padding: '1px 5px', borderRadius: '4px' }}>{PRE_BOOKS_PICK_TEXT.label(booksStart)}</span>
                                                     </div>
-                                                    <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '1px' }}>
+                                                    <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '1px' }}>
                                                       {c.issueDate ? srDate(c.issueDate) : '—'} · {PRE_BOOKS_PICK_TEXT.source(c)}
                                                     </div>
                                                   </div>
-                                                  <div style={{ fontSize: '11px', fontWeight: '600', color: '#DCE9F6', flexShrink: 0 }}>{fmtMoney(c.amount, c.currency)}</div>
+                                                  <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--text-1)', flexShrink: 0 }}>{fmtMoney(c.amount, c.currency)}</div>
                                                 </div>
                                                 {c.hasProposal && (
                                                   <div style={{ fontSize: '10px', color: DIALOG.amber, marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>
@@ -3761,7 +3761,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                     )
                                   })()}
                                   {(row.override_linked_invoice_ids?.length > 0) && invoicePickerOpen[p.id] && (
-                                    <button style={{ marginTop: '6px', fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 12px', border: '1px solid #00D47E', borderRadius: '6px', background: 'rgba(0,212,126,0.1)', color: '#00D47E', cursor: 'pointer', width: '100%' }}
+                                    <button style={{ marginTop: '6px', fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 12px', border: '1px solid var(--green)', borderRadius: '6px', background: 'var(--green-a10)', color: 'var(--green)', cursor: 'pointer', width: '100%' }}
                                       onClick={e => { e.stopPropagation(); setInvoicePickerOpen(prev => ({ ...prev, [p.id]: false })) }}>
                                       ✓ Potvrdi izbor ({countOf(row.override_linked_invoice_ids.length, 'faktura', 'fakture', 'faktura')})
                                     </button>
@@ -3799,7 +3799,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                       <label style={s.fxHead}>
                                         <input type="checkbox" checked={row.override_fx_book}
                                           onChange={e => updateRow(p.id, { override_fx_book: e.target.checked })}
-                                          style={{ accentColor: '#00D47E', cursor: 'pointer' }} />
+                                          style={{ accentColor: 'var(--green)', cursor: 'pointer' }} />
                                         <span>
                                           Proknjiži {fx.difference.kind === 'gain' ? 'pozitivnu' : 'negativnu'} kursnu razliku od{' '}
                                           <strong>{formatMoney(fx.amountOwn, fx.currency)}</strong>
@@ -3902,19 +3902,19 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                 <div style={{ flex: 1, position: 'relative' as const }}>
                                   <div style={{ position: 'relative' as const }}>
                                     <input
-                                      style={{ ...s.editInput, width: '100%', boxSizing: 'border-box' as const, border: `1px solid ${qfOpen === p.id ? '#00D47E' : 'rgba(0,212,126,0.3)'}`, background: 'rgba(0,212,126,0.05)', color: '#00D47E', fontSize: '12px', paddingRight: '28px' }}
+                                      style={{ ...s.editInput, width: '100%', boxSizing: 'border-box' as const, border: `1px solid ${qfOpen === p.id ? 'var(--green)' : 'var(--green-a30)'}`, background: 'var(--green-a05)', color: 'var(--green)', fontSize: '12px', paddingRight: '28px' }}
                                       value={qfSearch}
                                       onChange={e => setQfSearch(e.target.value)}
                                       onFocus={() => setQfOpen(p.id)}
                                       onBlur={() => setTimeout(() => setQfOpen(null), 150)}
                                       placeholder="⚡ Brza popuna — kliknite ili pretražite…"
                                     />
-                                    <span style={{ position: 'absolute' as const, right: '8px', top: '50%', transform: 'translateY(-50%)', fontSize: '10px', color: '#00D47E', pointerEvents: 'none' as const }}>
+                                    <span style={{ position: 'absolute' as const, right: '8px', top: '50%', transform: 'translateY(-50%)', fontSize: '10px', color: 'var(--green)', pointerEvents: 'none' as const }}>
                                       {qfOpen === p.id ? '▲' : '▼'}
                                     </span>
                                   </div>
                                   {qfOpen === p.id && (
-                                    <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: '#111F30', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '8px', zIndex: 400, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px rgba(0,0,0,0.5)' }}>
+                                    <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: 'var(--surface-2)', border: '1px solid var(--green-a30)', borderRadius: '8px', zIndex: 400, maxHeight: '220px', overflowY: 'auto' as const, marginTop: '2px', boxShadow: '0 8px 24px var(--shade-a50)' }}>
                                       {(() => {
                                         const filtered = quickFillScripts.filter(sc =>
                                           !qfSearch ||
@@ -3923,10 +3923,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                           sc.department.toLowerCase().includes(qfSearch.toLowerCase())
                                         )
                                         return filtered.length === 0
-                                          ? <div style={{ padding: '10px 12px', fontSize: '12px', color: '#7A9BB8' }}>Nema rezultata za „{qfSearch}“</div>
+                                          ? <div style={{ padding: '10px 12px', fontSize: '12px', color: 'var(--text-2)' }}>Nema rezultata za „{qfSearch}“</div>
                                           : filtered.map(sc => (
                                               <div key={sc.id}
-                                                style={{ padding: '9px 12px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)', display: 'flex', flexDirection: 'column' as const, gap: '2px' }}
+                                                style={{ padding: '9px 12px', cursor: 'pointer', borderBottom: '1px solid var(--ink-a05)', display: 'flex', flexDirection: 'column' as const, gap: '2px' }}
                                                 onMouseDown={e => {
                                                   e.preventDefault()
                                                   const matchCat = plCategories.find(c => c.name === sc.pl_category)
@@ -3944,8 +3944,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                                   })
                                                   setQfSearch(''); setQfOpen(null)
                                                 }}>
-                                                <span style={{ fontSize: '12px', fontWeight: '500', color: '#00D47E' }}>{sc.icon} {sc.name}</span>
-                                                <span style={{ fontSize: '10px', color: '#7A9BB8' }}>{sc.pl_category}{sc.department ? ` · ${sc.department}` : ''}</span>
+                                                <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--green)' }}>{sc.icon} {sc.name}</span>
+                                                <span style={{ fontSize: '10px', color: 'var(--text-2)' }}>{sc.pl_category}{sc.department ? ` · ${sc.department}` : ''}</span>
                                               </div>
                                             ))
                                       })()}
@@ -3953,12 +3953,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   )}
                                 </div>
                                 <button
-                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '6px', background: 'rgba(0,212,126,0.08)', color: '#00D47E', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid var(--green-a30)', borderRadius: '6px', background: 'var(--green-a08)', color: 'var(--green)', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
                                   onClick={e => { e.stopPropagation(); setQfEditing({ ...EMPTY_SCRIPT, id: `script_${Date.now()}` }); setQfDialogOpen(true) }}>
                                   + Novi
                                 </button>
                                 <button
-                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '6px', background: 'transparent', color: '#7A9BB8', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid var(--ink-a10)', borderRadius: '6px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
                                   onClick={e => { e.stopPropagation(); setQfEditing(null); setQfDialogOpen(true) }}>
                                   ✎ Izmeni
                                 </button>
@@ -4024,11 +4024,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                 ))}
                               </div>
                               {row.override_cf_type === 'recurring' && (
-                                <div style={{ marginTop: '10px', background: 'rgba(255,255,255,0.03)', borderRadius: '10px', padding: '12px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                                <div style={{ marginTop: '10px', background: 'var(--ink-a03)', borderRadius: '10px', padding: '12px', border: '1px solid var(--ink-a08)' }}>
                                   <div style={{ display: 'flex', gap: '6px', marginBottom: '10px' }}>
                                     {[{ id: 'monthly', label: '📆 Mesečno' }, { id: 'quarterly', label: '📊 Kvartalno' }, { id: 'yearly', label: '📅 Godišnje' }].map(f => (
                                       <div key={f.id}
-                                        style={{ flex: 1, padding: '7px', border: row.override_cf_frequency === f.id ? '2px solid #00D47E' : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', background: row.override_cf_frequency === f.id ? 'rgba(0,212,126,0.10)' : 'transparent', cursor: 'pointer', textAlign: 'center' as const, fontSize: '11px', fontWeight: row.override_cf_frequency === f.id ? '600' : '400', color: row.override_cf_frequency === f.id ? '#00D47E' : '#7A9BB8' }}
+                                        style={{ flex: 1, padding: '7px', border: row.override_cf_frequency === f.id ? '2px solid var(--green)' : '1px solid var(--ink-a10)', borderRadius: '8px', background: row.override_cf_frequency === f.id ? 'var(--green-a10)' : 'transparent', cursor: 'pointer', textAlign: 'center' as const, fontSize: '11px', fontWeight: row.override_cf_frequency === f.id ? '600' : '400', color: row.override_cf_frequency === f.id ? 'var(--green)' : 'var(--text-2)' }}
                                         onClick={() => updateRow(p.id, { override_cf_frequency: f.id })}>
                                         {f.label}
                                       </div>
@@ -4046,14 +4046,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                       />
                                       {!row.override_cf_next_month_est && (
                                         <button
-                                          style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '6px', background: 'transparent', color: '#00D47E', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                          style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 10px', border: '1px solid var(--green-a30)', borderRadius: '6px', background: 'transparent', color: 'var(--green)', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
                                           onClick={() => updateRow(p.id, { override_cf_next_month_est: String(p.debit || p.credit || '') })}>
                                           Preuzmi ovaj iznos
                                         </button>
                                       )}
                                     </div>
                                     {(p.debit || p.credit) && (
-                                      <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '2px' }}>
+                                      <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '2px' }}>
                                         Automatski: {row.override_cf_frequency === 'quarterly'
                                           ? fmtNum((p.debit || p.credit || 0) / 3)
                                           : row.override_cf_frequency === 'yearly'
@@ -4129,7 +4129,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   ))}
                                 </select>
                                 <button
-                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '6px 10px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '6px', background: 'transparent', color: '#00D47E', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
+                                  style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '6px 10px', border: '1px solid var(--green-a30)', borderRadius: '6px', background: 'transparent', color: 'var(--green)', cursor: 'pointer', whiteSpace: 'nowrap' as const }}
                                   onClick={() => setNewLineFor({
                                     rowId: p.id, date: formatDate(p.date),
                                     bank: row.override_partner_name || p.partner_name || '', currency: p.currency,
@@ -4213,14 +4213,14 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       {qfDialogOpen && (
         <div style={{ position: 'fixed', inset: 0, background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}
           onClick={() => setQfDialogOpen(false)}>
-          <div style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '14px', width: '680px', maxWidth: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column' as const, overflow: 'hidden' }}
+          <div style={{ background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '14px', width: '680px', maxWidth: '95vw', maxHeight: '85vh', display: 'flex', flexDirection: 'column' as const, overflow: 'hidden' }}
             onClick={e => e.stopPropagation()}>
             {/* Header */}
-            <div style={{ background: '#060E1A', padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-              <div style={{ color: '#DCE9F6', fontSize: '14px', fontWeight: '500' }}>
+            <div style={{ background: 'var(--page-bg)', padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--ink-a07)' }}>
+              <div style={{ color: 'var(--text-1)', fontSize: '14px', fontWeight: '500' }}>
                 {qfEditing && qfEditing.name === '' ? '➕ Novi šablon' : qfEditing ? `✎ Izmena: ${qfEditing.name}` : '⚡ Šabloni za brzu popunu'}
               </div>
-              <button style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)', fontSize: '20px', cursor: 'pointer' }} onClick={() => { setQfDialogOpen(false); setQfEditing(null) }}>×</button>
+              <button style={{ background: 'none', border: 'none', color: 'var(--ink-a40)', fontSize: '20px', cursor: 'pointer' }} onClick={() => { setQfDialogOpen(false); setQfEditing(null) }}>×</button>
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto' as const, padding: '16px 20px' }}>
@@ -4229,28 +4229,28 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                 <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '12px' }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '60px 1fr', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Ikona</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Ikona</div>
                       <input style={{ ...s.editInput, textAlign: 'center' as const, fontSize: '20px' }} value={qfEditing.icon} onChange={e => setQfEditing({ ...qfEditing, icon: e.target.value })} />
                     </div>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Naziv šablona *</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Naziv šablona *</div>
                       <input style={s.editInput} value={qfEditing.name} onChange={e => setQfEditing({ ...qfEditing, name: e.target.value })} placeholder="npr. Bankarska provizija — domaća" />
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Izaberite ikonicu</div>
+                    <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Izaberite ikonicu</div>
                     <IconPicker value={qfEditing.icon || '⚡'} onChange={icon => setQfEditing({ ...qfEditing, icon })} />
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>P&L kategorija</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>P&L kategorija</div>
                       <select style={s.editSelect} value={qfEditing.pl_category} onChange={e => setQfEditing({ ...qfEditing, pl_category: e.target.value, pl_subcategory: '' })}>
                         <option value="">Izaberite…</option>
                         {plCategories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
                       </select>
                     </div>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Potkategorija</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Potkategorija</div>
                       <select style={s.editSelect} value={qfEditing.pl_subcategory} onChange={e => setQfEditing({ ...qfEditing, pl_subcategory: e.target.value })}>
                         <option value="">Izaberite…</option>
                         {plSubcategories.filter(sub => { const cat = plCategories.find(c => c.name === qfEditing.pl_category); return cat && sub.category_id === cat.id }).map(sub => <option key={sub.id} value={sub.name}>{sub.name}</option>)}
@@ -4259,7 +4259,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Sektor</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Sektor</div>
                       <select style={s.editSelect} value={qfEditing.department} onChange={e => setQfEditing({ ...qfEditing, department: e.target.value })}>
                         <option value="">Izaberite…</option>
                         {departments.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}
@@ -4268,7 +4268,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Tip novčanog toka</div>
+                      <div style={{ fontSize: '10px', color: 'var(--ink-a35)', marginBottom: '4px', textTransform: 'uppercase' as const }}>Tip novčanog toka</div>
                       <select style={s.editSelect} value={qfEditing.cf_type} onChange={e => setQfEditing({ ...qfEditing, cf_type: e.target.value })}>
                         <option value="recurring">Ponavljajući</option>
                         <option value="one_time">Jednokratni</option>
@@ -4278,10 +4278,10 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                       </select>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-                    <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 16px', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', paddingTop: '8px', borderTop: '1px solid var(--ink-a07)' }}>
+                    <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 16px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}
                       onClick={() => setQfEditing(null)}>← Nazad</button>
-                    <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 16px', border: 'none', borderRadius: '8px', background: '#00D47E', color: '#060E1A', cursor: 'pointer', fontWeight: '600', opacity: !qfEditing.name.trim() ? 0.5 : 1 }}
+                    <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 16px', border: 'none', borderRadius: '8px', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', fontWeight: '600', opacity: !qfEditing.name.trim() ? 0.5 : 1 }}
                       disabled={!qfEditing.name.trim()}
                       onClick={async () => {
                         const exists = quickFillScripts.some(sc => sc.id === qfEditing.id)
@@ -4297,23 +4297,23 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                 /* Script list */
                 <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '6px' }}>
                   {quickFillScripts.map(sc => (
-                    <div key={sc.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '8px' }}>
+                    <div key={sc.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', background: 'var(--ink-a03)', border: '1px solid var(--ink-a07)', borderRadius: '8px' }}>
                       <span style={{ fontSize: '18px', width: '28px', textAlign: 'center' as const }}>{sc.icon}</span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{sc.name}</div>
-                        <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '2px' }}>
+                        <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{sc.name}</div>
+                        <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '2px' }}>
                           {sc.pl_category}{sc.pl_subcategory ? ` › ${sc.pl_subcategory}` : ''} · {sc.department}
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: '6px' }}>
-                        <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '6px', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}
+                        <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid var(--ink-a10)', borderRadius: '6px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}
                           onClick={() => setQfEditing(sc)}>✎ Izmeni</button>
-                        <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '6px', background: 'transparent', color: '#FF5B5A', cursor: 'pointer' }}
+                        <button style={{ fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid var(--red-a30)', borderRadius: '6px', background: 'transparent', color: 'var(--red)', cursor: 'pointer' }}
                           onClick={() => { if (window.confirm(`Obrisati „${sc.name}“?\n\nŠablon je zajednički, pa se briše za sve. Stavke koje su već razvrstane njime zadržavaju klasifikaciju.`)) removeScriptById(sc.id) }}>✕</button>
                       </div>
                     </div>
                   ))}
-                  <button style={{ marginTop: '8px', fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px', border: '1px dashed rgba(0,212,126,0.3)', borderRadius: '8px', background: 'transparent', color: '#00D47E', cursor: 'pointer', width: '100%' }}
+                  <button style={{ marginTop: '8px', fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px', border: '1px dashed var(--green-a30)', borderRadius: '8px', background: 'transparent', color: 'var(--green)', cursor: 'pointer', width: '100%' }}
                     onClick={() => setQfEditing({ ...EMPTY_SCRIPT, id: `script_${Date.now()}` })}>
                     + Dodaj šablon
                   </button>
@@ -4357,64 +4357,64 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 }
 
 const s: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
-  dialog: { background: '#0D1B2C', borderRadius: '16px', width: '920px', maxWidth: '96vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  header: { background: '#060E1A', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
+  dialog: { background: 'var(--surface)', borderRadius: '16px', width: '920px', maxWidth: '96vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+  header: { background: 'var(--page-bg)', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
   headerTitle: { color: DIALOG.text, fontSize: '15px', fontWeight: '500', marginBottom: '3px' },
-  headerSub: { color: 'rgba(255,255,255,0.45)', fontSize: '12px' },
-  closeBtn: { background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
-  body: { padding: '1.5rem', overflowY: 'auto', flex: 1, background: '#0D1B2C' },
-  footer: { padding: '1rem 1.5rem', borderTop: '1px solid rgba(255,255,255,0.07)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#060E1A' },
+  headerSub: { color: 'var(--ink-a45)', fontSize: '12px' },
+  closeBtn: { background: 'none', border: 'none', color: 'var(--ink-a50)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
+  body: { padding: '1.5rem', overflowY: 'auto', flex: 1, background: 'var(--surface)' },
+  footer: { padding: '1rem 1.5rem', borderTop: '1px solid var(--ink-a07)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--page-bg)' },
   section: { marginBottom: '1.5rem' },
-  sectionTitle: { fontSize: '10px', fontWeight: '600', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.06)' },
+  sectionTitle: { fontSize: '10px', fontWeight: '600', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid var(--ink-a06)' },
   row2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' },
   field: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
   lbl: { fontSize: '11px', fontWeight: '500', color: DIALOG.dim, textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
   req: { color: DIALOG.red },
-  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  dropZone: { border: '2px dashed rgba(255,255,255,0.12)', borderRadius: '12px', padding: '2.5rem', textAlign: 'center' as const, cursor: 'pointer', background: 'rgba(255,255,255,0.02)' },
-  infoBox: { background: 'rgba(0,212,126,0.08)', border: '1px solid rgba(0,212,126,0.25)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: '#00D47E', marginBottom: '12px' },
+  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  dropZone: { border: '2px dashed var(--ink-a12)', borderRadius: '12px', padding: '2.5rem', textAlign: 'center' as const, cursor: 'pointer', background: 'var(--ink-a02)' },
+  infoBox: { background: 'var(--green-a08)', border: '1px solid var(--green-a25)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: 'var(--green)', marginBottom: '12px' },
   errorMsg: { fontSize: '12px', color: DIALOG.red, marginTop: '8px' },
-  previewList: { border: '1px solid rgba(255,255,255,0.07)', borderRadius: '10px', overflow: 'hidden' },
-  previewRow: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.05)', background: '#111F30' },
+  previewList: { border: '1px solid var(--ink-a07)', borderRadius: '10px', overflow: 'hidden' },
+  previewRow: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 14px', borderBottom: '1px solid var(--ink-a05)', background: 'var(--surface-2)' },
   analyzingBox: { background: DIALOG.accentFill, border: '0.5px solid ' + DIALOG.accent, borderRadius: '10px', padding: '16px', textAlign: 'center' as const },
   progressBar: { width: '100%', height: '6px', background: DIALOG.border, borderRadius: '3px', overflow: 'hidden' },
   progressFill: { height: '100%', background: DIALOG.accent, borderRadius: '3px' },
-  reviewSummary: { display: 'flex', alignItems: 'center', gap: '24px', padding: '12px 16px', background: '#111F30', borderRadius: '10px', marginBottom: '12px', border: '1px solid rgba(255,255,255,0.07)' },
+  reviewSummary: { display: 'flex', alignItems: 'center', gap: '24px', padding: '12px 16px', background: 'var(--surface-2)', borderRadius: '10px', marginBottom: '12px', border: '1px solid var(--ink-a07)' },
   reviewStat: { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: '2px' },
   reviewList: { display: 'flex', flexDirection: 'column' as const, gap: '6px' },
-  reviewRow: { border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px', background: '#0D1B2C', overflow: 'visible' },
-  reviewRowAccepted: { border: '1.5px solid #00D47E', background: 'rgba(0,212,126,0.06)' },
+  reviewRow: { border: '1px solid var(--ink-a08)', borderRadius: '10px', background: 'var(--surface)', overflow: 'visible' },
+  reviewRowAccepted: { border: '1.5px solid var(--green)', background: 'var(--green-a06)' },
   reviewRowRejected: { opacity: 0.45 },
-  reviewRowPassthrough: { border: '1px solid rgba(245,166,35,0.4)', background: 'rgba(245,166,35,0.05)' },
-  reviewRowMain: { display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', cursor: 'pointer', background: '#111F30', borderRadius: '10px 10px 0 0' },
-  editPanel: { padding: '14px 16px', borderTop: '1px solid rgba(255,255,255,0.07)', background: '#0D1B2C' },
-  recognitionNote: { fontSize: '11px', color: '#00D47E', background: 'rgba(0,212,126,0.08)', border: '1px solid rgba(0,212,126,0.2)', borderRadius: '6px', padding: '6px 10px', marginBottom: '12px' },
-  editSectionTitle: { fontSize: '10px', fontWeight: '600', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginTop: '14px', marginBottom: '8px', paddingBottom: '4px', borderBottom: '1px solid rgba(255,255,255,0.06)' },
+  reviewRowPassthrough: { border: '1px solid var(--amber-a40)', background: 'var(--amber-a05)' },
+  reviewRowMain: { display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px', cursor: 'pointer', background: 'var(--surface-2)', borderRadius: '10px 10px 0 0' },
+  editPanel: { padding: '14px 16px', borderTop: '1px solid var(--ink-a07)', background: 'var(--surface)' },
+  recognitionNote: { fontSize: '11px', color: 'var(--green)', background: 'var(--green-a08)', border: '1px solid var(--green-a20)', borderRadius: '6px', padding: '6px 10px', marginBottom: '12px' },
+  editSectionTitle: { fontSize: '10px', fontWeight: '600', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginTop: '14px', marginBottom: '8px', paddingBottom: '4px', borderBottom: '1px solid var(--ink-a06)' },
   editGrid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' },
   editField: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
-  editLbl: { fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.35)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
-  editInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  editSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
+  editLbl: { fontSize: '10px', fontWeight: '500', color: 'var(--ink-a35)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
+  editInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  editSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
   fxBox: {
     marginTop: '8px', padding: '9px 12px', borderRadius: '8px',
-    border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.03)',
+    border: '1px solid var(--ink-a10)', background: 'var(--ink-a03)',
   },
   fxHead: {
     display: 'flex', alignItems: 'flex-start', gap: '8px',
-    fontSize: '12px', color: '#DCE9F6', lineHeight: 1.5, cursor: 'pointer',
+    fontSize: '12px', color: 'var(--text-1)', lineHeight: 1.5, cursor: 'pointer',
   },
-  fxNote: { fontSize: '10.5px', color: '#7A9BB8', lineHeight: 1.5, marginTop: '6px' },
+  fxNote: { fontSize: '10.5px', color: 'var(--text-2)', lineHeight: 1.5, marginTop: '6px' },
   allocGrid: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '8px', marginTop: '6px' },
-  allocBtn: { border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '8px 6px', background: 'rgba(255,255,255,0.03)', cursor: 'pointer', textAlign: 'center' as const },
-  allocBtnActive: { border: '2px solid #00D47E', background: 'rgba(0,212,126,0.10)' },
-  actionBtn: { width: '28px', height: '28px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.04)', cursor: 'pointer', fontSize: '12px', color: '#7A9BB8', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  actionBtnAccepted: { background: 'rgba(0,212,126,0.15)', border: '1.5px solid #00D47E', color: '#00D47E' },
-  actionBtnRejected: { background: 'rgba(255,91,90,0.12)', border: '1.5px solid #FF5B5A', color: '#FF5B5A' },
+  allocBtn: { border: '1px solid var(--ink-a08)', borderRadius: '8px', padding: '8px 6px', background: 'var(--ink-a03)', cursor: 'pointer', textAlign: 'center' as const },
+  allocBtnActive: { border: '2px solid var(--green)', background: 'var(--green-a10)' },
+  actionBtn: { width: '28px', height: '28px', borderRadius: '6px', border: '1px solid var(--ink-a08)', background: 'var(--ink-a04)', cursor: 'pointer', fontSize: '12px', color: 'var(--text-2)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  actionBtnAccepted: { background: 'var(--green-a15)', border: '1.5px solid var(--green)', color: 'var(--green)' },
+  actionBtnRejected: { background: 'var(--red-a12)', border: '1.5px solid var(--red)', color: 'var(--red)' },
   btnSmallGreen: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 12px', border: '0.5px solid ' + DIALOG.accent, borderRadius: '6px', background: 'transparent', color: DIALOG.accent, cursor: 'pointer' },
   btnSmallRed: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '5px 12px', border: '0.5px solid ' + DIALOG.red, borderRadius: '6px', background: 'transparent', color: DIALOG.red, cursor: 'pointer' },
-  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' },
-  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#00D47E', color: '#060E1A', cursor: 'pointer', fontWeight: '600' },
+  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--ink-a12)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' },
+  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: 'none', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', fontWeight: '600' },
 }
 
 // `SearchableSelect` paints its border with longhands so it can recolour just

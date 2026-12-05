@@ -19,6 +19,7 @@ import { countOf, plural } from '../utils/plural'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
 import { getBookRates, bookAmounts, type BookRates } from '../services/bookAmounts'
 import { useAuth } from '../contexts/AuthContext'
+import { withAlpha } from '../services/themeColor'
 import SefLinkChips from '../components/SefLinkChips'
 import { loadCreditSefLinks, linksByInstalment, type CreditSefLink } from '../services/sef/creditSefLinks'
 import {
@@ -94,45 +95,45 @@ function EditInstallmentDialog({ installment, currency, onClose, onSaved }: {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--shade-a70)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}
       onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '14px', width: '400px', padding: '24px', boxShadow: '0 20px 50px rgba(0,0,0,0.6)' }}>
-        <div style={{ fontSize: '10px', fontWeight: '600', color: '#4EA8FF', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Izmena rate</div>
-        <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: '18px', color: '#E8F1FB', marginBottom: '6px' }}>Rata br. {installment.installment_no}</div>
-        <div style={{ fontSize: '12px', color: '#7A9BB8', marginBottom: '20px' }}>Dospeva: {fmtDate(installment.due_date)}</div>
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '14px', width: '400px', padding: '24px', boxShadow: '0 20px 50px var(--shade-a60)' }}>
+        <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--blue)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Izmena rate</div>
+        <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: '18px', color: 'var(--text-strong)', marginBottom: '6px' }}>Rata br. {installment.installment_no}</div>
+        <div style={{ fontSize: '12px', color: 'var(--text-2)', marginBottom: '20px' }}>Dospeva: {fmtDate(installment.due_date)}</div>
 
         <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '14px', marginBottom: '20px' }}>
           <div>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>Glavnica ({currency})</div>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>Glavnica ({currency})</div>
             <input
               autoFocus
               type="number" step="0.01"
               value={principal}
               onChange={e => setPrincipal(e.target.value)}
               onKeyDown={e => { if (e.key === 'Escape') onClose() }}
-              style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '18px', padding: '10px 12px', border: '1.5px solid #4EA8FF', borderRadius: '8px', background: '#0A1525', color: '#4EA8FF', outline: 'none' }}
+              style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '18px', padding: '10px 12px', border: '1.5px solid var(--blue)', borderRadius: '8px', background: 'var(--surface-deep)', color: 'var(--blue)', outline: 'none' }}
             />
           </div>
           <div>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>Kamata ({currency})</div>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>Kamata ({currency})</div>
             <input
               type="number" step="0.01"
               value={interest}
               onChange={e => setInterest(e.target.value)}
               onKeyDown={e => { if (e.key === 'Escape') onClose() }}
-              style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '18px', padding: '10px 12px', border: '1.5px solid #F5A623', borderRadius: '8px', background: '#0A1525', color: '#F5A623', outline: 'none' }}
+              style={{ width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '18px', padding: '10px 12px', border: '1.5px solid var(--amber)', borderRadius: '8px', background: 'var(--surface-deep)', color: 'var(--amber)', outline: 'none' }}
             />
           </div>
         </div>
 
-        <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '12px 14px', marginBottom: '20px', fontSize: '12px', color: '#7A9BB8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ background: 'var(--ink-a03)', border: '1px solid var(--ink-a06)', borderRadius: '8px', padding: '12px 14px', marginBottom: '20px', fontSize: '12px', color: 'var(--text-2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>Novi anuitet</span>
-          <span style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '16px', fontWeight: '600', color: '#E8F1FB' }}>{fmtIn(newTotal, currency)}</span>
+          <span style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '16px', fontWeight: '600', color: 'var(--text-strong)' }}>{fmtIn(newTotal, currency)}</span>
         </div>
 
         <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-          <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}>Otkaži</button>
-          <button onClick={handleSave} disabled={saving} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#4EA8FF', color: '#060E1A', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
+          <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--ink-a08)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}>Otkaži</button>
+          <button onClick={handleSave} disabled={saving} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '8px 18px', borderRadius: '8px', border: 'none', background: 'var(--blue)', color: 'var(--on-accent)', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
             {saving ? 'Čuvanje…' : 'Sačuvaj'}
           </button>
         </div>
@@ -202,7 +203,7 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
   const filteredInst = filter === 'all' ? installments : installments.filter(i => i.status === filter)
 
   const isVariable = credit.rate_type === 'variable'
-  const accentColor = isVariable ? '#F5A623' : '#4EA8FF'
+  const accentColor = isVariable ? 'var(--amber)' : 'var(--blue)'
 
   return (
     <>
@@ -210,8 +211,8 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
       <div
         onClick={handleExpand}
         style={{
-          background: expanded ? '#101F32' : '#0D1B2C',
-          border: `1px solid ${expanded ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.06)'}`,
+          background: expanded ? 'var(--surface-3)' : 'var(--surface)',
+          border: `1px solid ${expanded ? 'var(--ink-a10)' : 'var(--ink-a06)'}`,
           borderLeft: `3px solid ${accentColor}`,
           borderRadius: expanded ? '12px 12px 0 0' : '12px',
           padding: '18px 20px',
@@ -228,22 +229,22 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
 
           {/* Name + bank */}
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: '14.5px', color: '#E8F1FB', fontWeight: 600, marginBottom: '3px' }}>
+            <div style={{ fontSize: '14.5px', color: 'var(--text-strong)', fontWeight: 600, marginBottom: '3px' }}>
               {credit.name}
             </div>
-            <div style={{ fontSize: '12px', color: '#7A9BB8' }}>
+            <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>
               {credit.bank}
-              <span style={{ marginLeft: '10px', fontSize: '10px', fontWeight: '600', padding: '1px 7px', borderRadius: '20px', background: isVariable ? 'rgba(245,166,35,0.12)' : 'rgba(78,168,255,0.12)', color: accentColor, letterSpacing: '0.02em' }}>
+              <span style={{ marginLeft: '10px', fontSize: '10px', fontWeight: '600', padding: '1px 7px', borderRadius: '20px', background: isVariable ? 'var(--amber-a12)' : 'var(--blue-a12)', color: accentColor, letterSpacing: '0.02em' }}>
                 {isVariable ? 'PROM' : 'FIKS'}
               </span>
-              <span style={{ marginLeft: '8px', color: 'rgba(255,255,255,0.30)' }}>·</span>
-              <span style={{ marginLeft: '8px', color: 'rgba(255,255,255,0.40)', fontSize: '12px' }}>{credit.rate_description}</span>
+              <span style={{ marginLeft: '8px', color: 'var(--text-3)' }}>·</span>
+              <span style={{ marginLeft: '8px', color: 'var(--ink-a40)', fontSize: '12px' }}>{credit.rate_description}</span>
             </div>
           </div>
 
           {/* Remaining principal */}
           <div style={{ textAlign: 'right', minWidth: '130px' }}>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Preostala glavnica</div>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Preostala glavnica</div>
             <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '16px', fontWeight: '500', color: accentColor }}>
               {fmtIn(outstandingPrincipal || credit.principal_amount, credit.currency)}
             </div>
@@ -251,40 +252,40 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
 
           {/* Outstanding total */}
           <div style={{ textAlign: 'right', minWidth: '130px' }}>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Ukupno preostalo</div>
-            <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '16px', fontWeight: '500', color: '#E8F1FB' }}>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Ukupno preostalo</div>
+            <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '16px', fontWeight: '500', color: 'var(--text-strong)' }}>
               {fmtIn(outstandingTotal, credit.currency)}
             </div>
           </div>
 
           {/* Next due */}
           <div style={{ textAlign: 'right', minWidth: '120px' }}>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Sledeća rata</div>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Sledeća rata</div>
             {nextDue ? (
               <div>
-                <div style={{ fontSize: '13px', color: isOverdue(nextDue.due_date) ? '#FF5B5A' : '#DCE9F6', fontWeight: isOverdue(nextDue.due_date) ? '600' : '400' }}>
+                <div style={{ fontSize: '13px', color: isOverdue(nextDue.due_date) ? 'var(--red)' : 'var(--text-1)', fontWeight: isOverdue(nextDue.due_date) ? '600' : '400' }}>
                   {fmtDate(nextDue.due_date)}
                 </div>
                 {nextDue.paid_amount && nextDue.paid_amount > 0 ? (
-                  <span style={{ fontSize: '10px', color: '#F5A623', background: 'rgba(245,166,35,0.12)', padding: '1px 6px', borderRadius: '20px', fontWeight: '600' }}>
+                  <span style={{ fontSize: '10px', color: 'var(--amber)', background: 'var(--amber-a12)', padding: '1px 6px', borderRadius: '20px', fontWeight: '600' }}>
                     Delimično — plaćeno {fmtMoney(nextDue.paid_amount, credit.currency)}
                   </span>
                 ) : isOverdue(nextDue.due_date) ? (
-                  <span style={{ fontSize: '10px', color: '#FF5B5A', background: 'rgba(255,91,90,0.12)', padding: '1px 6px', borderRadius: '20px', fontWeight: '600' }}>
+                  <span style={{ fontSize: '10px', color: 'var(--red)', background: 'var(--red-a12)', padding: '1px 6px', borderRadius: '20px', fontWeight: '600' }}>
                     kasni {countOf(Math.abs(daysUntil(nextDue.due_date)), 'dan', 'dana', 'dana')}
                   </span>
                 ) : null}
               </div>
             ) : (
-              <div style={{ fontSize: '12px', color: '#00D47E' }}>Plaćeno ✓</div>
+              <div style={{ fontSize: '12px', color: 'var(--green)' }}>Plaćeno ✓</div>
             )}
           </div>
 
           {/* Stats */}
           <div style={{ textAlign: 'right', minWidth: '80px' }}>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Rate</div>
-            <div style={{ fontSize: '12px', color: '#7A9BB8' }}>
-              <span style={{ color: '#00D47E', fontWeight: '600' }}>{paid.length}</span> / {installments.length > 0 ? installments.length : credit.total_installments}
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a28)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>Rate</div>
+            <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>
+              <span style={{ color: 'var(--green)', fontWeight: '600' }}>{paid.length}</span> / {installments.length > 0 ? installments.length : credit.total_installments}
             </div>
           </div>
         </div>
@@ -292,13 +293,13 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
 
       {/* Expanded installments */}
       {expanded && (
-        <div style={{ background: '#080F1A', border: '1px solid rgba(255,255,255,0.06)', borderTop: 'none', borderRadius: '0 0 12px 12px', marginBottom: '8px', overflow: 'hidden' }}>
+        <div style={{ background: 'var(--surface-sunk-2)', border: '1px solid var(--ink-a06)', borderTop: 'none', borderRadius: '0 0 12px 12px', marginBottom: '8px', overflow: 'hidden' }}>
           {/* Installments toolbar */}
-          <div style={{ padding: '12px 20px', borderBottom: '1px solid rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', gap: '10px', background: '#0A1525' }}>
-            <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.30)', marginRight: '4px' }}>Prikaži:</div>
+          <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--ink-a05)', display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--surface-deep)' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-3)', marginRight: '4px' }}>Prikaži:</div>
             {(['outstanding', 'paid', 'all'] as const).map(f => (
               <button key={f} onClick={e => { e.stopPropagation(); setFilter(f) }}
-                style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 12px', borderRadius: '20px', border: '1px solid', cursor: 'pointer', background: filter === f ? (f === 'outstanding' ? 'rgba(255,91,90,0.12)' : f === 'paid' ? 'rgba(0,212,126,0.12)' : 'rgba(255,255,255,0.08)') : 'transparent', color: filter === f ? (f === 'outstanding' ? '#FF5B5A' : f === 'paid' ? '#00D47E' : '#DCE9F6') : 'rgba(255,255,255,0.30)', borderColor: filter === f ? (f === 'outstanding' ? 'rgba(255,91,90,0.4)' : f === 'paid' ? 'rgba(0,212,126,0.4)' : 'rgba(255,255,255,0.15)') : 'transparent' }}>
+                style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 12px', borderRadius: '20px', border: '1px solid', cursor: 'pointer', background: filter === f ? (f === 'outstanding' ? 'var(--red-a12)' : f === 'paid' ? 'var(--green-bg)' : 'var(--ink-a08)') : 'transparent', color: filter === f ? (f === 'outstanding' ? 'var(--red)' : f === 'paid' ? 'var(--green)' : 'var(--text-1)') : 'var(--text-3)', borderColor: filter === f ? (f === 'outstanding' ? 'var(--red-a40)' : f === 'paid' ? 'var(--green-a40)' : 'var(--ink-line-a15)') : 'transparent' }}>
                 {f === 'outstanding' ? `Neplaćene (${outstanding.length})` : f === 'paid' ? `Plaćene (${paid.length})` : 'Sve'}
               </button>
             ))}
@@ -306,12 +307,12 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                 ✎ on an instalment moves one month's principal and interest;
                 this one is the loan — its rate, its annuity, its dates. */}
             <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.28)' }}>
+              <span style={{ fontSize: '11px', color: 'var(--ink-a28)' }}>
                 ✎ u redu menja samo jednu ratu
               </span>
               <button onClick={e => { e.stopPropagation(); onEdit() }}
                 title="Izmeni sam kredit — kamatnu stopu, anuitet, datume"
-                style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '600', padding: '4px 12px', borderRadius: '8px', border: '1px solid rgba(78,168,255,0.35)', background: 'rgba(78,168,255,0.10)', color: '#4EA8FF', cursor: 'pointer' }}>
+                style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '600', padding: '4px 12px', borderRadius: '8px', border: '1px solid var(--blue-a35)', background: 'var(--blue-a10)', color: 'var(--blue)', cursor: 'pointer' }}>
                 Izmeni kredit
               </button>
             </div>
@@ -319,7 +320,7 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
 
           {unpaidSaid && (
             <div role={unpaidSaid.ok ? 'status' : 'alert'}
-              style={{ padding: '8px 20px', fontSize: '12px', color: unpaidSaid.ok ? '#00D47E' : '#FF5B5A', background: unpaidSaid.ok ? 'rgba(0,212,126,0.06)' : 'rgba(255,91,90,0.08)', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+              style={{ padding: '8px 20px', fontSize: '12px', color: unpaidSaid.ok ? 'var(--green)' : 'var(--red)', background: unpaidSaid.ok ? 'var(--green-a06)' : 'var(--red-a08)', borderBottom: '1px solid var(--ink-a05)' }}>
               {unpaidSaid.text}
             </div>
           )}
@@ -329,9 +330,9 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
           {(
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr style={{ background: '#0A1525' }}>
+                <tr style={{ background: 'var(--surface-deep)' }}>
                   {['#', 'Datum dospeća', 'Glavnica', 'Kamata', 'Anuitet', 'Status', ''].map(h => (
-                    <th key={h} style={{ padding: '9px 16px', fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.25)', textTransform: 'uppercase', letterSpacing: '0.08em', textAlign: h === 'Glavnica' || h === 'Kamata' || h === 'Anuitet' ? 'right' : 'left', borderBottom: '1px solid rgba(255,255,255,0.06)', whiteSpace: 'nowrap' }}>
+                    <th key={h} style={{ padding: '9px 16px', fontSize: '10px', fontWeight: '600', color: 'var(--ink-a25)', textTransform: 'uppercase', letterSpacing: '0.08em', textAlign: h === 'Glavnica' || h === 'Kamata' || h === 'Anuitet' ? 'right' : 'left', borderBottom: '1px solid var(--ink-a06)', whiteSpace: 'nowrap' }}>
                       {h}
                     </th>
                   ))}
@@ -343,19 +344,19 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                   const linked = sefLinks?.get(inst.id) || []
                   return (
                     <React.Fragment key={inst.id}>
-                    <tr data-inst={inst.id} style={{ borderBottom: '0.5px solid rgba(255,255,255,0.03)', background: idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)' }}>
-                      <td style={{ padding: '9px 16px', fontSize: '12px', color: 'rgba(255,255,255,0.35)', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }}>{inst.installment_no}</td>
-                      <td style={{ padding: '9px 16px', fontSize: '12px', color: overdue ? '#FF5B5A' : '#DCE9F6', fontWeight: overdue ? '600' : '400' }}>
+                    <tr data-inst={inst.id} style={{ borderBottom: '0.5px solid var(--ink-a03)', background: idx % 2 === 0 ? 'transparent' : 'var(--ink-a01)' }}>
+                      <td style={{ padding: '9px 16px', fontSize: '12px', color: 'var(--ink-a35)', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }}>{inst.installment_no}</td>
+                      <td style={{ padding: '9px 16px', fontSize: '12px', color: overdue ? 'var(--red)' : 'var(--text-1)', fontWeight: overdue ? '600' : '400' }}>
                         {fmtDate(inst.due_date)}
-                        {overdue && <span style={{ marginLeft: '6px', fontSize: '10px', color: '#FF5B5A', background: 'rgba(255,91,90,0.12)', padding: '1px 5px', borderRadius: '10px' }}>u kašnjenju</span>}
+                        {overdue && <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--red)', background: 'var(--red-a12)', padding: '1px 5px', borderRadius: '10px' }}>u kašnjenju</span>}
                       </td>
-                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '12px', color: inst.principal_amount > 0 ? '#4EA8FF' : 'rgba(255,255,255,0.20)' }}>
+                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '12px', color: inst.principal_amount > 0 ? 'var(--blue)' : 'var(--ink-a20)' }}>
                         {inst.principal_amount > 0 ? fmtNum(inst.principal_amount) : '—'}
                       </td>
-                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '12px', color: '#F5A623' }}>
+                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '12px', color: 'var(--amber)' }}>
                         {fmtNum(inst.interest_amount)}
                       </td>
-                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '500', color: '#E8F1FB' }}>
+                      <td style={{ padding: '9px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '500', color: 'var(--text-strong)' }}>
                         {fmtNum(inst.total_amount)}
                       </td>
                       <td style={{ padding: '9px 16px' }}>
@@ -365,16 +366,16 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                           return (
                             <div>
                               <span style={{ fontSize: '10px', fontWeight: '600', padding: '2px 8px', borderRadius: '20px',
-                                background: inst.status === 'paid' ? 'rgba(0,212,126,0.12)' : isPartial ? 'rgba(245,166,35,0.12)' : overdue ? 'rgba(255,91,90,0.12)' : 'rgba(255,255,255,0.06)',
-                                color: inst.status === 'paid' ? '#00D47E' : isPartial ? '#F5A623' : overdue ? '#FF5B5A' : '#7A9BB8' }}>
+                                background: inst.status === 'paid' ? 'var(--green-bg)' : isPartial ? 'var(--amber-a12)' : overdue ? 'var(--red-a12)' : 'var(--ink-a06)',
+                                color: inst.status === 'paid' ? 'var(--green)' : isPartial ? 'var(--amber)' : overdue ? 'var(--red)' : 'var(--text-2)' }}>
                                 {inst.status === 'paid' ? 'Plaćeno' : isPartial ? 'Delimično' : overdue ? 'U kašnjenju' : 'Neplaćeno'}
                               </span>
                               {isPartial && (
                                 <div style={{ marginTop: '4px', width: '90px' }}>
-                                  <div style={{ height: '3px', background: 'rgba(255,255,255,0.08)', borderRadius: '2px', overflow: 'hidden' }}>
-                                    <div style={{ height: '100%', width: `${paidPct}%`, background: '#F5A623', borderRadius: '2px' }} />
+                                  <div style={{ height: '3px', background: 'var(--ink-a08)', borderRadius: '2px', overflow: 'hidden' }}>
+                                    <div style={{ height: '100%', width: `${paidPct}%`, background: 'var(--amber)', borderRadius: '2px' }} />
                                   </div>
-                                  <div style={{ fontSize: '9px', color: '#F5A623', marginTop: '2px', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }}>
+                                  <div style={{ fontSize: '9px', color: 'var(--amber)', marginTop: '2px', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }}>
                                     {fmtMoney(inst.paid_amount!, credit.currency)} / {fmtMoney(inst.total_amount, credit.currency)}
                                   </div>
                                 </div>
@@ -388,7 +389,7 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                         {inst.status === 'outstanding' && (
                           <button
                             onClick={e => { e.stopPropagation(); setEditingInst(inst) }}
-                            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(78,168,255,0.3)', background: 'rgba(78,168,255,0.06)', color: '#4EA8FF', cursor: 'pointer' }}>
+                            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 10px', borderRadius: '6px', border: '1px solid var(--blue-a30)', background: 'var(--blue-a06)', color: 'var(--blue)', cursor: 'pointer' }}>
                             ✎ Izmeni
                           </button>
                         )}
@@ -397,7 +398,7 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                             disabled={!!unpaying}
                             title="Rata postaje neplaćena; proknjiženi redovi glavnice i kamate ostaju u P&L-u"
                             onClick={e => { e.stopPropagation(); returnToUnpaid(inst) }}
-                            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(245,166,35,0.35)', background: 'rgba(245,166,35,0.06)', color: '#F5A623', cursor: unpaying ? 'default' : 'pointer', opacity: unpaying ? 0.5 : 1, whiteSpace: 'nowrap' }}>
+                            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 10px', borderRadius: '6px', border: '1px solid var(--amber-a35)', background: 'var(--amber-a06)', color: 'var(--amber)', cursor: unpaying ? 'default' : 'pointer', opacity: unpaying ? 0.5 : 1, whiteSpace: 'nowrap' }}>
                             {unpaying === inst.id ? 'Vraćam…' : 'Vrati na neplaćeno'}
                           </button>
                         )}
@@ -407,7 +408,7 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
                     {/* The bank's SEF interest invoices for this instalment,
                         linked from the SEF inbox. Nothing here is in P&L. */}
                     {linked.length > 0 && (
-                      <tr data-sef-links={inst.id} style={{ background: idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.01)' }}>
+                      <tr data-sef-links={inst.id} style={{ background: idx % 2 === 0 ? 'transparent' : 'var(--ink-a01)' }}>
                         <td />
                         <td colSpan={6} style={{ padding: '0 16px 9px' }}>
                           <SefLinkChips links={linked} />
@@ -420,17 +421,17 @@ export function CreditRow({ credit, installments, sefLinks, onRefresh, onEdit }:
               </tbody>
               {filteredInst.length > 0 && (
                 <tfoot>
-                  <tr style={{ background: '#060E1A', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                    <td colSpan={2} style={{ padding: '10px 16px', fontSize: '10px', fontWeight: '700', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  <tr style={{ background: 'var(--page-bg)', borderTop: '1px solid var(--ink-a08)' }}>
+                    <td colSpan={2} style={{ padding: '10px 16px', fontSize: '10px', fontWeight: '700', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                       Ukupno ({countOf(filteredInst.length, 'rata', 'rate', 'rata')}, {credit.currency})
                     </td>
-                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '600', color: '#4EA8FF' }}>
+                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '600', color: 'var(--blue)' }}>
                       {fmtNum(filteredInst.reduce((s, i) => s + i.principal_amount, 0))}
                     </td>
-                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '600', color: '#F5A623' }}>
+                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13px', fontWeight: '600', color: 'var(--amber)' }}>
                       {fmtNum(filteredInst.reduce((s, i) => s + i.interest_amount, 0))}
                     </td>
-                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '14px', fontWeight: '700', color: '#E8F1FB' }}>
+                    <td style={{ padding: '10px 16px', textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '14px', fontWeight: '700', color: 'var(--text-strong)' }}>
                       {fmtNum(filteredInst.reduce((s, i) => s + i.total_amount, 0))}
                     </td>
                     <td colSpan={2} />
@@ -816,27 +817,27 @@ export default function Credits() {
   // straight over it.
   return (
     <div className="app-surface"
-      style={{ padding: '28px 32px', fontFamily: "'Inter', system-ui, sans-serif", minHeight: '100%', color: '#DCE9F6' }}>
+      style={{ padding: '28px 32px', fontFamily: "'Inter', system-ui, sans-serif", minHeight: '100%', color: 'var(--text-1)' }}>
 
       {/* ── Header ── */}
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '28px', gap: '24px' }}>
         <div>
-          <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '28px', fontWeight: '400', color: '#E8F1FB', marginBottom: '5px', letterSpacing: '-0.01em' }}>
+          <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '28px', fontWeight: '400', color: 'var(--text-strong)', marginBottom: '5px', letterSpacing: '-0.01em' }}>
             Krediti
           </div>
-          <div style={{ fontSize: '13px', color: '#7A9BB8' }}>
+          <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>
             Anuitetni i revolving{defaultCompany ? ` · ${defaultCompany.name}` : ''}
           </div>
         </div>
         <button
           onClick={() => setShowNewDialog(true)}
-          style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '9px 18px', border: 'none', borderRadius: '9px', background: '#4EA8FF', color: '#060E1A', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '7px' }}>
+          style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '9px 18px', border: 'none', borderRadius: '9px', background: 'var(--blue)', color: 'var(--on-accent)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '7px' }}>
           + Novi kredit
         </button>
       </div>
 
       {movementsFailed && (
-        <div style={{ background: 'rgba(245,166,35,0.10)', border: '1px solid rgba(245,166,35,0.35)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#F5A623', marginBottom: '16px' }}>
+        <div style={{ background: 'var(--amber-a10)', border: '1px solid var(--amber-a35)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: 'var(--amber)', marginBottom: '16px' }}>
           Kretanja revolving linija nisu mogla da se pročitaju ({movementsFailed}). Njihovi iznosi ispod
           računaju se iz upisane glavnice svake linije i možda se ne slažu sa onim što je povučeno i vraćeno.
           Ako tabela kretanja još nije napravljena, primenite poslednju migraciju baze i ponovo učitajte stranicu;
@@ -845,29 +846,29 @@ export default function Credits() {
       )}
 
       {/* ── KPI strip ── */}
-      <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.22)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '10px' }}>
+      <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a22)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: '10px' }}>
         Pregled
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '10px', marginBottom: '28px' }}>
         {[
-          { label: 'Aktivni krediti', value: loading ? '—' : String(credits.filter(c => c.status === 'active').length), accent: '#4EA8FF', sub: `${filtered.length} ${plural(filtered.length, 'anuitetni', 'anuitetna', 'anuitetnih')} · ${revolving.length} revolving` },
-          { label: 'Preostala glavnica', value: loading ? '—' : fmtMoney(totalPrincipal, shown, 0), accent: '#4EA8FF', sub: unconvertedNote || `anuitetni + revolving, u ${shown} po današnjem kursu NBS` },
+          { label: 'Aktivni krediti', value: loading ? '—' : String(credits.filter(c => c.status === 'active').length), accent: 'var(--blue)', sub: `${filtered.length} ${plural(filtered.length, 'anuitetni', 'anuitetna', 'anuitetnih')} · ${revolving.length} revolving` },
+          { label: 'Preostala glavnica', value: loading ? '—' : fmtMoney(totalPrincipal, shown, 0), accent: 'var(--blue)', sub: unconvertedNote || `anuitetni + revolving, u ${shown} po današnjem kursu NBS` },
           {
             label: 'Ukupna obaveza',
             value: loading ? '—' : (rev.unpriced > 0 || unconverted.size > 0 ? '≥ ' : '') + fmtMoney(totalObligation, shown, 0),
-            accent: '#F5A623',
+            accent: 'var(--amber)',
             // Not while loading: the credits are in before the ledger is, and a
             // line is "not priced" only for as long as nothing has priced it.
             sub: !loading && rev.unpriced > 0
               ? `${countOf(rev.unpriced, 'revolving kredit', 'revolving kredita', 'revolving kredita')} još bez kamatne stope`
               : 'glavnica + kamata, obe vrste',
           },
-          { label: stats.overdueCount > 0 ? 'Rate u kašnjenju' : 'Sledeća rata', value: loading ? '—' : stats.overdueCount > 0 ? String(stats.overdueCount) : fmtDate(stats.nextDueDate), accent: stats.overdueCount > 0 ? '#FF5B5A' : '#00D47E', sub: stats.overdueCount > 0 ? 'zahtevaju pažnju' : 'datum dospeća' },
+          { label: stats.overdueCount > 0 ? 'Rate u kašnjenju' : 'Sledeća rata', value: loading ? '—' : stats.overdueCount > 0 ? String(stats.overdueCount) : fmtDate(stats.nextDueDate), accent: stats.overdueCount > 0 ? 'var(--red)' : 'var(--green)', sub: stats.overdueCount > 0 ? 'zahtevaju pažnju' : 'datum dospeća' },
         ].map(k => (
-          <div key={k.label} style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.06)', borderTop: `2.5px solid ${k.accent}`, borderRadius: '12px', padding: '18px 20px' }}>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.11em', marginBottom: '10px' }}>{k.label}</div>
+          <div key={k.label} style={{ background: 'var(--surface)', border: '1px solid var(--ink-a06)', borderTop: `2.5px solid ${k.accent}`, borderRadius: '12px', padding: '18px 20px' }}>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.11em', marginBottom: '10px' }}>{k.label}</div>
             <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '24px', fontWeight: '500', color: k.accent, letterSpacing: '-0.02em', lineHeight: 1 }}>{k.value}</div>
-            <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.25)', marginTop: '8px' }}>{k.sub}</div>
+            <div style={{ fontSize: '11px', color: 'var(--ink-a25)', marginTop: '8px' }}>{k.sub}</div>
           </div>
         ))}
       </div>
@@ -889,57 +890,57 @@ export default function Credits() {
       {/* ── Which half is on screen ── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '26px', marginBottom: '16px', flexWrap: 'wrap' }}>
         {([
-          ['annuity', 'Anuitetni', filtered.length, '#4EA8FF'],
-          ['revolving', 'Revolving', revolving.length, '#8B8BFF'],
+          ['annuity', 'Anuitetni', filtered.length, 'var(--blue)'],
+          ['revolving', 'Revolving', revolving.length, 'var(--periwinkle)'],
         ] as const).map(([k, label, count, colour]) => (
           <button key={k} onClick={() => setKindTab(k)}
             style={{
               fontFamily: "'Inter', sans-serif", fontSize: '12.5px', fontWeight: 600,
               padding: '7px 16px', borderRadius: '9px', cursor: 'pointer',
-              border: `1px solid ${kindTab === k ? colour : 'rgba(255,255,255,0.08)'}`,
-              background: kindTab === k ? `${colour}1F` : 'transparent',
-              color: kindTab === k ? colour : '#7A9BB8',
+              border: `1px solid ${kindTab === k ? colour : 'var(--ink-a08)'}`,
+              background: kindTab === k ? withAlpha(colour, '12.16%') : 'transparent',
+              color: kindTab === k ? colour : 'var(--text-2)',
             }}>
             {label}
             <span style={{ marginLeft: '8px', opacity: 0.7, fontWeight: 400 }}>{count}</span>
           </button>
         ))}
-        <div style={{ flex: 1, height: '0.5px', background: 'rgba(255,255,255,0.06)' }} />
-        <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.25)' }}>
+        <div style={{ flex: 1, height: '0.5px', background: 'var(--ink-a06)' }} />
+        <div style={{ fontSize: '11px', color: 'var(--ink-a25)' }}>
           Zbirovi iznad obuhvataju obe vrste, bez obzira na to koja je lista otvorena
         </div>
       </div>
 
       {/* ── Filter bar ── */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-        <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.22)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+        <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--ink-a22)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
           {kindTab === 'annuity' ? 'Anuitetni krediti' : 'Revolving krediti'}
         </div>
-        <div style={{ flex: 1, height: '0.5px', background: 'rgba(255,255,255,0.06)' }} />
+        <div style={{ flex: 1, height: '0.5px', background: 'var(--ink-a06)' }} />
         {(['active', 'all'] as const).map(f => (
           <button key={f} onClick={() => setStatusFilter(f)}
-            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 12px', borderRadius: '20px', border: '1px solid', cursor: 'pointer', background: statusFilter === f ? 'rgba(78,168,255,0.12)' : 'transparent', color: statusFilter === f ? '#4EA8FF' : 'rgba(255,255,255,0.30)', borderColor: statusFilter === f ? 'rgba(78,168,255,0.4)' : 'transparent' }}>
+            style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', fontWeight: '500', padding: '4px 12px', borderRadius: '20px', border: '1px solid', cursor: 'pointer', background: statusFilter === f ? 'var(--blue-a12)' : 'transparent', color: statusFilter === f ? 'var(--blue)' : 'var(--text-3)', borderColor: statusFilter === f ? 'var(--blue-a40)' : 'transparent' }}>
             {f === 'active' ? 'Aktivni' : 'Svi'}
           </button>
         ))}
       </div>
 
       {sefLinksFailed && (
-        <div style={{ fontSize: '12px', color: '#F5A623', background: 'rgba(245,166,35,0.08)', border: '1px solid rgba(245,166,35,0.3)', borderRadius: '8px', padding: '8px 12px', marginBottom: '12px' }}>
+        <div style={{ fontSize: '12px', color: 'var(--amber)', background: 'var(--amber-a08)', border: '1px solid var(--amber-a30)', borderRadius: '8px', padding: '8px 12px', marginBottom: '12px' }}>
           SEF fakture vezane za rate nisu mogle da se pročitaju: {sefLinksFailed}
         </div>
       )}
 
       {/* ── Credit list ── */}
       {loading ? (
-        <div style={{ minHeight: '300px', padding: '22px 20px', background: '#0D1B2C', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
+        <div style={{ minHeight: '300px', padding: '22px 20px', background: 'var(--surface)', borderRadius: '12px', border: '1px solid var(--ink-a06)' }}>
           <SkeletonRows rows={5} height={54} gap={14} widths={[100, 100, 100, 100, 100]} />
         </div>
       ) : kindTab === 'revolving' ? (
         revolving.length === 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '220px', color: '#7A9BB8', background: '#0D1B2C', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)', gap: '10px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '220px', color: 'var(--text-2)', background: 'var(--surface)', borderRadius: '12px', border: '1px solid var(--ink-a06)', gap: '10px' }}>
             <div style={{ fontSize: '28px', opacity: 0.3 }}>🔁</div>
-            <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6' }}>Nema revolving kredita</div>
+            <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)' }}>Nema revolving kredita</div>
             <div style={{ fontSize: '13px' }}>Dodajte ga preko „+ Novi kredit“ i izaberite Revolving</div>
           </div>
         ) : (
@@ -951,9 +952,9 @@ export default function Credits() {
             onEdit={c => setEditing(credits.find(x => x.id === c.id) || null)} />
         )
       ) : filtered.length === 0 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '300px', color: '#7A9BB8', background: '#0D1B2C', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)', gap: '10px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '300px', color: 'var(--text-2)', background: 'var(--surface)', borderRadius: '12px', border: '1px solid var(--ink-a06)', gap: '10px' }}>
           <div style={{ fontSize: '28px', opacity: 0.3 }}>🏦</div>
-          <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6' }}>Nema kredita</div>
+          <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)' }}>Nema kredita</div>
           <div style={{ fontSize: '13px' }}>Dodajte prvi kredit dugmetom „+ Novi kredit“</div>
         </div>
       ) : (

@@ -30,10 +30,10 @@ interface Props { companyId: string; canEdit: boolean }
 const FK_REFUSAL = new Set(['23001', '23503'])
 
 const currencyColor = (cur: string) => {
-  if (cur === 'RSD') return { bg: '#FAEEDA', color: '#633806' }
-  if (cur === 'USD') return { bg: '#E6F1FB', color: '#0C447C' }
-  if (cur === 'EUR') return { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' }
-  return { bg: '#FBEAF0', color: '#72243E' }
+  if (cur === 'RSD') return { bg: 'var(--chip-amber-bg)', color: 'var(--chip-amber-fg)' }
+  if (cur === 'USD') return { bg: 'var(--chip-blue-bg)', color: 'var(--chip-blue-fg)' }
+  if (cur === 'EUR') return { bg: 'var(--green-bg)', color: 'var(--green)' }
+  return { bg: 'var(--chip-pink-bg)', color: 'var(--chip-pink-fg)' }
 }
 
 async function reportWrite(label: string, q: any): Promise<boolean> {
@@ -45,10 +45,10 @@ async function reportWrite(label: string, q: any): Promise<boolean> {
 // Settings imports this panel and this panel imports Settings' styles, so
 // nothing of `s` may be read at module scope: under some import orders it is
 // not defined yet. `smallBtn` is built at render.
-const smallBtn = (): React.CSSProperties => ({ ...s.iconBtn, fontSize: '11px', padding: '3px 8px', border: '0.5px solid rgba(255,255,255,0.10)', borderRadius: '6px', color: '#DCE9F6', opacity: 1 })
-const noteText: React.CSSProperties = { fontSize: '11px', color: 'rgba(255,255,255,0.40)', marginTop: '4px' }
-const warnText: React.CSSProperties = { fontSize: '11px', color: '#F5A623', marginTop: '4px' }
-const errorText: React.CSSProperties = { fontSize: '11px', color: '#FF5B5A', marginTop: '4px' }
+const smallBtn = (): React.CSSProperties => ({ ...s.iconBtn, fontSize: '11px', padding: '3px 8px', border: '0.5px solid var(--ink-a10)', borderRadius: '6px', color: 'var(--text-1)', opacity: 1 })
+const noteText: React.CSSProperties = { fontSize: '11px', color: 'var(--ink-a40)', marginTop: '4px' }
+const warnText: React.CSSProperties = { fontSize: '11px', color: 'var(--amber)', marginTop: '4px' }
+const errorText: React.CSSProperties = { fontSize: '11px', color: 'var(--red)', marginTop: '4px' }
 
 export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
   const [accounts, setAccounts] = useState<CompanyAccount[]>([])
@@ -217,7 +217,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
       {loading
         ? <div style={{ padding: '16px' }}><SkeletonRows rows={3} height={14} gap={12} widths={[80, 60, 70]} /></div>
         : accounts.length === 0
-          ? <div style={{ padding: '20px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '13px' }}>Još nema tekućih računa. Dodajte prvi ispod.</div>
+          ? <div style={{ padding: '20px', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '13px' }}>Još nema tekućih računa. Dodajte prvi ispod.</div>
           : (
             <div style={{ padding: '8px 16px' }}>
               {accounts.map(bank => {
@@ -226,15 +226,15 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
                 const change = changes[bank.id]
                 return (
                   <div key={bank.id} role="group" aria-label={bank.account_number}
-                    style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '10px 0', borderBottom: '0.5px solid rgba(255,255,255,0.05)' }}>
+                    style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '10px 0', borderBottom: '0.5px solid var(--ink-a05)' }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{bank.bank_name}</span>
+                        <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{bank.bank_name}</span>
                         <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: cc.bg, color: cc.color }}>{bank.currency}</span>
-                        {bank.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>★ Glavni</span>}
+                        {bank.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'var(--green-bg)', color: 'var(--green)' }}>★ Glavni</span>}
                       </div>
-                      <div style={{ fontSize: '12px', color: '#7A9BB8', fontFamily: 'monospace' }}>{bank.account_number}</div>
-                      {(bank.swift || bank.iban) && <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.30)', marginTop: '2px' }}>{bank.swift && `SWIFT: ${bank.swift}`}{bank.swift && bank.iban && ' · '}{bank.iban && `IBAN: ${bank.iban}`}</div>}
+                      <div style={{ fontSize: '12px', color: 'var(--text-2)', fontFamily: 'monospace' }}>{bank.account_number}</div>
+                      {(bank.swift || bank.iban) && <div style={{ fontSize: '11px', color: 'var(--text-3)', marginTop: '2px' }}>{bank.swift && `SWIFT: ${bank.swift}`}{bank.swift && bank.iban && ' · '}{bank.iban && `IBAN: ${bank.iban}`}</div>}
 
                       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
                         <span style={s.formLabel}>Banka iz uvoza</span>
@@ -245,7 +245,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
                       </label>
                       {!bank.bank_id && <div style={warnText}>Nije povezan sa bankom iz uvoza — izvodi ne mogu da se vežu za ovaj račun.</div>}
 
-                      <div style={{ fontSize: '12px', color: '#DCE9F6', marginTop: '8px' }}>{openingLine(booksStart, bank)}</div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-1)', marginTop: '8px' }}>{openingLine(booksStart, bank)}</div>
                       {canEdit && change && <div style={noteText}>{openingChangeText(change)}</div>}
                       {canEdit && !editing && (
                         <button style={{ ...smallBtn(), marginTop: '6px' }} onClick={() => startEditing(bank)}>
@@ -258,7 +258,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
                             <input aria-label="Početno stanje" style={{ ...s.formInput, padding: '4px 8px', fontSize: '12px', width: '160px' }}
                               value={draft} onChange={e => { setDraft(e.target.value); setEditError('') }} placeholder="npr. 125000,50"
                               onKeyDown={e => { if (e.key === 'Enter') saveOpening(bank) }} autoFocus />
-                            <span style={{ fontSize: '12px', color: '#7A9BB8' }}>{bank.currency}</span>
+                            <span style={{ fontSize: '12px', color: 'var(--text-2)' }}>{bank.currency}</span>
                             <button style={{ ...s.saveBtn, padding: '4px 10px' }} disabled={savingOpening} onClick={() => saveOpening(bank)}>Sačuvaj</button>
                             <button style={smallBtn()} disabled={savingOpening} onClick={() => { setEditingId(null); setEditError('') }}>Otkaži</button>
                             {bank.opening_balance_set && <button style={s.deleteBtn} disabled={savingOpening} onClick={() => clearOpening(bank)}>Obriši početno stanje</button>}
@@ -269,7 +269,7 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
                     </div>
                     {canEdit && (
                       <div style={{ display: 'flex', gap: '6px' }}>
-                        {!bank.is_primary && <button style={{ ...s.iconBtn, fontSize: '11px', padding: '3px 8px', border: '0.5px solid rgba(255,255,255,0.10)', borderRadius: '6px' }} onClick={() => setPrimaryAccount(bank.id, bank.currency)}>Postavi kao glavni</button>}
+                        {!bank.is_primary && <button style={{ ...s.iconBtn, fontSize: '11px', padding: '3px 8px', border: '0.5px solid var(--ink-a10)', borderRadius: '6px' }} onClick={() => setPrimaryAccount(bank.id, bank.currency)}>Postavi kao glavni</button>}
                         <button style={s.iconBtn} onClick={() => deleteBankAccount(bank)}>Obriši</button>
                       </div>
                     )}
@@ -280,8 +280,8 @@ export default function CompanyAccountsPanel({ companyId, canEdit }: Props) {
           )
       }
       {canEdit && (
-        <div role="group" aria-label="Dodaj tekući račun" style={{ padding: '14px 16px', borderTop: '0.5px solid rgba(255,255,255,0.075)', background: '#111F30' }}>
-          <div style={{ fontSize: '11px', fontWeight: '500', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px' }}>Dodaj tekući račun</div>
+        <div role="group" aria-label="Dodaj tekući račun" style={{ padding: '14px 16px', borderTop: '0.5px solid var(--border)', background: 'var(--surface-2)' }}>
+          <div style={{ fontSize: '11px', fontWeight: '500', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px' }}>Dodaj tekući račun</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 80px', gap: '8px', marginBottom: '8px' }}>
             <label style={s.formField}><span style={s.formLabel}>Naziv banke</span><input style={s.formInput} value={newBankName} onChange={e => setNewBankName(e.target.value)} placeholder="npr. Raiffeisen Bank" /></label>
             <label style={s.formField}><span style={s.formLabel}>Broj računa</span><input style={s.formInput} value={newAccountNum} onChange={e => setNewAccountNum(e.target.value)} placeholder="npr. 265-1234567890-12" /></label>

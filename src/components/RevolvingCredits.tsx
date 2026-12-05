@@ -11,6 +11,7 @@ import {
   type RateReset, type ScheduleRequest,
 } from '../services/revolvingCredit'
 import SefLinkChips from './SefLinkChips'
+import { withAlpha } from '../services/themeColor'
 import type { CreditSefLink } from '../services/sef/creditSefLinks'
 
 /** A SEF interest invoice linked to one of a tranche's instalments. */
@@ -113,8 +114,8 @@ const daysUntil = (d: string) =>
 
 const inp: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', fontFamily: "'Inter', sans-serif",
-  fontSize: '13px', padding: '9px 12px', border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none',
+  fontSize: '13px', padding: '9px 12px', border: '1px solid var(--ink-a08)',
+  borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none',
 }
 
 /** Every credit's movements, by credit id. A credit with none has no key. */
@@ -255,14 +256,14 @@ export default function RevolvingCredits({ credits, movements, sefLinks, onRefre
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
         <div style={{ flex: 1 }} />
-        <div style={{ fontSize: '11px', color: '#7A9BB8' }}>
+        <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>
           {countOf(credits.length, 'tranša', 'tranše', 'tranši')} ·{' '}
           {totals.map((t, i) => (
             <React.Fragment key={t.currency}>
               {i > 0 && ' · '}
-              <strong style={{ color: '#DCE9F6' }}>{fmtInCompact(t.principal, t.currency)}</strong> preostala glavnica
+              <strong style={{ color: 'var(--text-1)' }}>{fmtInCompact(t.principal, t.currency)}</strong> preostala glavnica
               {t.interest === null
-                ? <span style={{ color: '#F5A623' }}> · kamata nije obračunata</span>
+                ? <span style={{ color: 'var(--amber)' }}> · kamata nije obračunata</span>
                 : <> · {fmtInCompact(t.interest, t.currency)} kamate do dospeća</>}
             </React.Fragment>
           ))}
@@ -391,15 +392,15 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
 
   return (
     <div style={{
-      background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.06)',
-      borderLeft: `2.5px solid ${soon ? '#F5A623' : '#8B8BFF'}`,
+      background: 'var(--surface)', border: '1px solid var(--ink-a06)',
+      borderLeft: `2.5px solid ${soon ? 'var(--amber)' : 'var(--periwinkle)'}`,
       borderRadius: '12px', marginBottom: '10px', overflow: 'hidden',
     }}>
       <div onClick={onToggle}
         style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 1fr 1fr auto', gap: '14px', alignItems: 'center', padding: '16px 20px', cursor: 'pointer' }}>
         <div>
-          <div style={{ fontSize: '14px', color: '#E8F1FB', fontWeight: 500 }}>{credit.name}</div>
-          <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '3px' }}>
+          <div style={{ fontSize: '14px', color: 'var(--text-strong)', fontWeight: 500 }}>{credit.name}</div>
+          <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '3px' }}>
             {credit.bank}
             {credit.disbursement_date && ` · povučeno ${fmtDate(credit.disbursement_date)}`}
           </div>
@@ -424,10 +425,10 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
           sub={days === null ? '' : days < 0 ? `kasni ${countOf(-days, 'dan', 'dana', 'dana')}` : `za ${countOf(days, 'dan', 'dana', 'dana')}`}
           warn={soon} />
 
-        <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{open ? '▼' : '▶'}</div>
+        <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>{open ? '▼' : '▶'}</div>
 
         {limit !== null && available !== null && (
-          <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '28px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+          <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '28px', paddingTop: '12px', borderTop: '1px solid var(--ink-a05)' }}>
             <Cell label="Limit" value={fmtIn(limit, credit.currency)} />
             <Cell label="Povučeno" value={fmtIn(drawn, credit.currency)} />
             <Cell label="Raspoloživo" value={fmtIn(available, credit.currency)} warn={available < 0} />
@@ -436,16 +437,16 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
       </div>
 
       {open && (
-        <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', padding: '16px 20px', background: '#0A1525' }}>
+        <div style={{ borderTop: '1px solid var(--ink-a06)', padding: '16px 20px', background: 'var(--surface-deep)' }}>
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
-            <button onClick={onPrice} style={btn('#4EA8FF')}>
+            <button onClick={onPrice} style={btn('var(--blue)')}>
               {rate === null ? 'Unesi referentnu stopu' : 'Unesi promenu kamatne stope'}
             </button>
-            <button onClick={onExtend} style={btn('#8B8BFF')}>Produži dospeće</button>
+            <button onClick={onExtend} style={btn('var(--periwinkle)')}>Produži dospeće</button>
             {/* The tranche itself: principal, margin, benchmark name, dates.
                 A reset prices a period; this corrects what the line IS. */}
             {onEdit && (
-              <button onClick={onEdit} style={btn('#7A9BB8')}
+              <button onClick={onEdit} style={btn('var(--text-2)')}
                 title="Ispravi sam kredit — glavnicu, maržu, referentnu stopu, datume">
                 Izmeni kredit
               </button>
@@ -454,24 +455,24 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
               title={schedule.length === 0
                 ? 'Kredit još nema kamatnu stopu, pa nema kamate za plan otplate'
                 : 'Upiši mesečne kamate i otplatu glavnice u plan otplate'}
-              style={{ ...btn('#00D47E'), opacity: busy || schedule.length === 0 ? 0.45 : 1 }}>
+              style={{ ...btn('var(--green)'), opacity: busy || schedule.length === 0 ? 0.45 : 1 }}>
               {busy ? 'Upisivanje…' : 'Napravi plan otplate'}
             </button>
-            {msg && <span style={{ fontSize: '11.5px', color: '#7A9BB8', alignSelf: 'center' }}>{msg}</span>}
+            {msg && <span style={{ fontSize: '11.5px', color: 'var(--text-2)', alignSelf: 'center' }}>{msg}</span>}
           </div>
 
-          <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.7, marginBottom: '14px' }}>
-            Samo kamata do <strong style={{ color: '#DCE9F6' }}>{credit.maturity_date ? fmtDate(credit.maturity_date) : 'dospeća'}</strong>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.7, marginBottom: '14px' }}>
+            Samo kamata do <strong style={{ color: 'var(--text-1)' }}>{credit.maturity_date ? fmtDate(credit.maturity_date) : 'dospeća'}</strong>
             {atMaturity === 0
               ? <>, kada ništa ne dospeva.</>
-              : <>, a zatim se <strong style={{ color: '#DCE9F6' }}>{fmtIn(atMaturity, credit.currency)}</strong> vraća jednokratno.</>}
+              : <>, a zatim se <strong style={{ color: 'var(--text-1)' }}>{fmtIn(atMaturity, credit.currency)}</strong> vraća jednokratno.</>}
             {' '}Duguje se od ovog meseca:{' '}
-            <strong style={{ color: '#DCE9F6' }}>{fmtIn(owed.principal, credit.currency)}</strong> glavnice
+            <strong style={{ color: 'var(--text-1)' }}>{fmtIn(owed.principal, credit.currency)}</strong> glavnice
             {owed.interest === null
-              ? <span style={{ color: '#F5A623' }}> i kamata koja još nije obračunata — unesite referentnu stopu da biste je videli</span>
-              : <> i <strong style={{ color: '#DCE9F6' }}>{fmtIn(owed.interest, credit.currency)}</strong> kamate za {countOf(schedule.length, 'mesec', 'meseca', 'meseci')}</>}
+              ? <span style={{ color: 'var(--amber)' }}> i kamata koja još nije obračunata — unesite referentnu stopu da biste je videli</span>
+              : <> i <strong style={{ color: 'var(--text-1)' }}>{fmtIn(owed.interest, credit.currency)}</strong> kamate za {countOf(schedule.length, 'mesec', 'meseca', 'meseci')}</>}
             {existing !== null && existing > 0 && (
-              <> · <span style={{ color: '#F5A623' }}>{countOf(existing, 'neplaćena rata', 'neplaćene rate', 'neplaćenih rata')} već {plural(existing, 'postoji', 'postoje', 'postoji')} u planu otplate — novi plan zamenjuje rate od ovog meseca nadalje</span></>
+              <> · <span style={{ color: 'var(--amber)' }}>{countOf(existing, 'neplaćena rata', 'neplaćene rate', 'neplaćenih rata')} već {plural(existing, 'postoji', 'postoje', 'postoji')} u planu otplate — novi plan zamenjuje rate od ovog meseca nadalje</span></>
             )}
           </div>
 
@@ -482,11 +483,11 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
               instalments from the SEF inbox. Nothing here is in P&L. */}
           {sefLinks.length > 0 && (
             <div style={{ marginBottom: '14px' }}>
-              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
                 SEF fakture kamate
               </div>
               {sefLinks.map(l => (
-                <div key={l.link.inboxId} style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.8 }}>
+                <div key={l.link.inboxId} style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.8 }}>
                   <span>{`#${l.installmentNo} · dospeva ${fmtDate(l.dueDate)}`}</span>
                   <SefLinkChips links={[l.link]} />
                 </div>
@@ -496,12 +497,12 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
 
           {history.length > 0 && (
             <div style={{ marginBottom: '6px' }}>
-              <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
                 Produžen {countOf(history.length, 'put', 'puta', 'puta')}
               </div>
               {history.map((h, i) => (
-                <div key={i} style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.8 }}>
-                  {fmtDate(h.extended_on)}: {fmtDate(h.previous_maturity)} → <strong style={{ color: '#DCE9F6' }}>{fmtDate(h.new_maturity)}</strong>
+                <div key={i} style={{ fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.8 }}>
+                  {fmtDate(h.extended_on)}: {fmtDate(h.previous_maturity)} → <strong style={{ color: 'var(--text-1)' }}>{fmtDate(h.new_maturity)}</strong>
                   {h.reason ? ` · ${h.reason}` : ''}
                 </div>
               ))}
@@ -542,26 +543,26 @@ function MovementList({ movements, currency, outstanding, onDate }: {
   }, [movements])
 
   const head: React.CSSProperties = {
-    padding: '7px 12px', fontSize: '10px', fontWeight: 600, color: 'rgba(255,255,255,0.25)',
-    textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.06)',
+    padding: '7px 12px', fontSize: '10px', fontWeight: 600, color: 'var(--ink-a25)',
+    textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid var(--ink-a06)',
     whiteSpace: 'nowrap',
   }
-  const cell: React.CSSProperties = { padding: '7px 12px', fontSize: '12px', color: '#DCE9F6' }
+  const cell: React.CSSProperties = { padding: '7px 12px', fontSize: '12px', color: 'var(--text-1)' }
   const money: React.CSSProperties = { ...cell, textAlign: 'right', fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums' }
 
   return (
     <div style={{ marginBottom: '14px' }}>
-      <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
+      <div style={{ fontSize: '10px', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '6px' }}>
         Povučeno i vraćeno
       </div>
       {rows.length === 0 ? (
-        <div style={{ fontSize: '11.5px', color: '#7A9BB8' }}>
+        <div style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>
           Na ovoj liniji nema upisanih kretanja.
         </div>
       ) : (
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
-            <tr style={{ background: '#0A1525' }}>
+            <tr style={{ background: 'var(--surface-deep)' }}>
               <th style={{ ...head, textAlign: 'left' }}>Datum</th>
               <th style={{ ...head, textAlign: 'left' }}>Kretanje</th>
               <th style={{ ...head, textAlign: 'right' }}>{`Iznos (${(currency || 'RSD').toUpperCase()})`}</th>
@@ -570,14 +571,14 @@ function MovementList({ movements, currency, outstanding, onDate }: {
           </thead>
           <tbody>
             {rows.map(({ m, balance }, i) => (
-              <tr key={m.id ?? i} style={{ borderBottom: '0.5px solid rgba(255,255,255,0.03)' }}>
+              <tr key={m.id ?? i} style={{ borderBottom: '0.5px solid var(--ink-a03)' }}>
                 <td style={cell}>
                   {fmtDate(m.moved_on)}
                   {m.moved_on > onDate && (
-                    <span style={{ marginLeft: '6px', fontSize: '10px', color: '#F5A623' }}>posle današnjeg dana — još se ne računa</span>
+                    <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--amber)' }}>posle današnjeg dana — još se ne računa</span>
                   )}
                 </td>
-                <td style={{ ...cell, color: m.kind === 'draw' ? '#4EA8FF' : '#00D47E' }}>
+                <td style={{ ...cell, color: m.kind === 'draw' ? 'var(--blue)' : 'var(--green)' }}>
                   {m.kind === 'draw' ? 'Povlačenje' : 'Povraćaj glavnice'}
                 </td>
                 <td style={money}>{fmtIn(Number(m.amount), currency)}</td>
@@ -586,7 +587,7 @@ function MovementList({ movements, currency, outstanding, onDate }: {
             ))}
           </tbody>
           <tfoot>
-            <tr style={{ background: '#0A1525' }}>
+            <tr style={{ background: 'var(--surface-deep)' }}>
               <td style={{ ...cell, fontWeight: 600 }} colSpan={3}>Preostala glavnica danas</td>
               <td style={{ ...money, fontWeight: 600 }}>{fmtIn(outstanding, currency)}</td>
             </tr>
@@ -601,16 +602,16 @@ const Cell = ({ label, value, sub, warn }: {
   label: string; value: string; sub?: string; warn?: boolean
 }) => (
   <div>
-    <div style={{ fontSize: '9.5px', color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '4px' }}>{label}</div>
-    <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13.5px', color: warn ? '#F5A623' : '#DCE9F6' }}>{value}</div>
-    {sub && <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.25)', marginTop: '2px' }}>{sub}</div>}
+    <div style={{ fontSize: '9.5px', color: 'var(--ink-a28)', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '4px' }}>{label}</div>
+    <div style={{ fontFamily: "'Inter',sans-serif", fontVariantNumeric: 'tabular-nums', fontSize: '13.5px', color: warn ? 'var(--amber)' : 'var(--text-1)' }}>{value}</div>
+    {sub && <div style={{ fontSize: '10px', color: 'var(--ink-a25)', marginTop: '2px' }}>{sub}</div>}
   </div>
 )
 
 const btn = (colour: string): React.CSSProperties => ({
   fontFamily: "'Inter', sans-serif", fontSize: '12px', fontWeight: 600,
-  padding: '7px 14px', borderRadius: '8px', border: `1px solid ${colour}44`,
-  background: `${colour}1A`, color: colour, cursor: 'pointer',
+  padding: '7px 14px', borderRadius: '8px', border: `1px solid ${withAlpha(colour, '26.67%')}`,
+  background: withAlpha(colour, '10.2%'), color: colour, cursor: 'pointer',
 })
 
 // ── Rolling the maturity ────────────────────────────────────────────────────
@@ -655,7 +656,7 @@ function ExtendDialog({ credit, onClose, onSaved }: {
     <Dialog kicker="Revolving" title="Produženje dospeća" onClose={onClose}>
       {error && <Problem>{error}</Problem>}
       <Field label="Trenutno dospeće">
-        <div style={{ ...inp, background: 'transparent', color: '#7A9BB8' }}>
+        <div style={{ ...inp, background: 'transparent', color: 'var(--text-2)' }}>
           {fmtDate(credit.maturity_date)}
         </div>
       </Field>
@@ -665,7 +666,7 @@ function ExtendDialog({ credit, onClose, onSaved }: {
       <Field label="Razlog">
         <input style={inp} placeholder="npr. produžen za još godinu dana" value={reason} onChange={e => setReason(e.target.value)} />
       </Field>
-      <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.6, marginBottom: '16px' }}>
+      <div style={{ fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.6, marginBottom: '16px' }}>
         Produženje se beleži, a ne samo primenjuje, pa se uvek vidi koliko je puta
         ovaj kredit produžen. Posle toga ponovo napravite plan otplate da bi kamata
         bila obračunata do novog datuma.
@@ -733,9 +734,9 @@ function RateDialog({ credit, onClose, onSaved }: {
             style={{
               flex: 1, cursor: 'pointer', borderRadius: '9px', padding: '8px 12px',
               fontFamily: "'Inter', sans-serif", fontSize: '12px', fontWeight: 600,
-              border: `1px solid ${mode === m ? '#4EA8FF' : 'rgba(255,255,255,0.08)'}`,
-              background: mode === m ? 'rgba(78,168,255,0.12)' : 'transparent',
-              color: mode === m ? '#4EA8FF' : '#7A9BB8',
+              border: `1px solid ${mode === m ? 'var(--blue)' : 'var(--ink-a08)'}`,
+              background: mode === m ? 'var(--blue-a12)' : 'transparent',
+              color: mode === m ? 'var(--blue)' : 'var(--text-2)',
             }}>
             {label}
           </button>
@@ -753,18 +754,18 @@ function RateDialog({ credit, onClose, onSaved }: {
       <Field label="Napomena">
         <input style={inp} placeholder="npr. promena za 4. kvartal" value={note} onChange={e => setNote(e.target.value)} />
       </Field>
-      <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.6, marginBottom: '16px' }}>
-        Marža <strong style={{ color: '#DCE9F6' }}>{margin ?? '—'}%</strong>
+      <div style={{ fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.6, marginBottom: '16px' }}>
+        Marža <strong style={{ color: 'var(--text-1)' }}>{margin ?? '—'}%</strong>
         {benchmark !== null && (
-          <> · referentna stopa <strong style={{ color: '#DCE9F6' }}>{benchmark.toFixed(2)}%</strong></>
+          <> · referentna stopa <strong style={{ color: 'var(--text-1)' }}>{benchmark.toFixed(2)}%</strong></>
         )}
-        {allIn !== null && <> · ukupno <strong style={{ color: '#DCE9F6' }}>{allIn.toFixed(2)}%</strong></>}.
+        {allIn !== null && <> · ukupno <strong style={{ color: 'var(--text-1)' }}>{allIn.toFixed(2)}%</strong></>}.
         {mode === 'allin' && (
           <> {' '}Čuva se referentna stopa — to je deo koji se menja, a promena koja bi
           čuvala ukupnu stopu bila bi pogrešna čim se marža ispravi.</>
         )}
         {margin == null && (
-          <span style={{ color: '#F5A623' }}> {' '}Za ovaj kredit još nije uneta marža —
+          <span style={{ color: 'var(--amber)' }}> {' '}Za ovaj kredit još nije uneta marža —
           unesite je preko „Izmeni kredit“, inače ukupna stopa ne može da se razdvoji.</span>
         )}
         {' '}Promene se samo dodaju, nikad ne menjaju: mesec koji je već obračunat zadržava
@@ -819,16 +820,16 @@ export function whyNotPriceable(
 const Dialog = ({ kicker, title, onClose, children }: {
   kicker: string; title: string; onClose: () => void; children: React.ReactNode
 }) => (
-  <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}
+  <div style={{ position: 'fixed', inset: 0, background: 'var(--shade-a70)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}
     onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-    <div style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '16px', width: '460px', maxWidth: '95vw', boxShadow: '0 24px 60px rgba(0,0,0,0.7)' }}>
-      <div style={{ background: '#0A1525', padding: '18px 22px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '16px', width: '460px', maxWidth: '95vw', boxShadow: '0 24px 60px var(--shade-a70)' }}>
+      <div style={{ background: 'var(--surface-deep)', padding: '18px 22px', borderBottom: '1px solid var(--ink-a06)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ fontSize: '10px', fontWeight: 600, color: '#8B8BFF', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '4px' }}>{kicker}</div>
-          <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: '#E8F1FB' }}>{title}</div>
+          <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--periwinkle)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '4px' }}>{kicker}</div>
+          <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: 'var(--text-strong)' }}>{title}</div>
         </div>
         <button onClick={onClose} aria-label="Zatvori"
-          style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: '#7A9BB8', width: '30px', height: '30px', borderRadius: '8px', cursor: 'pointer', fontSize: '18px' }}>×</button>
+          style={{ background: 'var(--ink-a05)', border: '1px solid var(--ink-a08)', color: 'var(--text-2)', width: '30px', height: '30px', borderRadius: '8px', cursor: 'pointer', fontSize: '18px' }}>×</button>
       </div>
       <div style={{ padding: '22px' }}>{children}</div>
     </div>
@@ -837,13 +838,13 @@ const Dialog = ({ kicker, title, onClose, children }: {
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div style={{ marginBottom: '16px' }}>
-    <div style={{ fontSize: '10px', fontWeight: 600, color: 'rgba(255,255,255,0.30)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '6px' }}>{label}</div>
+    <div style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-3)', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '6px' }}>{label}</div>
     {children}
   </div>
 )
 
 const Problem = ({ children }: { children: React.ReactNode }) => (
-  <div style={{ background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#FF5B5A', marginBottom: '16px' }}>
+  <div style={{ background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: 'var(--red)', marginBottom: '16px' }}>
     {children}
   </div>
 )
@@ -852,9 +853,9 @@ const Actions = ({ onClose, onSave, saving, label }: {
   onClose: () => void; onSave: () => void; saving: boolean; label: string
 }) => (
   <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-    <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}>Otkaži</button>
+    <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--ink-a08)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}>Otkaži</button>
     <button onClick={onSave} disabled={saving}
-      style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: 600, padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#8B8BFF', color: '#060E1A', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
+      style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: 600, padding: '8px 18px', borderRadius: '8px', border: 'none', background: 'var(--periwinkle)', color: 'var(--on-accent)', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
       {saving ? 'Čuvanje…' : label}
     </button>
   </div>

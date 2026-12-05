@@ -14,9 +14,9 @@ import { countOf } from '../utils/plural'
 interface Props { onClose: () => void; onPaired: () => void }
 
 const CONF_STYLE: Record<string, { bg: string; color: string; label: string }> = {
-  high:   { bg: 'rgba(0,212,126,0.13)',  color: '#00D47E', label: 'visoka' },
-  medium: { bg: 'rgba(245,166,35,0.13)', color: '#F5A623', label: 'srednja' },
-  low:    { bg: 'rgba(122,155,184,0.13)', color: '#7A9BB8', label: 'niska' },
+  high:   { bg: 'var(--green-a13)',  color: 'var(--green)', label: 'visoka' },
+  medium: { bg: 'var(--amber-bg)', color: 'var(--amber)', label: 'srednja' },
+  low:    { bg: 'var(--text-2-a13)', color: 'var(--text-2)', label: 'niska' },
 }
 
 // Rows print in the viewer's display currency. The gap between two legs is
@@ -135,9 +135,9 @@ export default function AutoMatchPanel({ onClose, onPaired }: Props) {
         <div style={s.statRow}>
           <Stat label="neupareno" value={rows.length} />
           <Stat label="predlozi" value={stats.total} />
-          <Stat label="visoka" value={stats.high} color="#00D47E" />
-          <Stat label="srednja" value={stats.medium} color="#F5A623" />
-          <Stat label="niska" value={stats.low} color="#7A9BB8" />
+          <Stat label="visoka" value={stats.high} color="var(--green)" />
+          <Stat label="srednja" value={stats.medium} color="var(--amber)" />
+          <Stat label="niska" value={stats.low} color="var(--text-2)" />
         </div>
 
         {error && <div style={s.error}>{error}</div>}
@@ -160,7 +160,7 @@ export default function AutoMatchPanel({ onClose, onPaired }: Props) {
               const isSel = selected.has(p.inRow.id)
               return (
                 <div key={p.inRow.id + p.outRow.id}
-                  style={{ ...s.card, borderColor: isSel ? 'rgba(0,212,126,0.45)' : 'rgba(255,255,255,0.09)' }}
+                  style={{ ...s.card, borderColor: isSel ? 'var(--green-a45)' : 'var(--ink-a09)' }}
                   onClick={() => toggle(p.inRow.id)}>
                   <input type="checkbox" checked={isSel} onChange={() => toggle(p.inRow.id)}
                     onClick={e => e.stopPropagation()} style={{ marginTop: '3px' }} />
@@ -208,7 +208,7 @@ function Side({ dir, row }: { dir: string; row: PassthroughRow }) {
   return (
     <div style={{ flex: 1, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <span style={{ ...s.dirTag, background: dir === 'IN' ? 'rgba(0,212,126,0.15)' : 'rgba(255,91,90,0.15)', color: dir === 'IN' ? '#00D47E' : '#FF5B5A' }}>{dir === 'IN' ? 'UPLATA' : 'ISPLATA'}</span>
+        <span style={{ ...s.dirTag, background: dir === 'IN' ? 'var(--green-a15)' : 'var(--red-a15)', color: dir === 'IN' ? 'var(--green)' : 'var(--red)' }}>{dir === 'IN' ? 'UPLATA' : 'ISPLATA'}</span>
         <span style={s.amount}>{book === null ? '—' : format(Math.abs(book))}</span>
       </div>
       <div style={s.meta}>
@@ -221,40 +221,40 @@ function Side({ dir, row }: { dir: string; row: PassthroughRow }) {
 function Stat({ label, value, color }: { label: string; value: number; color?: string }) {
   return (
     <div style={s.stat}>
-      <div style={{ ...s.statVal, color: color || '#DCE9F6' }}>{value}</div>
+      <div style={{ ...s.statVal, color: color || 'var(--text-1)' }}>{value}</div>
       <div style={s.statLabel}>{label}</div>
     </div>
   )
 }
 
 const s: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z, padding: '24px' },
-  modal: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '14px', width: 'min(940px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px rgba(0,0,0,0.55)' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 14px', borderBottom: '1px solid rgba(255,255,255,0.07)' },
-  title: { fontSize: '16px', fontWeight: 600, color: '#DCE9F6' },
-  sub: { fontSize: '11.5px', color: '#7A9BB8', marginTop: '4px', maxWidth: '620px', lineHeight: 1.5 },
-  close: { background: 'none', border: 'none', color: '#7A9BB8', fontSize: '22px', cursor: 'pointer', lineHeight: 1 },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z, padding: '24px' },
+  modal: { background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '14px', width: 'min(940px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px var(--shade-a55)' },
+  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 14px', borderBottom: '1px solid var(--ink-a07)' },
+  title: { fontSize: '16px', fontWeight: 600, color: 'var(--text-1)' },
+  sub: { fontSize: '11.5px', color: 'var(--text-2)', marginTop: '4px', maxWidth: '620px', lineHeight: 1.5 },
+  close: { background: 'none', border: 'none', color: 'var(--text-2)', fontSize: '22px', cursor: 'pointer', lineHeight: 1 },
   controls: { display: 'flex', gap: '9px', padding: '14px 22px 0' },
-  select: { background: '#111F30', color: '#DCE9F6', border: '1px solid rgba(255,255,255,0.14)', borderRadius: '8px', padding: '7px 11px', fontSize: '12.5px', fontFamily: "'Inter', system-ui, sans-serif" },
+  select: { background: 'var(--surface-2)', color: 'var(--text-1)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '7px 11px', fontSize: '12.5px', fontFamily: "'Inter', system-ui, sans-serif" },
   statRow: { display: 'flex', gap: '20px', padding: '14px 22px 4px' },
   stat: { display: 'flex', flexDirection: 'column' },
   statVal: { fontSize: '19px', fontWeight: 600 },
-  statLabel: { fontSize: '10px', color: '#7A9BB8', letterSpacing: '0.05em', textTransform: 'uppercase' },
+  statLabel: { fontSize: '10px', color: 'var(--text-2)', letterSpacing: '0.05em', textTransform: 'uppercase' },
   list: { flex: 1, overflowY: 'auto', padding: '10px 22px', display: 'flex', flexDirection: 'column', gap: '7px', minHeight: '180px' },
-  card: { display: 'flex', gap: '11px', alignItems: 'flex-start', padding: '11px 13px', borderRadius: '10px', border: '1px solid', background: '#111F30', cursor: 'pointer' },
+  card: { display: 'flex', gap: '11px', alignItems: 'flex-start', padding: '11px 13px', borderRadius: '10px', border: '1px solid', background: 'var(--surface-2)', cursor: 'pointer' },
   pairRow: { display: 'flex', alignItems: 'center', gap: '12px' },
-  arrow: { color: '#7A9BB8', fontSize: '15px', flexShrink: 0 },
+  arrow: { color: 'var(--text-2)', fontSize: '15px', flexShrink: 0 },
   dirTag: { fontSize: '9.5px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', letterSpacing: '0.05em' },
-  amount: { fontSize: '13px', fontWeight: 600, color: '#DCE9F6', fontFamily: "'DM Mono', monospace" },
-  meta: { fontSize: '11px', color: '#7A9BB8', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  reasons: { fontSize: '10.5px', color: '#5DCAA5', marginTop: '6px' },
+  amount: { fontSize: '13px', fontWeight: 600, color: 'var(--text-1)', fontFamily: "'DM Mono', monospace" },
+  meta: { fontSize: '11px', color: 'var(--text-2)', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  reasons: { fontSize: '10.5px', color: 'var(--mint)', marginTop: '6px' },
   badge: { fontSize: '10px', fontWeight: 600, padding: '3px 8px', borderRadius: '5px' },
-  score: { fontSize: '10px', color: '#7A9BB8', marginTop: '4px' },
-  diff: { fontSize: '10px', color: '#F5A623', marginTop: '2px' },
-  footer: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.07)' },
-  ghost: { background: 'transparent', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.14)', borderRadius: '8px', padding: '8px 15px', fontSize: '12.5px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
-  primary: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
-  muted: { fontSize: '12px', color: '#7A9BB8' },
-  error: { margin: '12px 22px 0', fontSize: '12px', color: '#FF5B5A', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.28)', borderRadius: '8px', padding: '9px 12px' },
-  success: { margin: '12px 22px 0', fontSize: '12px', color: '#00D47E', background: 'rgba(0,212,126,0.10)', border: '1px solid rgba(0,212,126,0.28)', borderRadius: '8px', padding: '9px 12px' },
+  score: { fontSize: '10px', color: 'var(--text-2)', marginTop: '4px' },
+  diff: { fontSize: '10px', color: 'var(--amber)', marginTop: '2px' },
+  footer: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 22px', borderTop: '1px solid var(--ink-a07)' },
+  ghost: { background: 'transparent', color: 'var(--text-2)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '8px 15px', fontSize: '12.5px', cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
+  primary: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', fontFamily: "'Inter', system-ui, sans-serif" },
+  muted: { fontSize: '12px', color: 'var(--text-2)' },
+  error: { margin: '12px 22px 0', fontSize: '12px', color: 'var(--red)', background: 'var(--red-a10)', border: '1px solid var(--red-a28)', borderRadius: '8px', padding: '9px 12px' },
+  success: { margin: '12px 22px 0', fontSize: '12px', color: 'var(--green)', background: 'var(--green-a10)', border: '1px solid var(--green-a28)', borderRadius: '8px', padding: '9px 12px' },
 }

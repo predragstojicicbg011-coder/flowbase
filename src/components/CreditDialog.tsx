@@ -85,13 +85,13 @@ export interface CreatedLine {
 // typing works the way typing works.
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div style={{ marginBottom: '16px' }}>
-    <div style={{ fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>{label}</div>
+    <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '6px' }}>{label}</div>
     {children}
   </div>
 )
-const inp: React.CSSProperties = { width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter', sans-serif", fontSize: '13px', padding: '9px 12px', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' }
+const inp: React.CSSProperties = { width: '100%', boxSizing: 'border-box' as const, fontFamily: "'Inter', sans-serif", fontSize: '13px', padding: '9px 12px', border: '1px solid var(--ink-a08)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' }
 
-const note: React.CSSProperties = { fontSize: '10.5px', color: '#7A9BB8', lineHeight: 1.5, marginTop: '5px' }
+const note: React.CSSProperties = { fontSize: '10.5px', color: 'var(--text-2)', lineHeight: 1.5, marginTop: '5px' }
 
 export function CreditDialog({ credit, hasSchedule = false, hasMovements = false, fromStatement, onClose, onSaved }: {
   /** The credit being corrected. Absent means a new one is being added. */
@@ -429,21 +429,21 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--shade-a70)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}
       onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '16px', width: '560px', maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px rgba(0,0,0,0.7)' }}>
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '16px', width: '560px', maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px var(--shade-a70)' }}>
         {/* Header */}
-        <div style={{ background: '#0A1525', padding: '18px 22px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexShrink: 0 }}>
+        <div style={{ background: 'var(--surface-deep)', padding: '18px 22px', borderBottom: '1px solid var(--ink-a06)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexShrink: 0 }}>
           <div>
-            <div style={{ fontSize: '10px', fontWeight: '600', color: '#4EA8FF', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>{editing ? 'Izmena kredita' : 'Novi kredit'}</div>
-            <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: '#E8F1FB', fontWeight: '400' }}>{editing ? credit!.name : fromStatement ? 'Dodaj revolving liniju' : 'Dodaj kredit'}</div>
+            <div style={{ fontSize: '10px', fontWeight: '600', color: 'var(--blue)', letterSpacing: '0.1em', textTransform: 'uppercase' as const, marginBottom: '4px' }}>{editing ? 'Izmena kredita' : 'Novi kredit'}</div>
+            <div style={{ fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: 'var(--text-strong)', fontWeight: '400' }}>{editing ? credit!.name : fromStatement ? 'Dodaj revolving liniju' : 'Dodaj kredit'}</div>
           </div>
-          <button onClick={onClose} style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: '#7A9BB8', width: '30px', height: '30px', borderRadius: '8px', cursor: 'pointer', fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+          <button onClick={onClose} style={{ background: 'var(--ink-a05)', border: '1px solid var(--ink-a08)', color: 'var(--text-2)', width: '30px', height: '30px', borderRadius: '8px', cursor: 'pointer', fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
         </div>
 
         {/* Body */}
         <div style={{ padding: '22px', overflowY: 'auto', flex: 1 }}>
-          {error && <div style={{ background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#FF5B5A', marginBottom: '16px' }}>{error}</div>}
+          {error && <div style={{ background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: 'var(--red)', marginBottom: '16px' }}>{error}</div>}
 
           {/* WHICH KIND, FIRST. The two need different facts — an annuity has a
               schedule of instalments, a revolving line has a maturity and a
@@ -466,11 +466,11 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
                   flex: 1, textAlign: 'left', cursor: kindLocked ? 'not-allowed' : 'pointer',
                   opacity: kindLocked && form.kind !== k ? 0.4 : 1, borderRadius: '10px',
                   padding: '10px 14px', fontFamily: "'Inter', sans-serif",
-                  border: `1px solid ${form.kind === k ? (k === 'revolving' ? '#8B8BFF' : '#4EA8FF') : 'rgba(255,255,255,0.08)'}`,
+                  border: `1px solid ${form.kind === k ? (k === 'revolving' ? 'var(--periwinkle)' : 'var(--blue)') : 'var(--ink-a08)'}`,
                   background: form.kind === k
-                    ? (k === 'revolving' ? 'rgba(139,139,255,0.12)' : 'rgba(78,168,255,0.12)')
+                    ? (k === 'revolving' ? 'var(--periwinkle-a12)' : 'var(--blue-a12)')
                     : 'transparent',
-                  color: form.kind === k ? (k === 'revolving' ? '#8B8BFF' : '#4EA8FF') : '#7A9BB8',
+                  color: form.kind === k ? (k === 'revolving' ? 'var(--periwinkle)' : 'var(--blue)') : 'var(--text-2)',
                 }}>
                 <div style={{ fontSize: '13px', fontWeight: 600 }}>{label}</div>
                 <div style={{ fontSize: '10.5px', opacity: 0.8, marginTop: '2px' }}>{hint}</div>
@@ -479,7 +479,7 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
           </div>
 
           {kindLocked && (
-            <div style={{ fontSize: '11.5px', color: '#7A9BB8', lineHeight: 1.6, margin: '-8px 0 18px' }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--text-2)', lineHeight: 1.6, margin: '-8px 0 18px' }}>
               {hasSchedule
                 ? 'Vrsta je zaključana dok postoji plan otplate — upisane rate se otplaćuju '
                   + 'na jedan način, a druga vrsta ih ne bi objasnila. Sve ostalo možete da ispravite.'
@@ -509,7 +509,7 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
                 posting records the draw. */}
             {!fromStatement && (
               <Field label={principalLocked ? 'Preostala glavnica (neto kretanja)' : revolving ? 'Početno povlačenje *' : 'Iznos glavnice *'}>
-                <input style={principalLocked ? { ...inp, background: 'transparent', color: '#7A9BB8', cursor: 'not-allowed' } : inp}
+                <input style={principalLocked ? { ...inp, background: 'transparent', color: 'var(--text-2)', cursor: 'not-allowed' } : inp}
                   type="number" placeholder="100000" value={form.principal_amount}
                   readOnly={principalLocked}
                   onChange={e => set('principal_amount', e.target.value)} />
@@ -637,9 +637,9 @@ export function CreditDialog({ credit, hasSchedule = false, hasMovements = false
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.06)', background: '#0A1525', display: 'flex', justifyContent: 'flex-end', gap: '10px', flexShrink: 0 }}>
-          <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' }}>Otkaži</button>
-          <button onClick={handleSave} disabled={saving} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '8px 20px', borderRadius: '8px', border: 'none', background: '#4EA8FF', color: '#060E1A', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
+        <div style={{ padding: '14px 22px', borderTop: '1px solid var(--ink-a06)', background: 'var(--surface-deep)', display: 'flex', justifyContent: 'flex-end', gap: '10px', flexShrink: 0 }}>
+          <button onClick={onClose} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: '1px solid var(--ink-a08)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}>Otkaži</button>
+          <button onClick={handleSave} disabled={saving} style={{ fontFamily: "'Inter',sans-serif", fontSize: '13px', fontWeight: '600', padding: '8px 20px', borderRadius: '8px', border: 'none', background: 'var(--blue)', color: 'var(--on-accent)', cursor: 'pointer', opacity: saving ? 0.6 : 1 }}>
             {saving ? 'Čuvanje…' : editing ? 'Sačuvaj izmene' : 'Sačuvaj kredit'}
           </button>
         </div>

@@ -155,20 +155,20 @@ describe('a refund row in the drill-down', () => {
   it('prints its minus in the in colour and carries the Povraćaj tag', () => {
     show(base)
     const figure = screen.getByText('-1.199,22 RSD')
-    expect(figure.style.color).toBe('rgb(0, 212, 126)')
+    expect(figure.style.color).toBe('var(--green)')
     expect(screen.getByText('Povraćaj')).toBeInTheDocument()
   })
 
   it('leaves a positive transaction in the cost red with no tag', () => {
     show({ ...base, amount: 80, amount_rsd: 80, amount_eur: 0.68 })
-    expect(screen.getByText('80,00 RSD').style.color).toBe('rgb(255, 91, 90)')
+    expect(screen.getByText('80,00 RSD').style.color).toBe('var(--red)')
     expect(screen.queryByText('Povraćaj')).not.toBeInTheDocument()
   })
 
   it('prints the minus of a credit note and gives it no tag', () => {
     show({ ...base, txType: undefined, txSubtype: undefined, edit: { table: 'invoices', id: 'r1' } })
     const figure = screen.getByText('-1.199,22 RSD')
-    expect(figure.style.color).toBe('rgb(255, 91, 90)')
+    expect(figure.style.color).toBe('var(--red)')
     expect(screen.queryByText('Povraćaj')).not.toBeInTheDocument()
   })
 

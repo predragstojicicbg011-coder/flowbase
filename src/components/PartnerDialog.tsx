@@ -71,45 +71,45 @@ function NbsMergeDialog({ existingPartner, existingAccounts, nbsResult, onConfir
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200 }}>
-      <div style={{ background: '#0D1B2C', borderRadius: '14px', width: '600px', maxWidth: '94vw', maxHeight: '80vh', display: 'flex', flexDirection: 'column', border: '1px solid rgba(255,255,255,0.12)', overflow: 'hidden' }}>
-        <div style={{ background: '#060E1A', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ background: 'var(--surface)', borderRadius: '14px', width: '600px', maxWidth: '94vw', maxHeight: '80vh', display: 'flex', flexDirection: 'column', border: '1px solid var(--ink-a12)', overflow: 'hidden' }}>
+        <div style={{ background: 'var(--page-bg)', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
-            <div style={{ color: '#DCE9F6', fontSize: '15px', fontWeight: '500' }}>🔄 NBS podaci — pregled izmena</div>
-            <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '12px', marginTop: '2px' }}>Izaberite šta ažurirate</div>
+            <div style={{ color: 'var(--text-1)', fontSize: '15px', fontWeight: '500' }}>🔄 NBS podaci — pregled izmena</div>
+            <div style={{ color: 'var(--ink-a40)', fontSize: '12px', marginTop: '2px' }}>Izaberite šta ažurirate</div>
           </div>
-          <button style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)', fontSize: '22px', cursor: 'pointer' }} onClick={onCancel}>×</button>
+          <button style={{ background: 'none', border: 'none', color: 'var(--ink-a40)', fontSize: '22px', cursor: 'pointer' }} onClick={onCancel}>×</button>
         </div>
 
         <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 }}>
           {!hasChanges ? (
-            <div style={{ padding: '20px', textAlign: 'center', color: '#5DCAA5', fontSize: '13px', background: 'rgba(0,212,126,0.07)', borderRadius: '8px' }}>
+            <div style={{ padding: '20px', textAlign: 'center', color: 'var(--mint)', fontSize: '13px', background: 'var(--green-a07)', borderRadius: '8px' }}>
               ✓ Podaci iz NBS se slažu sa postojećim — nema šta da se ažurira
             </div>
           ) : (
             <>
               {fields.length > 0 && (
                 <div style={{ marginBottom: '20px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.3)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.075)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid var(--border)' }}>
                     Podaci i adresa
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     {fields.map(f => (
-                      <div key={f.key} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '8px', background: selectedFields[f.key] ? 'rgba(0,212,126,0.07)' : 'rgba(255,255,255,0.03)', border: `1px solid ${selectedFields[f.key] ? 'rgba(0,212,126,0.25)' : 'rgba(255,255,255,0.07)'}`, cursor: 'pointer' }}
+                      <div key={f.key} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '8px', background: selectedFields[f.key] ? 'var(--green-a07)' : 'var(--ink-a03)', border: `1px solid ${selectedFields[f.key] ? 'var(--green-a25)' : 'var(--ink-a07)'}`, cursor: 'pointer' }}
                         onClick={() => toggleField(f.key)}>
-                        <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${selectedFields[f.key] ? '#00D47E' : 'rgba(255,255,255,0.2)'}`, background: selectedFields[f.key] ? '#00D47E' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          {selectedFields[f.key] && <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="#060E1A" strokeWidth="1.5" strokeLinecap="round"/></svg>}
+                        <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${selectedFields[f.key] ? 'var(--green)' : 'var(--ink-line-a20)'}`, background: selectedFields[f.key] ? 'var(--green)' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {selectedFields[f.key] && <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" style={{ stroke: 'var(--on-accent)' }} strokeWidth="1.5" strokeLinecap="round"/></svg>}
                         </div>
-                        <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.3)', width: '110px', flexShrink: 0 }}>{f.label}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-3)', width: '110px', flexShrink: 0 }}>{f.label}</div>
                         <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: '8px', alignItems: 'center' }}>
-                          <div style={{ fontSize: '12px', color: '#7A9BB8', textDecoration: 'line-through', opacity: 0.7 }}>{f.existing}</div>
-                          <div style={{ fontSize: '14px', color: 'rgba(255,255,255,0.3)' }}>→</div>
-                          <div style={{ fontSize: '12px', color: '#00D47E', fontWeight: '500' }}>{f.nbs}</div>
+                          <div style={{ fontSize: '12px', color: 'var(--text-2)', textDecoration: 'line-through', opacity: 0.7 }}>{f.existing}</div>
+                          <div style={{ fontSize: '14px', color: 'var(--text-3)' }}>→</div>
+                          <div style={{ fontSize: '12px', color: 'var(--green)', fontWeight: '500' }}>{f.nbs}</div>
                         </div>
                       </div>
                     ))}
                   </div>
                   {fields.length > 1 && (
-                    <button style={{ marginTop: '8px', background: 'none', border: 'none', color: '#7A9BB8', fontSize: '11px', cursor: 'pointer', padding: '4px 0' }}
+                    <button style={{ marginTop: '8px', background: 'none', border: 'none', color: 'var(--text-2)', fontSize: '11px', cursor: 'pointer', padding: '4px 0' }}
                       onClick={() => setSelectedFields(Object.fromEntries(fields.map(f => [f.key, !Object.values(selectedFields).every(Boolean)])))}>
                       {Object.values(selectedFields).every(Boolean) ? 'Poništi izbor' : 'Izaberi sve'}
                     </button>
@@ -119,29 +119,29 @@ function NbsMergeDialog({ existingPartner, existingAccounts, nbsResult, onConfir
 
               {newAccounts.length > 0 && (
                 <div>
-                  <div style={{ fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.3)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.075)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid var(--border)' }}>
                     Novi računi iz NBS ({newAccounts.length})
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     {newAccounts.map((acc: any) => (
-                      <div key={acc.account} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '8px', background: selectedAccounts[acc.account] ? 'rgba(0,212,126,0.07)' : 'rgba(255,255,255,0.03)', border: `1px solid ${selectedAccounts[acc.account] ? 'rgba(0,212,126,0.25)' : 'rgba(255,255,255,0.07)'}`, cursor: 'pointer' }}
+                      <div key={acc.account} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '8px', background: selectedAccounts[acc.account] ? 'var(--green-a07)' : 'var(--ink-a03)', border: `1px solid ${selectedAccounts[acc.account] ? 'var(--green-a25)' : 'var(--ink-a07)'}`, cursor: 'pointer' }}
                         onClick={() => toggleAccount(acc.account)}>
-                        <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${selectedAccounts[acc.account] ? '#00D47E' : 'rgba(255,255,255,0.2)'}`, background: selectedAccounts[acc.account] ? '#00D47E' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          {selectedAccounts[acc.account] && <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="#060E1A" strokeWidth="1.5" strokeLinecap="round"/></svg>}
+                        <div style={{ width: '18px', height: '18px', borderRadius: '4px', border: `2px solid ${selectedAccounts[acc.account] ? 'var(--green)' : 'var(--ink-line-a20)'}`, background: selectedAccounts[acc.account] ? 'var(--green)' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {selectedAccounts[acc.account] && <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" style={{ stroke: 'var(--on-accent)' }} strokeWidth="1.5" strokeLinecap="round"/></svg>}
                         </div>
                         <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6', fontFamily: 'monospace' }}>
+                          <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)', fontFamily: 'monospace' }}>
                             {acc.account}
-                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ marginLeft: '8px', fontSize: '10px', fontFamily: 'inherit', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.08)', color: '#7A9BB8' }}>namenski</span>}
+                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ marginLeft: '8px', fontSize: '10px', fontFamily: 'inherit', padding: '1px 7px', borderRadius: '20px', background: 'var(--ink-a08)', color: 'var(--text-2)' }}>namenski</span>}
                           </div>
-                          {acc.bankName && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>{acc.bankName}</div>}
+                          {acc.bankName && <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>{acc.bankName}</div>}
                         </div>
-                        <div style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>Novi</div>
+                        <div style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '20px', background: 'var(--green-bg)', color: 'var(--green)' }}>Novi</div>
                       </div>
                     ))}
                   </div>
                   {existingAccounts.length > 0 && (
-                    <div style={{ marginTop: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)' }}>
+                    <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--text-3)' }}>
                       Već uneti računi se ne prikazuju: {existingAccounts.length}
                     </div>
                   )}
@@ -151,7 +151,7 @@ function NbsMergeDialog({ existingPartner, existingAccounts, nbsResult, onConfir
           )}
         </div>
 
-        <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid rgba(255,255,255,0.075)', display: 'flex', gap: '8px', justifyContent: 'flex-end', background: '#111F30' }}>
+        <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid var(--border)', display: 'flex', gap: '8px', justifyContent: 'flex-end', background: 'var(--surface-2)' }}>
           <button style={ds.btnGhost} onClick={onCancel}>Otkaži</button>
           {hasChanges && (
             <button style={ds.btnPrimary} onClick={handleConfirm}>
@@ -514,17 +514,17 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
   if (success) return (
     <div style={ds.overlay}>
       <div style={{ ...ds.dialog, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', minHeight: '180px' }}>
-        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(0,212,126,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1D9E75" strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
+        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'var(--green-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: 'var(--entity-constel)' }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '18px', color: '#DCE9F6' }}>
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '18px', color: 'var(--text-1)' }}>
           {partner ? 'Partner je izmenjen.' : 'Partner je dodat.'}
         </div>
         {initialAccountNumber && !partner && (
-          <div style={{ fontSize: '12px', color: '#5DCAA5' }}>✓ Račun {initialAccountNumber} je automatski dodat</div>
+          <div style={{ fontSize: '12px', color: 'var(--mint)' }}>✓ Račun {initialAccountNumber} je automatski dodat</div>
         )}
         {duplicateCheckFailed && (
-          <div role="alert" style={{ fontSize: '12px', color: '#F5A623' }}>Sačuvano bez provere da li drugi partner ima isti PIB ili matični broj: provera nije mogla da se pročita.</div>
+          <div role="alert" style={{ fontSize: '12px', color: 'var(--amber)' }}>Sačuvano bez provere da li drugi partner ima isti PIB ili matični broj: provera nije mogla da se pročita.</div>
         )}
       </div>
     </div>
@@ -555,16 +555,16 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
             <>
               {/* Duplicate warning */}
               {duplicateWarning && (
-                <div style={{ marginBottom: '16px', padding: '12px 16px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '10px' }}>
-                  <div style={{ fontSize: '13px', fontWeight: '500', color: '#FF5B5A', marginBottom: '6px' }}>
+                <div style={{ marginBottom: '16px', padding: '12px 16px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '10px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--red)', marginBottom: '6px' }}>
                     ⚠️ Već postoji partner sa istim podatkom: {duplicateWarning.field}
                   </div>
-                  <div style={{ fontSize: '12px', color: '#DCE9F6' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--text-1)' }}>
                     <strong>{duplicateWarning.partner.name}</strong>
-                    {duplicateWarning.partner.tax_id && <span style={{ color: '#7A9BB8', marginLeft: '8px' }}>PIB: {duplicateWarning.partner.tax_id}</span>}
-                    {duplicateWarning.partner.registration_number && <span style={{ color: '#7A9BB8', marginLeft: '8px' }}>MB: {duplicateWarning.partner.registration_number}</span>}
+                    {duplicateWarning.partner.tax_id && <span style={{ color: 'var(--text-2)', marginLeft: '8px' }}>PIB: {duplicateWarning.partner.tax_id}</span>}
+                    {duplicateWarning.partner.registration_number && <span style={{ color: 'var(--text-2)', marginLeft: '8px' }}>MB: {duplicateWarning.partner.registration_number}</span>}
                   </div>
-                  <div role="alert" style={{ fontSize: '12px', color: '#DCE9F6', marginTop: '6px' }}>
+                  <div role="alert" style={{ fontSize: '12px', color: 'var(--text-1)', marginTop: '6px' }}>
                     Ništa nije sačuvano: ovaj {duplicateWarning.field} već ima partner {duplicateWarning.partner.name}. Koristite tog partnera ili ispravite broj.
                   </div>
                   <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
@@ -596,74 +596,74 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                       fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '600',
                       padding: '8px 20px', borderRadius: '8px', border: 'none', minWidth: '130px',
                       cursor: nbsPib.length >= 8 && !nbsLoading ? 'pointer' : 'not-allowed',
-                      background: nbsPib.length >= 8 && !nbsLoading ? '#00D47E' : 'rgba(255,255,255,0.06)',
-                      color: nbsPib.length >= 8 && !nbsLoading ? '#060E1A' : '#7A9BB8',
+                      background: nbsPib.length >= 8 && !nbsLoading ? 'var(--green)' : 'var(--ink-a06)',
+                      color: nbsPib.length >= 8 && !nbsLoading ? 'var(--on-accent)' : 'var(--text-2)',
                     }}
                     onClick={lookupNBS} disabled={nbsPib.length < 8 || nbsLoading}>
                     {nbsLoading ? '⏳ Pretraga…' : '🔍 Pretraži NBS'}
                   </button>
                 </div>
-                <div style={{ marginTop: '6px', fontSize: '11px', color: '#7A9BB8' }}>
+                <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--text-2)' }}>
                   Unesite matični broj i pritisnite Enter — podaci o firmi se popunjavaju automatski
                 </div>
 
                 {accountLookup && nbsLoading && (
-                  <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: '#7A9BB8' }}>
+                  <div role="status" style={{ marginTop: '10px', fontSize: '12px', color: 'var(--text-2)' }}>
                     ⏳ Registar NBS se pretražuje po računu {accountLookup}…
                   </div>
                 )}
 
                 {nbsInfo && (
-                  <div role="status" style={{ marginTop: '10px', padding: '10px 14px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', fontSize: '12px', color: '#7A9BB8' }}>
+                  <div role="status" style={{ marginTop: '10px', padding: '10px 14px', background: 'var(--ink-a04)', border: '1px solid var(--ink-a10)', borderRadius: '8px', fontSize: '12px', color: 'var(--text-2)' }}>
                     {nbsInfo}
                   </div>
                 )}
 
                 {nbsError && (
-                  <div style={{ marginTop: '10px', padding: '10px 14px', background: 'rgba(255,91,90,0.1)', border: '1px solid rgba(255,91,90,0.25)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A' }}>
+                  <div style={{ marginTop: '10px', padding: '10px 14px', background: 'var(--red-a10)', border: '1px solid var(--red-a25)', borderRadius: '8px', fontSize: '12px', color: 'var(--red)' }}>
                     ⚠️ {nbsError}
                   </div>
                 )}
 
                 {nbsResult && !showNbsMerge && (
-                  <div style={{ marginTop: '10px', padding: '14px', background: 'rgba(0,212,126,0.07)', border: '1px solid rgba(0,212,126,0.2)', borderRadius: '10px' }}>
+                  <div style={{ marginTop: '10px', padding: '14px', background: 'var(--green-a07)', border: '1px solid var(--green-a20)', borderRadius: '10px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
                       <span style={{ fontSize: '18px' }}>✅</span>
-                      <div style={{ fontSize: '14px', fontWeight: '600', color: '#00D47E' }}>{nbsResult.name}</div>
+                      <div style={{ fontSize: '14px', fontWeight: '600', color: 'var(--green)' }}>{nbsResult.name}</div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '12px', color: '#7A9BB8', marginBottom: '8px' }}>
-                      {nbsResult.pib && <span>PIB: <strong style={{ color: '#DCE9F6', fontFamily: 'monospace' }}>{nbsResult.pib}</strong></span>}
-                      {nbsResult.mb && <span>MB: <strong style={{ color: '#DCE9F6', fontFamily: 'monospace' }}>{nbsResult.mb}</strong></span>}
-                      {nbsResult.address && <span>Adresa: <strong style={{ color: '#DCE9F6' }}>{nbsResult.address}</strong></span>}
-                      {nbsResult.city && <span>Grad: <strong style={{ color: '#DCE9F6' }}>{nbsResult.city}</strong></span>}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '12px', color: 'var(--text-2)', marginBottom: '8px' }}>
+                      {nbsResult.pib && <span>PIB: <strong style={{ color: 'var(--text-1)', fontFamily: 'monospace' }}>{nbsResult.pib}</strong></span>}
+                      {nbsResult.mb && <span>MB: <strong style={{ color: 'var(--text-1)', fontFamily: 'monospace' }}>{nbsResult.mb}</strong></span>}
+                      {nbsResult.address && <span>Adresa: <strong style={{ color: 'var(--text-1)' }}>{nbsResult.address}</strong></span>}
+                      {nbsResult.city && <span>Grad: <strong style={{ color: 'var(--text-1)' }}>{nbsResult.city}</strong></span>}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#5DCAA5' }}>✓ Polja u formi su automatski popunjena</div>
+                    <div style={{ fontSize: '11px', color: 'var(--mint)' }}>✓ Polja u formi su automatski popunjena</div>
 
                     {currentPartnerId && (
-                      <button style={{ ...ds.accountBtn, marginTop: '10px', color: '#00D47E', borderColor: 'rgba(0,212,126,0.3)' }}
+                      <button style={{ ...ds.accountBtn, marginTop: '10px', color: 'var(--green)', borderColor: 'var(--green-a30)' }}
                         onClick={() => setShowNbsMerge(true)}>
                         🔄 Otvori pregled izmena
                       </button>
                     )}
 
                     {nbsResult.accounts?.length > 0 && !currentPartnerId && (
-                      <div style={{ marginTop: '12px', borderTop: '1px solid rgba(0,212,126,0.15)', paddingTop: '10px' }}>
-                        <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '6px', fontWeight: '500' }}>
+                      <div style={{ marginTop: '12px', borderTop: '1px solid var(--green-a15)', paddingTop: '10px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '500' }}>
                           Računi iz NBS ({nbsResult.accounts.length}) — dodaju se pri čuvanju
                         </div>
                         {nbsResult.accounts.map((acc: { account: string; bankName: string; dedicated?: boolean }) => (
                           <div key={acc.account} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0' }}>
-                            <span style={{ fontFamily: 'monospace', fontSize: '12px', color: '#DCE9F6' }}>{acc.account}</span>
-                            {acc.bankName && <span style={{ fontSize: '11px', color: '#7A9BB8' }}>{acc.bankName}</span>}
-                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', color: '#7A9BB8' }}>namenski</span>}
+                            <span style={{ fontFamily: 'monospace', fontSize: '12px', color: 'var(--text-1)' }}>{acc.account}</span>
+                            {acc.bankName && <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>{acc.bankName}</span>}
+                            {acc.dedicated === true && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', color: 'var(--text-2)' }}>namenski</span>}
                           </div>
                         ))}
                       </div>
                     )}
 
                     {nbsResult.accounts?.length > 0 && currentPartnerId && (
-                      <div style={{ marginTop: '12px', borderTop: '1px solid rgba(0,212,126,0.15)', paddingTop: '10px' }}>
-                        <div style={{ fontSize: '11px', color: '#7A9BB8', marginBottom: '6px', fontWeight: '500' }}>
+                      <div style={{ marginTop: '12px', borderTop: '1px solid var(--green-a15)', paddingTop: '10px' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-2)', marginBottom: '6px', fontWeight: '500' }}>
                           Računi iz NBS ({nbsResult.accounts.length})
                         </div>
                         {nbsResult.accounts.map((acc: { account: string; bankName: string; dedicated?: boolean }) => {
@@ -671,12 +671,12 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                           return (
                             <div key={acc.account} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
                               <div>
-                                <span style={{ fontFamily: 'monospace', fontSize: '12px', color: '#DCE9F6' }}>{acc.account}</span>
-                                {acc.bankName && <span style={{ fontSize: '11px', color: '#7A9BB8', marginLeft: '8px' }}>{acc.bankName}</span>}
+                                <span style={{ fontFamily: 'monospace', fontSize: '12px', color: 'var(--text-1)' }}>{acc.account}</span>
+                                {acc.bankName && <span style={{ fontSize: '11px', color: 'var(--text-2)', marginLeft: '8px' }}>{acc.bankName}</span>}
                               </div>
                               {exists
-                                ? <span style={{ fontSize: '10px', color: '#5DCAA5' }}>✓ već dodat</span>
-                                : <button style={{ ...ds.accountBtn, color: '#00D47E', borderColor: 'rgba(0,212,126,0.3)' }} onClick={() => applyNbsAccount(acc.account, acc.bankName, acc.dedicated === true)}>+ Dodaj</button>
+                                ? <span style={{ fontSize: '10px', color: 'var(--mint)' }}>✓ već dodat</span>
+                                : <button style={{ ...ds.accountBtn, color: 'var(--green)', borderColor: 'var(--green-a30)' }} onClick={() => applyNbsAccount(acc.account, acc.bankName, acc.dedicated === true)}>+ Dodaj</button>
                               }
                             </div>
                           )
@@ -691,11 +691,11 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                 <div style={ds.sectionTitle}>Osnovni podaci</div>
                 <div style={ds.row2}>
                   <div style={ds.field}>
-                    <label style={ds.lbl}>Naziv <span style={{ color: '#E24B4A' }}>*</span></label>
+                    <label style={ds.lbl}>Naziv <span style={{ color: 'var(--red-strong)' }}>*</span></label>
                     <input style={ds.input} value={name} onChange={e => setName(e.target.value)} placeholder="Naziv partnera…" />
                   </div>
                   <div style={ds.field}>
-                    <label style={ds.lbl}>Tip <span style={{ color: '#E24B4A' }}>*</span></label>
+                    <label style={ds.lbl}>Tip <span style={{ color: 'var(--red-strong)' }}>*</span></label>
                     <div style={{ display: 'flex', gap: '6px' }}>
                       {[{ id: 'vendor', label: '📤 Dobavljač' }, { id: 'customer', label: '📥 Kupac' }, { id: 'both', label: '🔄 Oba' }, { id: 'company', label: '🏢 Firma' }].map(t => (
                         <div key={t.id} style={{ ...ds.typeChip, ...(type === t.id ? ds.typeChipActive : {}) }} onClick={() => setType(t.id)}>{t.label}</div>
@@ -745,38 +745,38 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
                   <textarea style={ds.textarea} value={note} onChange={e => setNote(e.target.value)} placeholder="Dodatne napomene…" />
                 </div>
                 <div style={{ ...ds.toggleRow, marginTop: '10px' }}>
-                  <span style={{ fontSize: '13px', color: '#DCE9F6' }}>Aktivan partner</span>
+                  <span style={{ fontSize: '13px', color: 'var(--text-1)' }}>Aktivan partner</span>
                   <label style={ds.toggle}>
                     <input type="checkbox" checked={isActive} onChange={e => setIsActive(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-                    <span style={{ ...ds.toggleSlider, background: isActive ? '#1D9E75' : '#ddd' }} />
+                    <span style={{ ...ds.toggleSlider, background: isActive ? 'var(--entity-constel)' : 'var(--neutral-200)' }} />
                   </label>
                 </div>
                 <div style={{ ...ds.toggleRow, marginTop: '8px' }}>
                   <div>
-                    <span style={{ fontSize: '13px', color: '#DCE9F6' }}>👤 Fizičko lice</span>
-                    <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>Označava zaposlene i fizička lica — prikazuju se u uvozu zarada</div>
+                    <span style={{ fontSize: '13px', color: 'var(--text-1)' }}>👤 Fizičko lice</span>
+                    <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>Označava zaposlene i fizička lica — prikazuju se u uvozu zarada</div>
                   </div>
                   <label style={ds.toggle}>
                     <input type="checkbox" checked={isIndividual} onChange={e => setIsIndividual(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-                    <span style={{ ...ds.toggleSlider, background: isIndividual ? '#9D97FF' : '#ddd' }} />
+                    <span style={{ ...ds.toggleSlider, background: isIndividual ? 'var(--violet)' : 'var(--neutral-200)' }} />
                   </label>
                 </div>
               </div>
 
               {initialAccountNumber && !currentPartnerId && (
-                <div style={{ padding: '10px 14px', background: 'rgba(0,212,126,0.07)', border: '1px solid rgba(0,212,126,0.2)', borderRadius: '8px', fontSize: '12px', color: '#5DCAA5' }}>
+                <div style={{ padding: '10px 14px', background: 'var(--green-a07)', border: '1px solid var(--green-a20)', borderRadius: '8px', fontSize: '12px', color: 'var(--mint)' }}>
                   ✓ Račun <strong style={{ fontFamily: 'monospace' }}>{initialAccountNumber}</strong> biće dodat pri čuvanju
                 </div>
               )}
 
               {saveError && (
-                <div style={{ padding: '10px 14px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A', marginTop: '10px' }}>
+                <div style={{ padding: '10px 14px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', fontSize: '12px', color: 'var(--red)', marginTop: '10px' }}>
                   ⚠️ {saveError}
                 </div>
               )}
 
               {accountError && (
-                <div style={{ padding: '10px 14px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A', marginTop: '10px' }}>
+                <div style={{ padding: '10px 14px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', fontSize: '12px', color: 'var(--red)', marginTop: '10px' }}>
                   ⚠️ {accountError}
                 </div>
               )}
@@ -787,39 +787,39 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
             <div style={ds.section}>
               <div style={ds.sectionTitle}>Tekući računi</div>
               {accountError && (
-                <div style={{ padding: '10px 14px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', fontSize: '12px', color: '#FF5B5A', marginBottom: '10px' }}>
+                <div style={{ padding: '10px 14px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', fontSize: '12px', color: 'var(--red)', marginBottom: '10px' }}>
                   ⚠️ {accountError}
                 </div>
               )}
               {loadingAccounts ? (
-                <div style={{ padding: '20px', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '13px' }}>Učitavanje…</div>
+                <div style={{ padding: '20px', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '13px' }}>Učitavanje…</div>
               ) : accounts.length === 0 ? (
-                <div style={{ padding: '20px', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '13px', background: 'rgba(255,255,255,0.04)', borderRadius: '8px', marginBottom: '16px' }}>Još nema tekućih računa.</div>
+                <div style={{ padding: '20px', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '13px', background: 'var(--ink-a04)', borderRadius: '8px', marginBottom: '16px' }}>Još nema tekućih računa.</div>
               ) : (
                 <div style={{ marginBottom: '16px', display: 'flex', flexDirection: 'column' as const, gap: '8px' }}>
                   {accounts.map(acc => (
                     <div key={acc.id} style={{ ...ds.accountRow, ...(acc.is_primary ? ds.accountRowPrimary : {}) }}>
                       <div style={{ flex: 1 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6', fontFamily: 'monospace' }}>{acc.account_number}</span>
-                          {isDedicated(acc) && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.08)', color: '#DCE9F6' }}>{DEDICATED_LABEL}</span>}
-                          {acc.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>★ Glavni</span>}
-                          <span style={{ fontSize: '10px', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,255,255,0.06)', color: '#7A9BB8' }}>{acc.currency || 'RSD'}</span>
+                          <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)', fontFamily: 'monospace' }}>{acc.account_number}</span>
+                          {isDedicated(acc) && <span title={DEDICATED_EXPLANATION} style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'var(--ink-a08)', color: 'var(--text-1)' }}>{DEDICATED_LABEL}</span>}
+                          {acc.is_primary && <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: 'var(--green-bg)', color: 'var(--green)' }}>★ Glavni</span>}
+                          <span style={{ fontSize: '10px', padding: '1px 7px', borderRadius: '20px', background: 'var(--ink-a06)', color: 'var(--text-2)' }}>{acc.currency || 'RSD'}</span>
                         </div>
-                        {acc.bank_name && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>{acc.bank_name}</div>}
+                        {acc.bank_name && <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>{acc.bank_name}</div>}
                       </div>
                       <div style={{ display: 'flex', gap: '6px' }}>
                         {!acc.is_primary && !isDedicated(acc) && <button style={ds.accountBtn} onClick={() => setPrimary(acc.id)}>★ Postavi kao glavni</button>}
                         <button style={ds.accountBtn} onClick={() => toggleDedicated(acc)}>{isDedicated(acc) ? 'Nije namenski' : 'Označi kao namenski'}</button>
-                        <button style={{ ...ds.accountBtn, color: '#FF5B5A', borderColor: '#F5A9A9' }} onClick={() => deleteAccount(acc.id)}>Obriši</button>
+                        <button style={{ ...ds.accountBtn, color: 'var(--red)', borderColor: 'var(--red-pale)' }} onClick={() => deleteAccount(acc.id)}>Obriši</button>
                       </div>
                     </div>
                   ))}
-                  {accounts.some(a => isDedicated(a)) && <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{DEDICATED_EXPLANATION}</div>}
+                  {accounts.some(a => isDedicated(a)) && <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>{DEDICATED_EXPLANATION}</div>}
                 </div>
               )}
-              <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: '10px', padding: '14px', border: '0.5px solid rgba(255,255,255,0.10)' }}>
-                <div style={{ fontSize: '11px', fontWeight: '500', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: '10px' }}>Novi račun</div>
+              <div style={{ background: 'var(--ink-a04)', borderRadius: '10px', padding: '14px', border: '0.5px solid var(--ink-a10)' }}>
+                <div style={{ fontSize: '11px', fontWeight: '500', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: '10px' }}>Novi račun</div>
                 <div style={ds.row2}>
                   <div style={ds.field}><label style={ds.lbl}>Broj računa *</label><input style={ds.input} value={newAccNum} onChange={e => setNewAccNum(e.target.value)} placeholder="npr. 265-1234567-89" /></div>
                   <div style={ds.field}><label style={ds.lbl}>Banka</label><input style={ds.input} value={newBankName} onChange={e => setNewBankName(e.target.value)} placeholder="npr. Raiffeisen" /></div>
@@ -873,35 +873,35 @@ export default function PartnerDialog({ partner, initialName = '', initialAccoun
 }
 
 const ds: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 },
-  dialog: { background: '#0D1B2C', borderRadius: '16px', width: '720px', maxWidth: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.10)' },
-  header: { background: '#060E1A', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
-  headerTitle: { color: '#DCE9F6', fontSize: '15px', fontWeight: '500' },
-  closeBtn: { background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
-  tabBar: { display: 'flex', borderBottom: '1px solid rgba(255,255,255,0.075)', background: '#111F30' },
-  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 20px', border: 'none', background: 'transparent', color: '#7A9BB8', cursor: 'pointer', borderBottom: '2px solid transparent', display: 'flex', alignItems: 'center', gap: '6px' },
-  tabActive: { color: '#00D47E', borderBottom: '2px solid #00D47E', fontWeight: '500' },
-  tabBadge: { fontSize: '10px', background: '#00D47E', color: '#060E1A', borderRadius: '20px', padding: '1px 6px', fontWeight: '500' },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 },
+  dialog: { background: 'var(--surface)', borderRadius: '16px', width: '720px', maxWidth: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', border: '1px solid var(--ink-a10)' },
+  header: { background: 'var(--page-bg)', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  headerTitle: { color: 'var(--text-1)', fontSize: '15px', fontWeight: '500' },
+  closeBtn: { background: 'none', border: 'none', color: 'var(--ink-a50)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
+  tabBar: { display: 'flex', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)' },
+  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 20px', border: 'none', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', borderBottom: '2px solid transparent', display: 'flex', alignItems: 'center', gap: '6px' },
+  tabActive: { color: 'var(--green)', borderBottom: '2px solid var(--green)', fontWeight: '500' },
+  tabBadge: { fontSize: '10px', background: 'var(--green)', color: 'var(--on-accent)', borderRadius: '20px', padding: '1px 6px', fontWeight: '500' },
   body: { padding: '1.5rem', overflowY: 'auto', flex: 1 },
-  footer: { padding: '1rem 1.5rem', borderTop: '1px solid rgba(255,255,255,0.075)', display: 'flex', justifyContent: 'flex-end', gap: '8px', background: '#111F30' },
+  footer: { padding: '1rem 1.5rem', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: '8px', background: 'var(--surface-2)' },
   section: { marginBottom: '1.5rem' },
-  sectionTitle: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.075)' },
+  sectionTitle: { fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid var(--border)' },
   row2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' },
   row3: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' },
   field: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
-  lbl: { fontSize: '11px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
-  input: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  textarea: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none', resize: 'vertical' as const, minHeight: '60px' },
-  typeChip: { flex: 1, padding: '8px 6px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', fontSize: '12px', cursor: 'pointer', textAlign: 'center' as const, color: '#7A9BB8' },
-  typeChipActive: { border: '2px solid #00D47E', background: 'rgba(0,212,126,0.12)', color: '#00D47E', fontWeight: '500' },
-  toggleRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'rgba(255,255,255,0.04)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.075)' },
+  lbl: { fontSize: '11px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
+  input: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  textarea: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none', resize: 'vertical' as const, minHeight: '60px' },
+  typeChip: { flex: 1, padding: '8px 6px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--ink-a04)', fontSize: '12px', cursor: 'pointer', textAlign: 'center' as const, color: 'var(--text-2)' },
+  typeChipActive: { border: '2px solid var(--green)', background: 'var(--green-bg)', color: 'var(--green)', fontWeight: '500' },
+  toggleRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', background: 'var(--ink-a04)', borderRadius: '8px', border: '1px solid var(--border)' },
   toggle: { position: 'relative' as const, width: '36px', height: '20px', cursor: 'pointer', flexShrink: 0 },
   toggleSlider: { position: 'absolute' as const, inset: 0, borderRadius: '10px', transition: 'background 0.2s', display: 'block' },
-  accountRow: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', background: '#111F30' },
-  accountRowPrimary: { border: '1.5px solid #00D47E', background: 'rgba(0,212,126,0.06)' },
-  accountBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', background: 'transparent', color: '#7A9BB8', cursor: 'pointer', whiteSpace: 'nowrap' as const },
-  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.10)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' },
-  btnDelete: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,91,90,0.3)', background: 'rgba(255,91,90,0.08)', color: '#FF5B5A', cursor: 'pointer' },
-  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#00D47E', color: '#060E1A', cursor: 'pointer', fontWeight: '500' },
+  accountRow: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', border: '1px solid var(--border)', borderRadius: '8px', background: 'var(--surface-2)' },
+  accountRowPrimary: { border: '1.5px solid var(--green)', background: 'var(--green-a06)' },
+  accountBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '4px 10px', border: '1px solid var(--ink-a10)', borderRadius: '6px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', whiteSpace: 'nowrap' as const },
+  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--ink-a10)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' },
+  btnDelete: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--red-a30)', background: 'var(--red-a08)', color: 'var(--red)', cursor: 'pointer' },
+  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 18px', borderRadius: '8px', border: 'none', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', fontWeight: '500' },
 }

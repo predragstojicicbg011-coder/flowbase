@@ -53,17 +53,9 @@ const ALLOW = [
  * file when its batch lands.
  */
 const PENDING: string[] = [
-  'src/components/AccountBalancesPanel.tsx',
   'src/components/AdditionsTab.tsx',
-  'src/components/AutoMatchPanel.tsx',
-  'src/components/BanksTab.tsx',
-  'src/components/BulkImport.tsx',
   'src/components/ClosedPeriodsTab.tsx',
-  'src/components/CompanyAccountsPanel.tsx',
-  'src/components/CreditDialog.tsx',
   'src/components/EmployeeDialog.tsx',
-  'src/components/EntriesModal.tsx',
-  'src/components/PartnerDialog.tsx',
   'src/components/PayrollComparison.tsx',
   'src/components/PayrollDialog.tsx',
   'src/components/PayrollImportDialog.tsx',
@@ -72,18 +64,12 @@ const PENDING: string[] = [
   'src/components/PayrollSettingsTab.tsx',
   'src/components/PayslipDialog.tsx',
   'src/components/QuickFillTab.tsx',
-  'src/components/RegisterAccountsPanel.tsx',
-  'src/components/RevolvingCredits.tsx',
-  'src/components/SefArchivePanel.tsx',
   'src/components/TimesheetGrid.tsx',
   'src/components/TimesheetImportDialog.tsx',
   'src/components/TimesheetPreliminaryPanel.tsx',
-  'src/pages/Credits.tsx',
   'src/pages/HR.tsx',
-  'src/pages/Partners.tsx',
   'src/pages/Payroll.tsx',
   'src/pages/Settings.tsx',
-  'src/pages/Transactions.tsx',
 ]
 
 const LITERAL = /(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])|\brgba?\(/g

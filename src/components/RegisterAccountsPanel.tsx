@@ -120,7 +120,7 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
         <div style={{ marginTop: '12px' }}>
           <div style={s.line} role="status">
             Obrađeno {summary.done} od {summary.total} partnera
-            {summary.current ? <> · sada: <strong style={{ color: '#DCE9F6' }}>{summary.current.name}</strong></> : null}
+            {summary.current ? <> · sada: <strong style={{ color: 'var(--text-1)' }}>{summary.current.name}</strong></> : null}
           </div>
           <div style={s.barTrack}><div style={{ ...s.barFill, width: `${pct}%` }} /></div>
           <div style={s.line}>Dodato računa do sada: {summary.accountsAdded}</div>
@@ -129,7 +129,7 @@ export default function RegisterAccountsPanel({ delayMs = REGISTER_DELAY_MS }: {
 
       {summary && phase === 'over' && (
         <div style={{ marginTop: '12px' }} role="status">
-          <div style={{ ...s.line, color: '#DCE9F6', fontWeight: 500 }}>
+          <div style={{ ...s.line, color: 'var(--text-1)', fontWeight: 500 }}>
             {summary.stopped
               ? `Zaustavljeno: obrađeno ${summary.done} od ${summary.total} partnera. Pokrenite ponovo da biste nastavili; već dodati računi se ne dodaju ponovo.`
               : `Gotovo: obrađeno ${summary.done} od ${summary.total} partnera.`}
@@ -151,7 +151,7 @@ function NameList({ title, items, danger }: { title: string; items: string[]; da
   if (items.length === 0) return null
   return (
     <details style={{ marginTop: '8px' }} open={danger}>
-      <summary style={{ ...s.line, cursor: 'pointer', color: danger ? '#FF5B5A' : '#7A9BB8' }}>{title}</summary>
+      <summary style={{ ...s.line, cursor: 'pointer', color: danger ? 'var(--red)' : 'var(--text-2)' }}>{title}</summary>
       <ul style={s.list}>
         {items.map((t, i) => <li key={i}>{t}</li>)}
       </ul>
@@ -160,15 +160,15 @@ function NameList({ title, items, danger }: { title: string; items: string[]; da
 }
 
 const s: Record<string, React.CSSProperties> = {
-  card: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '14px 16px', marginBottom: '1.5rem', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  card: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px', marginBottom: '1.5rem', boxShadow: '0 4px 20px var(--shade-a40)' },
   head: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px' },
-  title: { fontSize: '13px', fontWeight: 600, color: '#DCE9F6', marginBottom: '4px' },
-  hint: { fontSize: '12px', color: '#7A9BB8', maxWidth: '720px', lineHeight: 1.5 },
-  line: { fontSize: '12px', color: '#7A9BB8', marginTop: '4px' },
-  startBtn: { background: 'rgba(0,212,126,0.12)', border: '0.5px solid rgba(0,212,126,0.45)', color: '#00D47E', borderRadius: '8px', padding: '8px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
-  stopBtn: { background: 'rgba(255,91,90,0.10)', border: '0.5px solid rgba(255,91,90,0.45)', color: '#FF5B5A', borderRadius: '8px', padding: '8px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
-  barTrack: { height: '6px', background: 'rgba(255,255,255,0.06)', borderRadius: '3px', marginTop: '8px', overflow: 'hidden' },
-  barFill: { height: '100%', background: '#00D47E', borderRadius: '3px', transition: 'width 0.3s' },
-  error: { marginTop: '10px', fontSize: '12px', color: '#FF5B5A' },
-  list: { margin: '6px 0 0', paddingLeft: '18px', maxHeight: '180px', overflowY: 'auto', fontSize: '12px', color: '#DCE9F6', lineHeight: 1.6 },
+  title: { fontSize: '13px', fontWeight: 600, color: 'var(--text-1)', marginBottom: '4px' },
+  hint: { fontSize: '12px', color: 'var(--text-2)', maxWidth: '720px', lineHeight: 1.5 },
+  line: { fontSize: '12px', color: 'var(--text-2)', marginTop: '4px' },
+  startBtn: { background: 'var(--green-bg)', border: '0.5px solid var(--green-a45)', color: 'var(--green)', borderRadius: '8px', padding: '8px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
+  stopBtn: { background: 'var(--red-a10)', border: '0.5px solid var(--red-a45)', color: 'var(--red)', borderRadius: '8px', padding: '8px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
+  barTrack: { height: '6px', background: 'var(--ink-a06)', borderRadius: '3px', marginTop: '8px', overflow: 'hidden' },
+  barFill: { height: '100%', background: 'var(--green)', borderRadius: '3px', transition: 'width 0.3s' },
+  error: { marginTop: '10px', fontSize: '12px', color: 'var(--red)' },
+  list: { margin: '6px 0 0', paddingLeft: '18px', maxHeight: '180px', overflowY: 'auto', fontSize: '12px', color: 'var(--text-1)', lineHeight: 1.6 },
 }

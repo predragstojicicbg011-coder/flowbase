@@ -374,23 +374,23 @@ export default function Transactions() {
   }
 
   const invoiceStatusColors: Record<string, { bg: string; color: string }> = {
-    unpaid: { bg: 'rgba(255,91,90,0.13)', color: '#FF5B5A' },
-    partial: { bg: 'rgba(245,166,35,0.13)', color: '#F5A623' },
-    paid: { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' },
-    overpaid: { bg: 'rgba(78,168,255,0.13)', color: '#4EA8FF' },
-    overdue: { bg: 'rgba(255,91,90,0.20)', color: '#FF5B5A' },
-    reconciled: { bg: 'rgba(255,255,255,0.06)', color: '#7A9BB8' },
+    unpaid: { bg: 'var(--red-bg)', color: 'var(--red)' },
+    partial: { bg: 'var(--amber-bg)', color: 'var(--amber)' },
+    paid: { bg: 'var(--green-bg)', color: 'var(--green)' },
+    overpaid: { bg: 'var(--blue-bg)', color: 'var(--blue)' },
+    overdue: { bg: 'var(--red-a20)', color: 'var(--red)' },
+    reconciled: { bg: 'var(--ink-a06)', color: 'var(--text-2)' },
   }
   const txTypeColors: Record<string, { bg: string; color: string }> = {
-    invoice_payment: { bg: 'rgba(78,168,255,0.13)', color: '#4EA8FF' },
-    direct: { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' },
-    transfer: { bg: 'rgba(245,166,35,0.13)', color: '#F5A623' },
-    intercompany: { bg: 'rgba(212,83,126,0.13)', color: '#D4537E' },
+    invoice_payment: { bg: 'var(--blue-bg)', color: 'var(--blue)' },
+    direct: { bg: 'var(--green-bg)', color: 'var(--green)' },
+    transfer: { bg: 'var(--amber-bg)', color: 'var(--amber)' },
+    intercompany: { bg: 'var(--entity-social-a13)', color: 'var(--entity-social)' },
   }
   const ptStatusColors: Record<string, { bg: string; color: string }> = {
-    unpaired: { bg: 'rgba(255,91,90,0.13)', color: '#FF5B5A' },
-    paired: { bg: 'rgba(245,166,35,0.13)', color: '#F5A623' },
-    balanced: { bg: 'rgba(0,212,126,0.12)', color: '#00D47E' },
+    unpaired: { bg: 'var(--red-bg)', color: 'var(--red)' },
+    paired: { bg: 'var(--amber-bg)', color: 'var(--amber)' },
+    balanced: { bg: 'var(--green-bg)', color: 'var(--green)' },
   }
 
   // Server-side filtriranje — data je već filtrirana; ovo su samo imena.
@@ -520,7 +520,7 @@ export default function Transactions() {
   const toggle = (isOn: boolean, label: string, patch: Partial<FilterState>, color: string) => (
     <button style={{
       ...s.filterSelect, cursor: 'pointer', whiteSpace: 'nowrap' as const,
-      ...(isOn ? { color, border: `1px solid ${color}`, background: 'rgba(255,255,255,0.04)' } : {}),
+      ...(isOn ? { color, border: `1px solid ${color}`, background: 'var(--ink-a04)' } : {}),
     }} onClick={() => setFilter(patch)}>
       {isOn ? '☑' : '☐'} {label}
     </button>
@@ -598,17 +598,17 @@ export default function Transactions() {
           </div>
           <div style={{ ...s.summaryCard, ...(overdueCount > 0 ? s.summaryCardAlert : {}) }}>
             <div style={s.summaryLabel}>U kašnjenju</div>
-            <div style={{ ...s.summaryVal, ...(overdueCount > 0 ? { color: '#FF5B5A' } : {}) }}>{overdueCount}</div>
+            <div style={{ ...s.summaryVal, ...(overdueCount > 0 ? { color: 'var(--red)' } : {}) }}>{overdueCount}</div>
             <div style={s.summarySub}>{overdueCount > 0 ? 'Fakture posle datuma dospeća' : 'Sve fakture su na vreme'}</div>
           </div>
           <div style={{ ...s.summaryCard, ...(directWithPL > 0 ? s.summaryCardWarn : {}) }}>
             <div style={s.summaryLabel}>Čeka uparivanje</div>
-            <div style={{ ...s.summaryVal, ...(directWithPL > 0 ? { color: '#F5A623' } : {}) }}>{directWithPL}</div>
+            <div style={{ ...s.summaryVal, ...(directWithPL > 0 ? { color: 'var(--amber)' } : {}) }}>{directWithPL}</div>
             <div style={s.summarySub}>{directWithPL > 0 ? 'Direktne transakcije bez fakture' : 'Sve direktne transakcije su uparene'}</div>
           </div>
           <div style={{ ...s.summaryCard, ...(unpairedPt > 0 ? s.summaryCardWarn : {}) }}>
             <div style={s.summaryLabel}>Neuparene prolazne stavke</div>
-            <div style={{ ...s.summaryVal, ...(unpairedPt > 0 ? { color: '#F5A623' } : {}) }}>{unpairedPt}</div>
+            <div style={{ ...s.summaryVal, ...(unpairedPt > 0 ? { color: 'var(--amber)' } : {}) }}>{unpairedPt}</div>
             {unpairedPt > 0 ? (
               <button style={s.autoMatchBtn} onClick={() => setShowAutoMatch(true)}>
                 ⚡ Auto-upari →
@@ -654,7 +654,7 @@ export default function Transactions() {
                 <span style={s.resultDot}>·</span>
               </>}
             {totals.status === 'loading' ? null
-              : totals.status === 'error' ? <span style={{ ...s.resultMuted, color: '#FF5B5A' }}>broj nije dostupan</span>
+              : totals.status === 'error' ? <span style={{ ...s.resultMuted, color: 'var(--red)' }}>broj nije dostupan</span>
                 : <span style={s.resultSum} title={sumShort
                   ? `Sabrano ${totals.rows.toLocaleString('sr-RS')} od ${matched.toLocaleString('sr-RS')} odgovarajućih redova — ukupno je najmanje ovoliko.`
                   : `Svih ${totals.rows.toLocaleString('sr-RS')} odgovarajućih redova, ne samo strana ispod.`}>
@@ -713,10 +713,10 @@ export default function Transactions() {
               {(Object.keys(PRESET_LABELS) as DatePreset[]).map(p => opt(p, PRESET_LABELS[p]))}
             </select>
             <input type="date" title={activeTab === 'invoices' ? 'Datum fakture od' : 'Datum od'}
-              style={{ ...s.filterSelect, color: f.dateFrom ? '#DCE9F6' : '#7A9BB8' }}
+              style={{ ...s.filterSelect, color: f.dateFrom ? 'var(--text-1)' : 'var(--text-2)' }}
               value={f.dateFrom} onChange={e => setFilter({ dateFrom: e.target.value, datePreset: 'custom' })} />
             <input type="date" title={activeTab === 'invoices' ? 'Datum fakture do' : 'Datum do'}
-              style={{ ...s.filterSelect, color: f.dateTo ? '#DCE9F6' : '#7A9BB8' }}
+              style={{ ...s.filterSelect, color: f.dateTo ? 'var(--text-1)' : 'var(--text-2)' }}
               value={f.dateTo} onChange={e => setFilter({ dateTo: e.target.value, datePreset: 'custom' })} />
 
             <input type="text" inputMode="decimal" placeholder={`Min ${currency}`} title={`Najmanji iznos u ${currency}`}
@@ -735,7 +735,7 @@ export default function Transactions() {
               {picker(f.txType, v => ({ txType: v }), 'Svi tipovi',
                 [opt('direct', 'Direktna'), opt('invoice_payment', 'Plaćanje fakture'), opt('credit_payment', 'Otplata kredita')])}
               {classificationPickers}
-              {toggle(f.unclassified, 'Neklasifikovano', { unclassified: !f.unclassified }, '#F5A623')}
+              {toggle(f.unclassified, 'Neklasifikovano', { unclassified: !f.unclassified }, 'var(--amber)')}
             </>}
 
             {/* ── Invoices ─────────────────────────────────────────────── */}
@@ -748,12 +748,12 @@ export default function Transactions() {
                   `Reconciled` were choices that always came back empty. */}
               {picker(f.invoiceStatus, v => ({ invoiceStatus: v }), 'Svi statusi',
                 [opt('unpaid', 'Neplaćeno'), opt('partial', 'Delimično'), opt('paid', 'Plaćeno')])}
-              {toggle(f.overdue, 'U kašnjenju', { overdue: !f.overdue }, '#FF5B5A')}
+              {toggle(f.overdue, 'U kašnjenju', { overdue: !f.overdue }, 'var(--red)')}
               <input type="date" title="Datum dospeća od"
-                style={{ ...s.filterSelect, color: f.dueFrom ? '#DCE9F6' : '#7A9BB8' }}
+                style={{ ...s.filterSelect, color: f.dueFrom ? 'var(--text-1)' : 'var(--text-2)' }}
                 value={f.dueFrom} onChange={e => setFilter({ dueFrom: e.target.value })} />
               <input type="date" title="Datum dospeća do"
-                style={{ ...s.filterSelect, color: f.dueTo ? '#DCE9F6' : '#7A9BB8' }}
+                style={{ ...s.filterSelect, color: f.dueTo ? 'var(--text-1)' : 'var(--text-2)' }}
                 value={f.dueTo} onChange={e => setFilter({ dueTo: e.target.value })} />
               {searchPicker(f.partnerId, v => ({ partnerId: v }), 'Svi partneri',
                 partnerOpts, { maxWidth: '190px' })}
@@ -767,10 +767,10 @@ export default function Transactions() {
               {picker(f.ptDirection, v => ({ ptDirection: v }), 'Uplate i isplate',
                 [opt('in', 'Uplata'), opt('out', 'Isplata')])}
               <input type="month" title="Period od"
-                style={{ ...s.filterSelect, color: f.periodFrom ? '#DCE9F6' : '#7A9BB8' }}
+                style={{ ...s.filterSelect, color: f.periodFrom ? 'var(--text-1)' : 'var(--text-2)' }}
                 value={f.periodFrom} onChange={e => setFilter({ periodFrom: e.target.value })} />
               <input type="month" title="Period do"
-                style={{ ...s.filterSelect, color: f.periodTo ? '#DCE9F6' : '#7A9BB8' }}
+                style={{ ...s.filterSelect, color: f.periodTo ? 'var(--text-1)' : 'var(--text-2)' }}
                 value={f.periodTo} onChange={e => setFilter({ periodTo: e.target.value })} />
               {searchPicker(f.partnerId, v => ({ partnerId: v }), 'Svi partneri',
                 partnerOpts, { maxWidth: '190px' })}
@@ -788,8 +788,8 @@ export default function Transactions() {
             filteredInvoices.length === 0 ? (
               <div style={s.emptyState}>
                 <div style={{ fontSize: '32px', marginBottom: '12px' }}>📄</div>
-                <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '6px' }}>Još nema faktura</div>
-                <div style={{ fontSize: '13px', color: '#7A9BB8', marginBottom: '20px' }}>Kliknite „Nova faktura“ da dodate prvu P&L stavku.</div>
+                <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '6px' }}>Još nema faktura</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-2)', marginBottom: '20px' }}>Kliknite „Nova faktura“ da dodate prvu P&L stavku.</div>
                 <button style={s.btnInvoice} onClick={() => setShowInvoiceDialog(true)}>📄 Nova faktura</button>
               </div>
             ) : (
@@ -806,9 +806,9 @@ export default function Transactions() {
                   {filteredInvoices.map((inv, i) => {
                     const isOverdue = inv.due_date && new Date(inv.due_date) < new Date() && ['unpaid', 'partial'].includes(inv.calculated_status)
                     return (
-                      <tr key={inv.id} style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                      <tr key={inv.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                         <td style={s.td}><span style={s.dateCell}>{inv.invoice_date}</span></td>
-                        <td style={s.td}><span style={{ ...s.dateCell, color: isOverdue ? '#FF5B5A' : '#7A9BB8', fontWeight: isOverdue ? '600' : '400' }}>{inv.due_date || '—'}{isOverdue && ' ⚠️'}</span></td>
+                        <td style={s.td}><span style={{ ...s.dateCell, color: isOverdue ? 'var(--red)' : 'var(--text-2)', fontWeight: isOverdue ? '600' : '400' }}>{inv.due_date || '—'}{isOverdue && ' ⚠️'}</span></td>
                         <td style={s.td}><span style={s.partnerCell}>{inv.partner_name || '—'}</span></td>
                         <td style={s.td}>
                           <span style={s.invNumCell}>{inv.invoice_number || '—'}</span>
@@ -818,13 +818,13 @@ export default function Transactions() {
                               onClick={e => { e.stopPropagation(); setDocsInvoiceId(inv.id) }}>📎</button>
                           )}
                         </td>
-                        <td style={s.td}><span style={{ ...s.badge, background: inv.type === 'expense' ? '#FCEBEB' : '#E1F5EE', color: inv.type === 'expense' ? '#A32D2D' : '#085041' }}>{valueLabel(inv.type)}</span></td>
+                        <td style={s.td}><span style={{ ...s.badge, background: inv.type === 'expense' ? 'var(--chip-red-bg)' : 'var(--chip-green-bg)', color: inv.type === 'expense' ? 'var(--chip-red-fg)' : 'var(--chip-green-fg)' }}>{valueLabel(inv.type)}</span></td>
                         <td style={s.td}><span style={s.catCell}>{inv.pl_category || inv.revenue_stream || '—'}</span></td>
                         <td style={s.td}><span style={s.compCell}>{projectLabelById(projects, inv.project_id, inv.project_name)}</span></td>
                         <td style={s.td}><span style={s.compCell}>{inv.company_name || '—'}</span></td>
                         <td style={{ ...s.td, textAlign: 'right' as const }}><span style={s.amtCell}>{fmtMoney(inv.amount || 0, inv.currency)}</span></td>
-                        <td style={{ ...s.td, textAlign: 'right' as const }}><span style={{ ...s.amtCell, color: (pick(inv, 'remaining') ?? 0) > 0.01 ? '#FF5B5A' : '#00D47E' }}>{format(pick(inv, 'remaining'))}</span></td>
-                        <td style={s.td}><span style={{ ...s.badge, background: invoiceStatusColors[inv.calculated_status]?.bg, color: invoiceStatusColors[inv.calculated_status]?.color }}>{valueLabel(inv.calculated_status)}</span>{closureNote(inv) && <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '2px', whiteSpace: 'nowrap' as const }}>{closureNote(inv)}</div>}</td>
+                        <td style={{ ...s.td, textAlign: 'right' as const }}><span style={{ ...s.amtCell, color: (pick(inv, 'remaining') ?? 0) > 0.01 ? 'var(--red)' : 'var(--green)' }}>{format(pick(inv, 'remaining'))}</span></td>
+                        <td style={s.td}><span style={{ ...s.badge, background: invoiceStatusColors[inv.calculated_status]?.bg, color: invoiceStatusColors[inv.calculated_status]?.color }}>{valueLabel(inv.calculated_status)}</span>{closureNote(inv) && <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>{closureNote(inv)}</div>}</td>
                         <td style={s.td} onClick={e => e.stopPropagation()}>
                           <div style={{ position: 'relative' }}>
                             <button style={s.editBtn} onClick={() => setShowMenu(showMenu === inv.id ? null : inv.id)}>···</button>
@@ -833,7 +833,7 @@ export default function Transactions() {
                                 <div style={s.contextItem} onClick={() => handleEditInvoice(inv)}>✏️ Izmeni</div>
                                 <div style={s.contextItem} onClick={() => { setDocsInvoiceId(inv.id); setShowMenu(null) }}>📎 Dokumenti</div>
                                 <div style={s.contextItem} onClick={() => { setReconcileSource({ type: 'invoice', id: inv.id }); setShowMenu(null) }}>🔗 Upari</div>
-                                <div style={{ ...s.contextItem, color: '#FF5B5A' }} onClick={() => deleteInvoice(inv.id)}>🗑 Obriši</div>
+                                <div style={{ ...s.contextItem, color: 'var(--red)' }} onClick={() => deleteInvoice(inv.id)}>🗑 Obriši</div>
                               </div>
                             )}
                           </div>
@@ -850,8 +850,8 @@ export default function Transactions() {
             filteredTransactions.length === 0 ? (
               <div style={s.emptyState}>
                 <div style={{ fontSize: '32px', marginBottom: '12px' }}>💳</div>
-                <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '6px' }}>Još nema transakcija</div>
-                <div style={{ fontSize: '13px', color: '#7A9BB8', marginBottom: '20px' }}>Kliknite „Nova transakcija“ ili koristite grupni uvoz.</div>
+                <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '6px' }}>Još nema transakcija</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-2)', marginBottom: '20px' }}>Kliknite „Nova transakcija“ ili koristite grupni uvoz.</div>
                 <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' as const }}>
                   <button style={s.btnTransaction} className="mf-primary-action"
                     onClick={() => setShowTransactionDialog(true)}>💳 Nova transakcija</button>
@@ -876,18 +876,18 @@ export default function Transactions() {
                 </thead>
                 <tbody>
                   {filteredTransactions.map((t, i) => (
-                    <tr key={t.id} style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                    <tr key={t.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                       <td style={s.td}><span style={s.dateCell}>{t.transaction_date}</span></td>
                       <td style={s.td}><span style={s.partnerCell}>{t.partners?.name || '—'}</span></td>
-                      <td style={s.td}><span style={{ ...s.badge, background: txTypeColors[t.type]?.bg, color: txTypeColors[t.type]?.color }}>{valueLabel(t.type)}</span>{isRefundRow(t) && <span style={{ ...s.badge, marginLeft: '6px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' }}>{REFUND_TAG}</span>}</td>
-                      <td style={s.td}><span style={s.catCell}>{t.pl_impact ? (t.pl_category || t.revenue_stream || '—') : <span style={{ color: 'rgba(255,255,255,0.30)', fontSize: '11px' }}>preko fakture</span>}</span></td>
+                      <td style={s.td}><span style={{ ...s.badge, background: txTypeColors[t.type]?.bg, color: txTypeColors[t.type]?.color }}>{valueLabel(t.type)}</span>{isRefundRow(t) && <span style={{ ...s.badge, marginLeft: '6px', background: 'var(--green-bg)', color: 'var(--green)' }}>{REFUND_TAG}</span>}</td>
+                      <td style={s.td}><span style={s.catCell}>{t.pl_impact ? (t.pl_category || t.revenue_stream || '—') : <span style={{ color: 'var(--text-3)', fontSize: '11px' }}>preko fakture</span>}</span></td>
                       <td style={s.td}><span style={s.compCell}>{projectLabelById(projects, t.project_id)}</span></td>
                       <td style={s.td}><span style={s.descCell}>{t.note || '—'}</span></td>
                       <td style={s.td}><span style={s.compCell}>{t.companies?.name || '—'}</span></td>
                       <td style={s.td}><span style={s.compCell}>{t.banks?.name || '—'}</span></td>
                       <td style={{ ...s.td, textAlign: 'right' as const }}><span style={s.amtCell}>{fmtMoney(t.amount || 0, t.currency)}</span></td>
                       <td style={{ ...s.td, textAlign: 'right' as const }}><span style={s.bookCell}>{format(pick(t))}</span></td>
-                      <td style={s.td}>{t.pl_impact ? <span style={{ ...s.badge, background: '#E1F5EE', color: '#085041' }}>✓ P&L</span> : <span style={{ ...s.badge, background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.30)' }}>Samo novac</span>}</td>
+                      <td style={s.td}>{t.pl_impact ? <span style={{ ...s.badge, background: 'var(--chip-green-bg)', color: 'var(--chip-green-fg)' }}>✓ P&L</span> : <span style={{ ...s.badge, background: 'var(--ink-a06)', color: 'var(--text-3)' }}>Samo novac</span>}</td>
                       <td style={s.td} onClick={e => e.stopPropagation()}>
                         <div style={{ position: 'relative' }}>
                           <button style={s.editBtn} onClick={() => setShowMenu(showMenu === t.id ? null : t.id)}>···</button>
@@ -895,7 +895,7 @@ export default function Transactions() {
                             <div style={s.contextMenu}>
                               <div style={s.contextItem} onClick={() => handleEditTransaction(t)}>✏️ Izmeni</div>
                               {t.type === 'direct' && <div style={s.contextItem} onClick={() => { setReconcileSource({ type: 'transaction', id: t.id }); setShowMenu(null) }}>🔗 Upari</div>}
-                              <div style={{ ...s.contextItem, color: '#FF5B5A' }} onClick={() => deleteTransaction(t)}>🗑 Obriši</div>
+                              <div style={{ ...s.contextItem, color: 'var(--red)' }} onClick={() => deleteTransaction(t)}>🗑 Obriši</div>
                             </div>
                           )}
                         </div>
@@ -911,8 +911,8 @@ export default function Transactions() {
             filteredPassthroughs.length === 0 ? (
               <div style={s.emptyState}>
                 <div style={{ fontSize: '32px', marginBottom: '12px' }}>⚡</div>
-                <div style={{ fontSize: '15px', fontWeight: '500', color: '#DCE9F6', marginBottom: '6px' }}>Nema prolaznih stavki</div>
-                <div style={{ fontSize: '13px', color: '#7A9BB8', marginBottom: '20px' }}>Koristite „Nova transakcija“ i izaberite tip Prolazna stavka.</div>
+                <div style={{ fontSize: '15px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '6px' }}>Nema prolaznih stavki</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-2)', marginBottom: '20px' }}>Koristite „Nova transakcija“ i izaberite tip Prolazna stavka.</div>
               </div>
             ) : (
               <table style={s.table}>
@@ -926,11 +926,11 @@ export default function Transactions() {
                 </thead>
                 <tbody>
                   {filteredPassthroughs.map((p, i) => (
-                    <tr key={p.id} style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                    <tr key={p.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                       <td style={s.td}><span style={s.dateCell}>{p.transaction_date}</span></td>
                       <td style={s.td}><span style={s.dateCell}>{p.period_month}</span></td>
                       <td style={s.td}><span style={s.partnerCell}>{p.partners?.name || '—'}</span></td>
-                      <td style={s.td}><span style={{ ...s.badge, background: p.direction === 'in' ? '#E1F5EE' : '#FCEBEB', color: p.direction === 'in' ? '#085041' : '#A32D2D' }}>{p.direction === 'in' ? '📥 UPLATA' : '📤 ISPLATA'}</span></td>
+                      <td style={s.td}><span style={{ ...s.badge, background: p.direction === 'in' ? 'var(--chip-green-bg)' : 'var(--chip-red-bg)', color: p.direction === 'in' ? 'var(--chip-green-fg)' : 'var(--chip-red-fg)' }}>{p.direction === 'in' ? '📥 UPLATA' : '📤 ISPLATA'}</span></td>
                       <td style={s.td}><span style={s.compCell}>{p.companies?.name || '—'}</span></td>
                       <td style={s.td}><span style={s.compCell}>{p.banks?.name || '—'}</span></td>
                       <td style={s.td}><span style={s.descCell}>{p.note || '—'}</span></td>
@@ -943,7 +943,7 @@ export default function Transactions() {
                           {showMenu === p.id && (
                             <div style={s.contextMenu}>
                               <div style={s.contextItem} onClick={() => handleEditPassthrough(p)}>✏️ Izmeni</div>
-                              <div style={{ ...s.contextItem, color: '#FF5B5A' }} onClick={() => deletePassthrough(p.id)}>🗑 Obriši</div>
+                              <div style={{ ...s.contextItem, color: 'var(--red)' }} onClick={() => deletePassthrough(p.id)}>🗑 Obriši</div>
                             </div>
                           )}
                         </div>
@@ -1037,68 +1037,68 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
   btnGroup: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' as const },
-  btnInvoice: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 16px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
-  btnTransaction: { background: '#185FA5', color: '#fff', border: 'none', borderRadius: '8px', padding: '9px 16px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
+  btnInvoice: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 16px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
+  btnTransaction: { background: 'var(--entity-sfbc)', color: 'var(--white)', border: 'none', borderRadius: '8px', padding: '9px 16px', fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
   summaryRow: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '12px', marginBottom: '1.5rem' },
-  summaryCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '14px 16px' },
-  summaryCardAlert: { border: '1px solid rgba(255,91,90,0.3)', background: 'rgba(255,91,90,0.07)' },
+  summaryCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px' },
+  summaryCardAlert: { border: '1px solid var(--red-a30)', background: 'var(--red-a07)' },
   autoMatchBtn: {
     marginTop: '4px', background: 'transparent', border: 'none', padding: 0,
-    color: '#F5A623', fontSize: '11px', fontWeight: 600, cursor: 'pointer',
+    color: 'var(--amber)', fontSize: '11px', fontWeight: 600, cursor: 'pointer',
     fontFamily: "'Inter', system-ui, sans-serif", textAlign: 'left',
   },
-  summaryCardWarn: { border: '1px solid rgba(245,166,35,0.3)', background: 'rgba(245,166,35,0.07)' },
-  summaryLabel: { fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
-  summaryVal: { fontSize: '22px', fontWeight: '500', color: '#DCE9F6', marginBottom: '4px' },
-  summarySub: { fontSize: '11px', color: '#7A9BB8' },
-  tabBar: { display: 'flex', alignItems: 'center', borderBottom: '0.5px solid rgba(255,255,255,0.075)', marginBottom: '1rem' },
-  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 18px', border: 'none', background: 'transparent', color: '#7A9BB8', cursor: 'pointer', borderBottom: '2px solid transparent', marginBottom: '-0.5px', display: 'flex', alignItems: 'center', gap: '6px' },
-  tabActive: { color: '#DCE9F6', borderBottom: '2px solid #00D47E', fontWeight: '500' },
-  tabCount: { fontSize: '10px', fontWeight: '500', padding: '1px 6px', borderRadius: '10px', background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.30)' },
-  tabCountActive: { background: 'rgba(0,212,126,0.12)', color: '#00D47E' },
+  summaryCardWarn: { border: '1px solid var(--amber-a30)', background: 'var(--amber-a07)' },
+  summaryLabel: { fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
+  summaryVal: { fontSize: '22px', fontWeight: '500', color: 'var(--text-1)', marginBottom: '4px' },
+  summarySub: { fontSize: '11px', color: 'var(--text-2)' },
+  tabBar: { display: 'flex', alignItems: 'center', borderBottom: '0.5px solid var(--border)', marginBottom: '1rem' },
+  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 18px', border: 'none', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', borderBottom: '2px solid transparent', marginBottom: '-0.5px', display: 'flex', alignItems: 'center', gap: '6px' },
+  tabActive: { color: 'var(--text-1)', borderBottom: '2px solid var(--green)', fontWeight: '500' },
+  tabCount: { fontSize: '10px', fontWeight: '500', padding: '1px 6px', borderRadius: '10px', background: 'var(--ink-a06)', color: 'var(--text-3)' },
+  tabCountActive: { background: 'var(--green-bg)', color: 'var(--green)' },
   filterBar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem', flexWrap: 'wrap' as const },
   resultBar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' as const },
-  resultFigure: { display: 'flex', alignItems: 'baseline', gap: '7px', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 14px', whiteSpace: 'nowrap' as const },
-  resultCount: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6' },
-  resultDot: { fontSize: '13px', color: 'rgba(255,255,255,0.30)' },
-  resultSum: { fontSize: '14px', fontWeight: '600', color: '#00D47E', fontFamily: "'DM Mono', 'Fira Mono', monospace" },
-  resultMuted: { fontSize: '12px', color: '#7A9BB8' },
-  resultWarn: { fontSize: '10px', fontWeight: '600', padding: '1px 7px', borderRadius: '4px', background: 'rgba(245,166,35,0.15)', color: '#F5A623' },
+  resultFigure: { display: 'flex', alignItems: 'baseline', gap: '7px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 14px', whiteSpace: 'nowrap' as const },
+  resultCount: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' },
+  resultDot: { fontSize: '13px', color: 'var(--text-3)' },
+  resultSum: { fontSize: '14px', fontWeight: '600', color: 'var(--green)', fontFamily: "'DM Mono', 'Fira Mono', monospace" },
+  resultMuted: { fontSize: '12px', color: 'var(--text-2)' },
+  resultWarn: { fontSize: '10px', fontWeight: '600', padding: '1px 7px', borderRadius: '4px', background: 'var(--amber-a15)', color: 'var(--amber)' },
   chipWrap: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' as const, flex: 1 },
-  chip: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: '#DCE9F6', background: 'rgba(78,168,255,0.10)', border: '1px solid rgba(78,168,255,0.30)', borderRadius: '20px', padding: '4px 6px 4px 11px', whiteSpace: 'nowrap' as const },
-  chipX: { background: 'none', border: 'none', color: '#7A9BB8', cursor: 'pointer', fontSize: '11px', lineHeight: 1, padding: '2px 4px', fontFamily: "'Inter', system-ui, sans-serif" },
-  clearAll: { fontFamily: 'system-ui,sans-serif', fontSize: '11.5px', cursor: 'pointer', color: '#FF5B5A', border: '1px solid rgba(255,91,90,0.3)', background: 'rgba(255,91,90,0.08)', borderRadius: '20px', padding: '4px 11px', whiteSpace: 'nowrap' as const },
-  errorBar: { border: '1px solid rgba(255,91,90,0.3)', background: 'rgba(255,91,90,0.08)', color: '#FF5B5A', borderRadius: '8px', padding: '9px 14px', fontSize: '12px', marginBottom: '10px' },
-  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', flex: '1', minWidth: '200px' },
-  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  totalBadge: { fontSize: '13px', color: '#7A9BB8', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', marginLeft: 'auto', whiteSpace: 'nowrap' as const },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'visible' },
+  chip: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: 'var(--text-1)', background: 'var(--blue-a10)', border: '1px solid var(--blue-a30)', borderRadius: '20px', padding: '4px 6px 4px 11px', whiteSpace: 'nowrap' as const },
+  chipX: { background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', fontSize: '11px', lineHeight: 1, padding: '2px 4px', fontFamily: "'Inter', system-ui, sans-serif" },
+  clearAll: { fontFamily: 'system-ui,sans-serif', fontSize: '11.5px', cursor: 'pointer', color: 'var(--red)', border: '1px solid var(--red-a30)', background: 'var(--red-a08)', borderRadius: '20px', padding: '4px 11px', whiteSpace: 'nowrap' as const },
+  errorBar: { border: '1px solid var(--red-a30)', background: 'var(--red-a08)', color: 'var(--red)', borderRadius: '8px', padding: '9px 14px', fontSize: '12px', marginBottom: '10px' },
+  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', flex: '1', minWidth: '200px' },
+  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  totalBadge: { fontSize: '13px', color: 'var(--text-2)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', marginLeft: 'auto', whiteSpace: 'nowrap' as const },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'visible' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#111F30' },
-  th: { padding: '10px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
-  td: { padding: '10px 12px', verticalAlign: 'middle' as const, color: '#DCE9F6' },
+  thead: { background: 'var(--surface-2)' },
+  th: { padding: '10px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
+  td: { padding: '10px 12px', verticalAlign: 'middle' as const, color: 'var(--text-1)' },
   emptyState: { padding: '3rem', textAlign: 'center' as const },
-  dateCell: { fontSize: '12px', color: '#7A9BB8', whiteSpace: 'nowrap' as const },
-  partnerCell: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6' },
+  dateCell: { fontSize: '12px', color: 'var(--text-2)', whiteSpace: 'nowrap' as const },
+  partnerCell: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' },
   docsBtn: { marginLeft: '6px', background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px', padding: 0 },
-  invNumCell: { fontSize: '11px', color: '#7A9BB8', fontFamily: 'monospace', background: 'rgba(255,255,255,0.05)', padding: '2px 6px', borderRadius: '4px' },
-  catCell: { fontSize: '11px', color: '#7A9BB8' },
-  descCell: { fontSize: '11px', color: '#7A9BB8', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, display: 'block' },
-  compCell: { fontSize: '11px', color: '#7A9BB8' },
-  amtCell: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6', whiteSpace: 'nowrap' as const },
-  bookCell: { fontSize: '13px', fontWeight: '500', color: '#00D47E', whiteSpace: 'nowrap' as const },
+  invNumCell: { fontSize: '11px', color: 'var(--text-2)', fontFamily: 'monospace', background: 'var(--ink-a05)', padding: '2px 6px', borderRadius: '4px' },
+  catCell: { fontSize: '11px', color: 'var(--text-2)' },
+  descCell: { fontSize: '11px', color: 'var(--text-2)', maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const, display: 'block' },
+  compCell: { fontSize: '11px', color: 'var(--text-2)' },
+  amtCell: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)', whiteSpace: 'nowrap' as const },
+  bookCell: { fontSize: '13px', fontWeight: '500', color: 'var(--green)', whiteSpace: 'nowrap' as const },
   badge: { fontSize: '10px', fontWeight: '500', padding: '2px 8px', borderRadius: '20px', textTransform: 'capitalize' as const, whiteSpace: 'nowrap' as const },
-  editBtn: { background: 'none', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', color: '#7A9BB8', fontSize: '14px' },
-  contextMenu: { position: 'absolute' as const, right: 0, top: '100%', marginTop: '4px', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', zIndex: 9999, minWidth: '140px', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
-  contextItem: { padding: '8px 14px', fontSize: '13px', color: '#DCE9F6', cursor: 'pointer', borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
-  pagination: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '14px 16px', borderTop: '1px solid rgba(255,255,255,0.07)', background: '#0A1525' },
-  pageBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 16px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', background: 'transparent', color: '#DCE9F6', cursor: 'pointer' },
+  editBtn: { background: 'none', border: '1px solid var(--ink-a10)', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', color: 'var(--text-2)', fontSize: '14px' },
+  contextMenu: { position: 'absolute' as const, right: 0, top: '100%', marginTop: '4px', background: 'var(--surface)', border: '1px solid var(--ink-a10)', borderRadius: '8px', zIndex: 9999, minWidth: '140px', boxShadow: '0 4px 20px var(--shade-a40)' },
+  contextItem: { padding: '8px 14px', fontSize: '13px', color: 'var(--text-1)', cursor: 'pointer', borderBottom: '0.5px solid var(--ink-a05)' },
+  pagination: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '14px 16px', borderTop: '1px solid var(--ink-a07)', background: 'var(--surface-deep)' },
+  pageBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 16px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'transparent', color: 'var(--text-1)', cursor: 'pointer' },
   pageBtnDisabled: { opacity: 0.35, cursor: 'not-allowed' },
-  pageInfo: { fontSize: '12px', color: '#7A9BB8', minWidth: '110px', textAlign: 'center' as const },
+  pageInfo: { fontSize: '12px', color: 'var(--text-2)', minWidth: '110px', textAlign: 'center' as const },
 }
 
 // The searchable pickers wear exactly the chrome of the native selects beside
@@ -1113,5 +1113,5 @@ const s: Record<string, React.CSSProperties> = {
 const { border: _filterBorder, ...filterChrome } = s.filterSelect
 const filterSearchStyle: React.CSSProperties = {
   ...filterChrome,
-  borderWidth: '1px', borderStyle: 'solid', borderColor: 'rgba(255,255,255,0.075)',
+  borderWidth: '1px', borderStyle: 'solid', borderColor: 'var(--border)',
 }
