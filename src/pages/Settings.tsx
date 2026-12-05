@@ -180,7 +180,7 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
               <div key={c.id} style={{ ...s.itemRow, ...(selectedCompany?.id === c.id ? s.itemRowActive : {}), cursor: 'pointer' }} onClick={() => setSelectedCompany(c)}>
                 <div>
                   <div style={s.itemName}>{c.name}</div>
-                  <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.30)', marginTop: '2px' }}>{profiles[c.id] ? '✓ Profil je unet' : 'Profil još nije unet'}</div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-3)', marginTop: '2px' }}>{profiles[c.id] ? '✓ Profil je unet' : 'Profil još nije unet'}</div>
                 </div>
               </div>
             ))}
@@ -193,7 +193,7 @@ function CompanyProfilesTab({ canEdit }: { canEdit: boolean }) {
               <div style={s.colHeader}>
                 <div style={s.colTitle}>🏢 {selectedCompany.name} — Pravni podaci</div>
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  {saved && <span style={{ fontSize: '12px', color: '#00D47E', fontWeight: '500' }}>✓ Sačuvano</span>}
+                  {saved && <span style={{ fontSize: '12px', color: 'var(--green)', fontWeight: '500' }}>✓ Sačuvano</span>}
                   {canEdit && <button style={s.addBtn} onClick={saveProfile} disabled={saving}>{saving ? 'Čuvanje…' : 'Sačuvaj izmene'}</button>}
                 </div>
               </div>
@@ -433,34 +433,34 @@ export const settingsStyles: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
-  tabBar: { display: 'flex', gap: 0, borderBottom: '1px solid rgba(255,255,255,0.075)', marginBottom: '1.5rem', overflowX: 'auto' as const },
-  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 20px', border: 'none', background: 'transparent', color: '#7A9BB8', cursor: 'pointer', borderBottom: '2px solid transparent', marginBottom: '-0.5px', whiteSpace: 'nowrap' as const },
-  tabActive: { color: '#DCE9F6', borderBottomColor: '#00D47E', fontWeight: '500' },
-  readOnlyBanner: { background: 'rgba(245,166,35,0.10)', border: '1px solid rgba(245,166,35,0.3)', borderRadius: '8px', padding: '8px 14px', fontSize: '12px', color: '#F5A623', marginBottom: '16px' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
+  tabBar: { display: 'flex', gap: 0, borderBottom: '1px solid var(--border)', marginBottom: '1.5rem', overflowX: 'auto' as const },
+  tab: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '10px 20px', border: 'none', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', borderBottom: '2px solid transparent', marginBottom: '-0.5px', whiteSpace: 'nowrap' as const },
+  tabActive: { color: 'var(--text-1)', borderBottomColor: 'var(--green)', fontWeight: '500' },
+  readOnlyBanner: { background: 'var(--amber-a10)', border: '1px solid var(--amber-a30)', borderRadius: '8px', padding: '8px 14px', fontSize: '12px', color: 'var(--amber)', marginBottom: '16px' },
   twoCol: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', alignItems: 'start' },
-  colPanel: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden' },
-  colHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid rgba(255,255,255,0.075)', background: '#111F30' },
-  colTitle: { fontSize: '13px', fontWeight: '500', color: '#DCE9F6' },
-  colCount: { fontSize: '11px', fontWeight: '500', padding: '2px 8px', borderRadius: '10px', background: 'rgba(0,212,126,0.12)', color: '#00D47E' },
+  colPanel: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' },
+  colHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)' },
+  colTitle: { fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' },
+  colCount: { fontSize: '11px', fontWeight: '500', padding: '2px 8px', borderRadius: '10px', background: 'var(--green-bg)', color: 'var(--green)' },
   itemList: { maxHeight: '420px', overflowY: 'auto' as const },
-  itemRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 14px', borderBottom: '0.5px solid rgba(255,255,255,0.05)', cursor: 'pointer' },
-  itemRowActive: { background: 'rgba(0,212,126,0.06)', borderLeft: '3px solid #00D47E' },
-  itemName: { fontSize: '13px', color: '#DCE9F6' },
+  itemRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 14px', borderBottom: '0.5px solid var(--ink-a05)', cursor: 'pointer' },
+  itemRowActive: { background: 'var(--green-a06)', borderLeft: '3px solid var(--green)' },
+  itemName: { fontSize: '13px', color: 'var(--text-1)' },
   itemActions: { display: 'flex', gap: '4px', flexShrink: 0 },
   iconBtn: { background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px', padding: '2px 4px', borderRadius: '4px', opacity: 0.6 },
-  saveBtn: { background: '#00D47E', border: 'none', cursor: 'pointer', fontSize: '12px', padding: '2px 8px', borderRadius: '4px', color: '#060E1A' },
-  inlineInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '4px 8px', border: '1px solid #00D47E', borderRadius: '6px', outline: 'none', flex: 1, color: '#DCE9F6', background: '#111F30' },
-  addRow: { display: 'flex', gap: '6px', padding: '10px 12px', borderTop: '1px solid rgba(255,255,255,0.075)', background: '#111F30' },
-  addInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', outline: 'none', flex: 1, color: '#DCE9F6', background: '#0D1B2C' },
-  addBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 14px', border: 'none', borderRadius: '8px', background: '#00D47E', color: '#060E1A', cursor: 'pointer', whiteSpace: 'nowrap' as const },
-  emptyHint: { padding: '2rem', textAlign: 'center' as const, color: 'rgba(255,255,255,0.30)', fontSize: '13px' },
-  loading: { padding: '2rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '14px' },
+  saveBtn: { background: 'var(--green)', border: 'none', cursor: 'pointer', fontSize: '12px', padding: '2px 8px', borderRadius: '4px', color: 'var(--on-accent)' },
+  inlineInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '4px 8px', border: '1px solid var(--green)', borderRadius: '6px', outline: 'none', flex: 1, color: 'var(--text-1)', background: 'var(--surface-2)' },
+  addRow: { display: 'flex', gap: '6px', padding: '10px 12px', borderTop: '1px solid var(--border)', background: 'var(--surface-2)' },
+  addInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', outline: 'none', flex: 1, color: 'var(--text-1)', background: 'var(--surface)' },
+  addBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 14px', border: 'none', borderRadius: '8px', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', whiteSpace: 'nowrap' as const },
+  emptyHint: { padding: '2rem', textAlign: 'center' as const, color: 'var(--text-3)', fontSize: '13px' },
+  loading: { padding: '2rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '14px' },
   formField: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
-  formLabel: { fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
-  formInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', outline: 'none', color: '#DCE9F6', background: '#111F30' },
-  deleteBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', fontWeight: '500', padding: '2px 8px', border: '1px solid rgba(255,91,90,0.4)', borderRadius: '5px', background: 'rgba(255,91,90,0.10)', color: '#FF5B5A', cursor: 'pointer', flexShrink: 0 },
+  formLabel: { fontSize: '10px', fontWeight: '500', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
+  formInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '7px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', outline: 'none', color: 'var(--text-1)', background: 'var(--surface-2)' },
+  deleteBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', fontWeight: '500', padding: '2px 8px', border: '1px solid var(--red-a40)', borderRadius: '5px', background: 'var(--red-a10)', color: 'var(--red)', cursor: 'pointer', flexShrink: 0 },
 }
 
 const s = settingsStyles

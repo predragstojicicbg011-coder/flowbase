@@ -119,7 +119,7 @@ export default function AdditionsTab({ month, people, eurRate }: {
         <div style={s.stat}>Ostala primanja <b>{money(totals.otherIncome)}</b></div>
         <div style={s.stat}>Neoporezivo <b>{money(totals.nonTaxable)}</b></div>
         {!eurRate && rows.some(a => a.currency !== 'RSD') && (
-          <div style={{ ...s.stat, color: '#FF8E8D' }}>
+          <div style={{ ...s.stat, color: 'var(--red-soft)' }}>
             Dodatak u evrima ne može da se preračuna — nema kursa za ovaj mesec
           </div>
         )}
@@ -142,22 +142,22 @@ export default function AdditionsTab({ month, people, eurRate }: {
             </thead>
             <tbody>
               {rows.map((a, i) => (
-                <tr key={a.id} style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                <tr key={a.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                   <td style={s.td}>
-                    <div style={{ color: '#00D47E', fontWeight: '600' }}>{nameOf(a.employee_id)}</div>
+                    <div style={{ color: 'var(--green)', fontWeight: '600' }}>{nameOf(a.employee_id)}</div>
                   </td>
                   <td style={s.td}>
-                    <div style={{ color: '#DCE9F6' }}>{a.label}</div>
+                    <div style={{ color: 'var(--text-1)' }}>{a.label}</div>
                     <div style={s.small}>{kindLabel(a.kind)}</div>
                   </td>
                   <td style={s.td}>
                     <span style={{
                       ...s.badge,
-                      background: a.treatment === 'salary' ? 'rgba(0,212,126,0.12)'
-                        : a.treatment === 'other_income' ? 'rgba(78,168,255,0.13)'
-                        : 'rgba(255,255,255,0.06)',
-                      color: a.treatment === 'salary' ? '#00D47E'
-                        : a.treatment === 'other_income' ? '#4EA8FF' : '#7A9BB8',
+                      background: a.treatment === 'salary' ? 'var(--green-bg)'
+                        : a.treatment === 'other_income' ? 'var(--blue-bg)'
+                        : 'var(--ink-a06)',
+                      color: a.treatment === 'salary' ? 'var(--green)'
+                        : a.treatment === 'other_income' ? 'var(--blue)' : 'var(--text-2)',
                     }}>
                       {treatmentLabel(a.treatment)}
                     </span>
@@ -166,7 +166,7 @@ export default function AdditionsTab({ month, people, eurRate }: {
                   <td style={s.tdRight}>
                     {a.currency === 'RSD' ? '—'
                       : amountInDinars(a, rates) > 0 ? money(amountInDinars(a, rates))
-                      : <span style={{ color: '#FF8E8D' }}>nema kursa</span>}
+                      : <span style={{ color: 'var(--red-soft)' }}>nema kursa</span>}
                   </td>
                   <td style={s.td}>
                     <div style={{ display: 'flex', gap: '6px' }}>
@@ -260,29 +260,29 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 const s: Record<string, React.CSSProperties> = {
-  empty: { padding: '2rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '13px' },
-  note: { background: 'rgba(78,168,255,0.07)', border: '1px solid rgba(78,168,255,0.20)', color: '#9BC4EC', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
+  empty: { padding: '2rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '13px' },
+  note: { background: 'var(--blue-a07)', border: '1px solid var(--blue-a20)', color: 'var(--blue-soft)', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
   bar: { display: 'flex', gap: '18px', marginBottom: '12px', flexWrap: 'wrap' as const },
-  stat: { fontSize: '12px', color: '#7A9BB8' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden', marginBottom: '6px' },
+  stat: { fontSize: '12px', color: 'var(--text-2)' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden', marginBottom: '6px' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '9px 11px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  thRight: { padding: '9px 11px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '9px 11px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)' },
+  thRight: { padding: '9px 11px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)' },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
   td: { padding: '8px 11px', verticalAlign: 'middle' as const },
-  tdRight: { padding: '8px 11px', textAlign: 'right' as const, color: '#7A9BB8', fontVariantNumeric: 'tabular-nums' },
-  small: { fontSize: '10.5px', color: '#5C7894', marginTop: '1px' },
+  tdRight: { padding: '8px 11px', textAlign: 'right' as const, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' },
+  small: { fontSize: '10.5px', color: 'var(--text-4)', marginTop: '1px' },
   badge: { fontSize: '11px', fontWeight: '500', padding: '3px 9px', borderRadius: '20px', whiteSpace: 'nowrap' as const },
-  sectionLabel: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', margin: '18px 0 8px' },
+  sectionLabel: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', margin: '18px 0 8px' },
   grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 16px' },
-  label: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '5px' },
-  hint: { fontSize: '11px', color: '#5C7894', marginTop: '4px' },
-  treatmentDetail: { fontSize: '11px', color: '#9BC4EC', marginTop: '6px', lineHeight: 1.5 },
-  input: { width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 10px', background: '#060E1A', color: '#DCE9F6', outline: 'none' },
-  primary: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
-  ghost: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
-  ghostSmall: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', padding: '3px 10px', fontSize: '11px', cursor: 'pointer' },
+  label: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '5px' },
+  hint: { fontSize: '11px', color: 'var(--text-4)', marginTop: '4px' },
+  treatmentDetail: { fontSize: '11px', color: 'var(--blue-soft)', marginTop: '6px', lineHeight: 1.5 },
+  input: { width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 10px', background: 'var(--page-bg)', color: 'var(--text-1)', outline: 'none' },
+  primary: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
+  ghost: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
+  ghostSmall: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '6px', padding: '3px 10px', fontSize: '11px', cursor: 'pointer' },
   deleteBtn: { background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px', opacity: 0.35 },
 }

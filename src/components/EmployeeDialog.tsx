@@ -271,7 +271,7 @@ export default function EmployeeDialog({ employee, companies, seniorityCoefficie
                     ? <>
                         {currentAllocation.department}
                       </>
-                    : <span style={{ color: '#C8A24A' }}>
+                    : <span style={{ color: 'var(--gold-2)' }}>
                         Nije raspoređen — za njega još ništa ne može da se proknjiži
                       </span>}
                 </div>
@@ -534,7 +534,7 @@ export function ContractsTab({ employee, contracts, seniorityCoefficient, onChan
               </div>
             </div>
             <div style={s.cardRow}>
-              <b style={{ color: '#DCE9F6' }}>
+              <b style={{ color: 'var(--text-1)' }}>
                 {fmtLocal(c.net_amount, c.currency)}
               </b>
               <span> neto, sa minulim radom</span>
@@ -545,7 +545,7 @@ export function ContractsTab({ employee, contracts, seniorityCoefficient, onChan
                 ? <span title={`Računa se od ${employee.seniority_from ? srDate(employee.seniority_from) : 'datuma koji nije unet'}, na dan ${srDate(asAt)}`}>
                     {' (na dan '}{srDate(asAt)}{')'}
                   </span>
-                : <span style={{ color: '#C8A24A' }}>{' (uneto ručno)'}</span>}
+                : <span style={{ color: 'var(--gold-2)' }}>{' (uneto ručno)'}</span>}
               {split
                 ? <>
                     {' · osnovna '}
@@ -553,7 +553,7 @@ export function ContractsTab({ employee, contracts, seniorityCoefficient, onChan
                     {' + minuli rad '}
                     {fmtNum(split.seniority)}
                   </>
-                : <span style={{ color: '#C8A24A' }}>
+                : <span style={{ color: 'var(--gold-2)' }}>
                     {' · koeficijent minulog rada nije unet, pa podela nije prikazana'}
                   </span>}
             </div>
@@ -571,9 +571,9 @@ export function ContractsTab({ employee, contracts, seniorityCoefficient, onChan
           {/* Said while it is being typed, not after it is saved. */}
           {consequences.length > 0 && (
             <div style={{
-              border: '1px solid rgba(245,166,35,0.35)', background: 'rgba(245,166,35,0.08)',
+              border: '1px solid var(--amber-a35)', background: 'var(--amber-a08)',
               borderRadius: '8px', padding: '10px 13px', marginBottom: '12px',
-              fontSize: '12px', color: '#F5A623', lineHeight: 1.6,
+              fontSize: '12px', color: 'var(--amber)', lineHeight: 1.6,
             }}>
               {consequences.map((c, i) => <div key={i}>{c}</div>)}
             </div>
@@ -623,7 +623,7 @@ export function ContractsTab({ employee, contracts, seniorityCoefficient, onChan
             <button style={s.ghost} onClick={() => { setEditing(null); setError(null) }}>
               Otkaži
             </button>
-            <span style={{ fontSize: '11.5px', color: '#7A9BB8' }}>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>
               Za povišicu otkažite i umesto toga dodajte novi ugovor — tako ostaje ono što su
               koštali raniji meseci.
             </span>
@@ -840,11 +840,11 @@ function DeductionsTab({ employee, deductions, partners, payerName, onChanged }:
               </div>
             </div>
             <div style={s.cardRow}>
-              <b style={{ color: off ? '#5C7894' : '#DCE9F6' }}>{money(d)}</b>
+              <b style={{ color: off ? 'var(--text-4)' : 'var(--text-1)' }}>{money(d)}</b>
               <span style={{
                 ...s.badge,
-                background: d.goes_to === 'third_party' ? 'rgba(255,91,90,0.13)' : 'rgba(255,255,255,0.06)',
-                color: d.goes_to === 'third_party' ? '#FF5B5A' : '#7A9BB8',
+                background: d.goes_to === 'third_party' ? 'var(--red-bg)' : 'var(--ink-a06)',
+                color: d.goes_to === 'third_party' ? 'var(--red)' : 'var(--text-2)',
               }}>
                 {/* The payee is shown either way. On an employer-held
                     deduction it is the EVIDENCE for that classification: the
@@ -1095,17 +1095,17 @@ function AllocationTab({ employee, rows, onChanged }: {
             <span style={s.chainWhat}>{what}</span>
             <span style={s.chainPath}>
               {heading(role)} &rsaquo;{' '}
-              <b style={{ color: draft.department ? '#00D47E' : '#C8A24A' }}>
+              <b style={{ color: draft.department ? 'var(--green)' : 'var(--gold-2)' }}>
                 {draft.department || 'izaberite sektor'}
               </b>
             </span>
           </div>
         ))}
-        <div style={{ ...s.chainRow, borderTop: '0.5px solid rgba(255,255,255,0.08)', paddingTop: '7px' }}>
+        <div style={{ ...s.chainRow, borderTop: '0.5px solid var(--ink-a08)', paddingTop: '7px' }}>
           <span style={s.chainWhat}>Ostala primanja</span>
           <span style={s.chainPath}>
             {heading('payroll_other_income')} &rsaquo;{' '}
-            <b style={{ color: draft.department ? '#00D47E' : '#C8A24A' }}>
+            <b style={{ color: draft.department ? 'var(--green)' : 'var(--gold-2)' }}>
               {draft.department || 'izaberite sektor'}
             </b>
           </span>
@@ -1141,7 +1141,7 @@ function AllocationTab({ employee, rows, onChanged }: {
             </div>
           </div>
           <div style={s.cardRow}>
-            <b style={{ color: '#DCE9F6' }}>{r.department}</b>
+            <b style={{ color: 'var(--text-1)' }}>{r.department}</b>
           </div>
           {r.note && <div style={s.cardNote}>{r.note}</div>}
         </div>
@@ -1289,7 +1289,7 @@ function AbsenceTab({ employee, rows, onChanged }: {
             </div>
           </div>
           <div style={s.cardRow}>
-            <b style={{ color: '#C8A24A' }}>{absenceLabel(r.reason)}</b>
+            <b style={{ color: 'var(--gold-2)' }}>{absenceLabel(r.reason)}</b>
           </div>
           {r.note && <div style={s.cardNote}>{r.note}</div>}
         </div>
@@ -1353,50 +1353,50 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 const s: Record<string, React.CSSProperties> = {
-  backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '24px' },
-  dialog: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '12px', width: '760px', maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' as const, fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px rgba(0,0,0,0.6)' },
+  backdrop: { position: 'fixed', inset: 0, background: 'var(--shade-a60)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '24px' },
+  dialog: { background: 'var(--surface)', border: '1px solid var(--ink-a09)', borderRadius: '12px', width: '760px', maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' as const, fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px var(--shade-a60)' },
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 12px' },
-  title: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: '#DCE9F6' },
-  sub: { fontSize: '12px', color: '#7A9BB8', marginTop: '3px' },
-  close: { background: 'none', border: 'none', color: '#7A9BB8', fontSize: '15px', cursor: 'pointer' },
-  tabs: { display: 'flex', gap: '4px', padding: '0 22px', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', color: '#7A9BB8', fontSize: '13px', padding: '8px 12px', cursor: 'pointer' },
-  tabOn: { color: '#00D47E', borderBottom: '2px solid #00D47E' },
+  title: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: 'var(--text-1)' },
+  sub: { fontSize: '12px', color: 'var(--text-2)', marginTop: '3px' },
+  close: { background: 'none', border: 'none', color: 'var(--text-2)', fontSize: '15px', cursor: 'pointer' },
+  tabs: { display: 'flex', gap: '4px', padding: '0 22px', borderBottom: '1px solid var(--border)' },
+  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', color: 'var(--text-2)', fontSize: '13px', padding: '8px 12px', cursor: 'pointer' },
+  tabOn: { color: 'var(--green)', borderBottom: '2px solid var(--green)' },
   body: { padding: '18px 22px', overflowY: 'auto' as const, flex: 1 },
-  footer: { display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.075)' },
+  footer: { display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '14px 22px', borderTop: '1px solid var(--border)' },
   grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 16px' },
-  label: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '5px' },
-  hint: { fontSize: '11px', color: '#5C7894', marginTop: '4px' },
-  input: { width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 10px', background: '#060E1A', color: '#DCE9F6', outline: 'none' },
-  checkLine: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#DCE9F6', padding: '8px 0' },
-  primary: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
-  ghost: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
-  danger: { background: 'none', color: '#FF5B5A', border: '1px solid rgba(255,91,90,0.35)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
-  ghostSmall: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', padding: '3px 10px', fontSize: '11px', cursor: 'pointer' },
-  error: { margin: '0 22px 10px', background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.5 },
-  hintBox: { background: 'rgba(78,168,255,0.07)', border: '1px solid rgba(78,168,255,0.20)', color: '#9BC4EC', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  sectionLabel: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', margin: '18px 0 8px' },
-  empty: { color: '#5C7894', fontSize: '13px', padding: '10px 0' },
-  card: { background: '#060E1A', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '9px', padding: '11px 13px', marginBottom: '8px' },
-  cardOpen: { border: '1px solid rgba(0,212,126,0.30)' },
+  label: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '5px' },
+  hint: { fontSize: '11px', color: 'var(--text-4)', marginTop: '4px' },
+  input: { width: '100%', boxSizing: 'border-box' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 10px', background: 'var(--page-bg)', color: 'var(--text-1)', outline: 'none' },
+  checkLine: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--text-1)', padding: '8px 0' },
+  primary: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
+  ghost: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
+  danger: { background: 'none', color: 'var(--red)', border: '1px solid var(--red-a35)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
+  ghostSmall: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '6px', padding: '3px 10px', fontSize: '11px', cursor: 'pointer' },
+  error: { margin: '0 22px 10px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.5 },
+  hintBox: { background: 'var(--blue-a07)', border: '1px solid var(--blue-a20)', color: 'var(--blue-soft)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  sectionLabel: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', margin: '18px 0 8px' },
+  empty: { color: 'var(--text-4)', fontSize: '13px', padding: '10px 0' },
+  card: { background: 'var(--page-bg)', border: '1px solid var(--ink-a06)', borderRadius: '9px', padding: '11px 13px', marginBottom: '8px' },
+  cardOpen: { border: '1px solid var(--green-a30)' },
   cardOff: { opacity: 0.55, borderStyle: 'dashed' as const },
-  offBanner: { margin: '0 22px 10px', background: 'rgba(200,162,74,0.10)', border: '1px solid rgba(200,162,74,0.30)', color: '#D8B96A', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55 },
-  readOnly: { fontSize: '13px', color: '#DCE9F6', padding: '8px 10px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' },
-  chainBox: { background: '#060E1A', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '9px', padding: '11px 13px', marginBottom: '14px' },
-  chainTitle: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '8px' },
+  offBanner: { margin: '0 22px 10px', background: 'var(--gold-a10)', border: '1px solid var(--gold-a30)', color: 'var(--gold)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55 },
+  readOnly: { fontSize: '13px', color: 'var(--text-1)', padding: '8px 10px', borderRadius: '8px', background: 'var(--ink-a03)', border: '1px solid var(--ink-a06)' },
+  chainBox: { background: 'var(--page-bg)', border: '1px solid var(--border)', borderRadius: '9px', padding: '11px 13px', marginBottom: '14px' },
+  chainTitle: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '8px' },
   chainRow: { display: 'flex', gap: '10px', alignItems: 'baseline', padding: '2px 0' },
-  chainWhat: { fontSize: '11px', color: '#7A9BB8', minWidth: '150px' },
-  chainPath: { fontSize: '11px', color: '#5C7894', lineHeight: 1.5 },
-  chainNote: { fontSize: '10.5px', color: '#5C7894', marginTop: '8px', lineHeight: 1.5, fontStyle: 'italic' as const },
-  cardEditing: { border: '1px solid rgba(78,168,255,0.45)', background: '#0A1626' },
-  offBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 6px', borderRadius: '20px', background: 'rgba(255,255,255,0.08)', color: '#7A9BB8', marginLeft: '8px' },
-  cardTitle: { fontSize: '12px', color: '#7A9BB8', fontWeight: '600' },
-  cardRow: { display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: '#7A9BB8', marginTop: '5px' },
-  cardMeta: { fontSize: '11px', color: '#5C7894', marginTop: '4px' },
-  cardNote: { fontSize: '11px', color: '#7A9BB8', marginTop: '5px', fontStyle: 'italic' as const },
+  chainWhat: { fontSize: '11px', color: 'var(--text-2)', minWidth: '150px' },
+  chainPath: { fontSize: '11px', color: 'var(--text-4)', lineHeight: 1.5 },
+  chainNote: { fontSize: '10.5px', color: 'var(--text-4)', marginTop: '8px', lineHeight: 1.5, fontStyle: 'italic' as const },
+  cardEditing: { border: '1px solid var(--blue-a45)', background: 'var(--surface-deep-2)' },
+  offBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 6px', borderRadius: '20px', background: 'var(--ink-a08)', color: 'var(--text-2)', marginLeft: '8px' },
+  cardTitle: { fontSize: '12px', color: 'var(--text-2)', fontWeight: '600' },
+  cardRow: { display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: 'var(--text-2)', marginTop: '5px' },
+  cardMeta: { fontSize: '11px', color: 'var(--text-4)', marginTop: '4px' },
+  cardNote: { fontSize: '11px', color: 'var(--text-2)', marginTop: '5px', fontStyle: 'italic' as const },
   cardWarn: {
-    fontSize: '11px', color: '#F5A623', marginTop: '6px', lineHeight: 1.4,
-    background: 'rgba(245,166,35,0.10)', border: '0.5px solid rgba(245,166,35,0.28)',
+    fontSize: '11px', color: 'var(--amber)', marginTop: '6px', lineHeight: 1.4,
+    background: 'var(--amber-a10)', border: '0.5px solid var(--amber-a28)',
     borderRadius: '7px', padding: '6px 9px',
   },
   badge: { fontSize: '11px', fontWeight: '500', padding: '3px 9px', borderRadius: '20px', whiteSpace: 'nowrap' as const },
@@ -1410,12 +1410,12 @@ const s: Record<string, React.CSSProperties> = {
    */
   deleteBtn: {
     background: 'none', border: 'none', cursor: 'pointer', fontSize: '13px',
-    color: '#7A9BB8', padding: '2px 4px', lineHeight: 1, borderRadius: '5px',
+    color: 'var(--text-2)', padding: '2px 4px', lineHeight: 1, borderRadius: '5px',
   },
   cardAction: {
     fontFamily: "'Inter', system-ui, sans-serif", fontSize: '11px', fontWeight: 600,
     padding: '3px 10px', borderRadius: '6px', cursor: 'pointer',
-    border: '1px solid rgba(255,255,255,0.14)', background: 'rgba(255,255,255,0.04)',
-    color: '#7A9BB8', whiteSpace: 'nowrap',
+    border: '1px solid var(--border-strong)', background: 'var(--ink-a04)',
+    color: 'var(--text-2)', whiteSpace: 'nowrap',
   },
 }

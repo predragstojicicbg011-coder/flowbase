@@ -390,14 +390,14 @@ export default function HR() {
                     <tr key={r.employee.id}
                       style={{
                         ...s.tr,
-                        background: i % 2 === 0 ? '#0D1B2C' : '#111F30',
+                        background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)',
                         cursor: 'pointer',
                         ...(r.absence || r.why ? { opacity: 0.72 } : {}),
                       }}
                       onClick={() => setDialogFor(r.employee)}>
                       <td style={s.td}>
                         <div style={{ fontWeight: '600', fontSize: '13px',
-                          color: r.why ? '#FF8E8D' : r.absence ? '#D8B96A' : '#00D47E' }}>
+                          color: r.why ? 'var(--red-soft)' : r.absence ? 'var(--gold)' : 'var(--green)' }}>
                           {r.employee.full_name}
                         </div>
                         <div style={s.smallCell}>
@@ -419,23 +419,23 @@ export default function HR() {
                             <div style={s.smallCell}>
                               {fmtLocal(p.contract.net_amount, p.contract.currency)}
                             </div>
-                            <div style={{ ...s.smallCell, color: '#5C7894' }}>
+                            <div style={{ ...s.smallCell, color: 'var(--text-4)' }}>
                               od {srDate(p.contract.valid_from)} · {countOf(p.serviceYears, 'godina', 'godine', 'godina')} staža
                               {!p.serviceYearsDerived && <span title="Uneto ručno na ugovoru"> ✎</span>}
                             </div>
                           </>
                         ) : r.absence ? (
-                          <div style={{ ...s.smallCell, color: '#B79A57' }}>
+                          <div style={{ ...s.smallCell, color: 'var(--gold-muted)' }}>
                             {srDate(r.absence.valid_from)} → {r.absence.valid_to ? srDate(r.absence.valid_to) : 'bez datuma povratka'}
                           </div>
                         ) : (
-                          <div style={{ ...s.smallCell, color: '#C98C8B', maxWidth: '340px' }}>
+                          <div style={{ ...s.smallCell, color: 'var(--red-muted)', maxWidth: '340px' }}>
                             {r.why}
                           </div>
                         )}
                       </td>
                       <td style={s.tdRight}>
-                        {p ? <b style={{ color: '#DCE9F6' }}>{money(p.net.total)}</b> : '—'}
+                        {p ? <b style={{ color: 'var(--text-1)' }}>{money(p.net.total)}</b> : '—'}
                       </td>
                       <td style={s.tdRight}>
                         {p && seniorityCoefficient !== null ? money(p.net.base) : '—'}
@@ -448,7 +448,7 @@ export default function HR() {
                           <>
                             <div>{money(ded.total)}</div>
                             {ded.thirdParty > 0 && (
-                              <div style={{ ...s.smallCell, color: '#FF5B5A' }}>
+                              <div style={{ ...s.smallCell, color: 'var(--red)' }}>
                                 {money(ded.thirdParty)} prosleđeno
                               </div>
                             )}
@@ -496,41 +496,41 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8' },
-  newBtn: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,212,126,0.3)' },
-  tabs: { display: 'flex', gap: '4px', borderBottom: '1px solid rgba(255,255,255,0.075)', marginBottom: '14px' },
-  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', color: '#7A9BB8', fontSize: '13px', padding: '8px 14px', cursor: 'pointer' },
-  tabOn: { color: '#00D47E', borderBottom: '2px solid #00D47E' },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)' },
+  newBtn: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer', boxShadow: '0 2px 8px var(--green-a30)' },
+  tabs: { display: 'flex', gap: '4px', borderBottom: '1px solid var(--border)', marginBottom: '14px' },
+  tab: { background: 'none', border: 'none', borderBottom: '2px solid transparent', color: 'var(--text-2)', fontSize: '13px', padding: '8px 14px', cursor: 'pointer' },
+  tabOn: { color: 'var(--green)', borderBottom: '2px solid var(--green)' },
   filterBar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem', flexWrap: 'wrap' as const },
-  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', flex: '1', minWidth: '200px' },
-  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  totalBadge: { fontSize: '13px', color: '#7A9BB8', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', whiteSpace: 'nowrap' as const, fontWeight: '500' },
+  searchInput: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', flex: '1', minWidth: '200px' },
+  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  totalBadge: { fontSize: '13px', color: 'var(--text-2)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', whiteSpace: 'nowrap' as const, fontWeight: '500' },
   summaryRow: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '12px', marginBottom: '1.5rem' },
-  summaryCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
-  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
-  summaryVal: { fontSize: '22px', fontWeight: '600', color: '#DCE9F6' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflow: 'hidden', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  summaryCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px var(--shade-a40)' },
+  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
+  summaryVal: { fontSize: '22px', fontWeight: '600', color: 'var(--text-1)' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden', boxShadow: '0 4px 20px var(--shade-a40)' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  thRight: { padding: '11px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  thRight: { padding: '11px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
   td: { padding: '10px 12px', verticalAlign: 'middle' as const },
-  tdRight: { padding: '10px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: '#7A9BB8', fontVariantNumeric: 'tabular-nums' },
-  emptyState: { padding: '3rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '14px' },
-  smallCell: { fontSize: '11px', color: '#7A9BB8' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  warn: { background: 'rgba(200,162,74,0.10)', border: '1px solid rgba(200,162,74,0.30)', color: '#D8B96A', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  offNote: { background: 'rgba(200,162,74,0.07)', border: '1px solid rgba(200,162,74,0.26)', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', color: '#D8B96A', lineHeight: 1.55, marginBottom: '14px' },
-  needsBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 7px', borderRadius: '20px', background: 'rgba(255,91,90,0.13)', color: '#FF8E8D', marginLeft: '6px' },
-  linkName: { background: 'none', border: 'none', color: '#D8B96A', fontWeight: '600', fontSize: '12px', cursor: 'pointer', padding: '0 4px', textDecoration: 'underline' },
-  offBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 7px', borderRadius: '20px', background: 'rgba(200,162,74,0.15)', color: '#D8B96A', marginLeft: '6px' },
-  summaryNote: { fontSize: '10.5px', color: '#B79A57', marginTop: '3px' },
-  problems: { background: 'rgba(255,91,90,0.07)', border: '1px solid rgba(255,91,90,0.28)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
-  problemsTitle: { fontSize: '13px', fontWeight: '600', color: '#FF8E8D', marginBottom: '4px' },
-  problemsHint: { fontSize: '11px', color: '#C98C8B', lineHeight: 1.55, marginBottom: '8px' },
+  tdRight: { padding: '10px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' },
+  emptyState: { padding: '3rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '14px' },
+  smallCell: { fontSize: '11px', color: 'var(--text-2)' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  warn: { background: 'var(--gold-a10)', border: '1px solid var(--gold-a30)', color: 'var(--gold)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  offNote: { background: 'var(--gold-a07)', border: '1px solid var(--gold-a26)', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', color: 'var(--gold)', lineHeight: 1.55, marginBottom: '14px' },
+  needsBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 7px', borderRadius: '20px', background: 'var(--red-bg)', color: 'var(--red-soft)', marginLeft: '6px' },
+  linkName: { background: 'none', border: 'none', color: 'var(--gold)', fontWeight: '600', fontSize: '12px', cursor: 'pointer', padding: '0 4px', textDecoration: 'underline' },
+  offBadge: { fontSize: '9px', fontWeight: '700', padding: '1px 7px', borderRadius: '20px', background: 'var(--gold-a15)', color: 'var(--gold)', marginLeft: '6px' },
+  summaryNote: { fontSize: '10.5px', color: 'var(--gold-muted)', marginTop: '3px' },
+  problems: { background: 'var(--red-a07)', border: '1px solid var(--red-a28)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
+  problemsTitle: { fontSize: '13px', fontWeight: '600', color: 'var(--red-soft)', marginBottom: '4px' },
+  problemsHint: { fontSize: '11px', color: 'var(--red-muted)', lineHeight: 1.55, marginBottom: '8px' },
   problemRow: { display: 'flex', gap: '8px', alignItems: 'baseline', padding: '3px 0' },
-  problemName: { background: 'none', border: 'none', color: '#FF8E8D', fontWeight: '600', fontSize: '12px', cursor: 'pointer', padding: 0, textDecoration: 'underline' },
-  problemWhy: { fontSize: '11px', color: '#C98C8B' },
+  problemName: { background: 'none', border: 'none', color: 'var(--red-soft)', fontWeight: '600', fontSize: '12px', cursor: 'pointer', padding: 0, textDecoration: 'underline' },
+  problemWhy: { fontSize: '11px', color: 'var(--red-muted)' },
 }

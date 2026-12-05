@@ -12,6 +12,12 @@ import type { AdditionRow } from '../services/payroll/additions'
 // (FlowBase 143525e); the dialog now lays out the rows `payslipSections`
 // returns, and must give the same markup to the character. Invented people,
 // round figures, three shapes of payslip.
+//
+// The colours in it were literals then and are theme tokens now
+// (docs/superpowers/plans/2026-12-05-teme.md, Task 5). The snapshot was
+// rewritten once for that, and only for that: with every var(--x) resolved to
+// its Dark value in src/theme.css, the new snapshot is the old one, colour for
+// colour and character for character.
 
 const deduction = (over: Partial<DeductionRow>): DeductionRow => ({
   id: 'd-1', employee_id: 'e-1', label: 'Obustava A', goes_to: 'third_party',

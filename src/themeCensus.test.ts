@@ -28,11 +28,11 @@ import path from 'path'
  * attribute, so the mark would not paint. Use `style={{ fill: 'var(--x)' }}`.
  * And src/index.css must hold no literal: its colours are tokens too.
  *
- * While the conversion is under way, PENDING lists the files not yet
- * converted. A batch converts its files and removes them from PENDING; the
- * list may only shrink. When it is empty, the census holds for the whole app,
- * and the last batch replaces the honesty check with one asserting it stays
- * empty.
+ * While the conversion was under way, PENDING listed the files not yet
+ * converted. A batch converted its files and removed them from PENDING; the
+ * list could only shrink. The last batch (payroll, HR, Settings) emptied it,
+ * and the census now asserts that it stays empty: it holds for the whole app,
+ * and a new file with a literal fails instead of being parked here.
  */
 
 const SRC = __dirname
@@ -48,29 +48,11 @@ const ALLOW = [
 ]
 
 /**
- * Not yet converted. Generated on 2026-12-05 from the census itself: every
- * scanned file that held a literal then (89 files, 3185 literals). Remove a
- * file when its batch lands.
+ * Not yet converted. Generated on 2026-12-05 from the census itself (89 files,
+ * 3185 literals then) and emptied by the four conversion batches. It stays,
+ * empty, so the census can assert that nothing is parked here again.
  */
-const PENDING: string[] = [
-  'src/components/AdditionsTab.tsx',
-  'src/components/ClosedPeriodsTab.tsx',
-  'src/components/EmployeeDialog.tsx',
-  'src/components/PayrollComparison.tsx',
-  'src/components/PayrollDialog.tsx',
-  'src/components/PayrollImportDialog.tsx',
-  'src/components/PayrollMonths.tsx',
-  'src/components/PayrollPostingPanel.tsx',
-  'src/components/PayrollSettingsTab.tsx',
-  'src/components/PayslipDialog.tsx',
-  'src/components/QuickFillTab.tsx',
-  'src/components/TimesheetGrid.tsx',
-  'src/components/TimesheetImportDialog.tsx',
-  'src/components/TimesheetPreliminaryPanel.tsx',
-  'src/pages/HR.tsx',
-  'src/pages/Payroll.tsx',
-  'src/pages/Settings.tsx',
-]
+const PENDING: string[] = []
 
 const LITERAL = /(?<![&\w])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])|\brgba?\(/g
 const SVG_VAR_ATTR = /\b(?:fill|stroke)\s*=\s*\{?\s*["'`]var\(/g
@@ -210,7 +192,7 @@ const SCANNED: SourceFile[] = walk(SRC)
   .map(file => ({ file, text: fs.readFileSync(path.join(ROOT, file), 'utf8') }))
 
 describe('the theme census', () => {
-  it('finds no colour literal outside the allow-list and the pending files', () => {
+  it('finds no colour literal outside the allow-list', () => {
     expect(offenders(SCANNED, PENDING)).toEqual([])
   })
 
@@ -238,9 +220,10 @@ describe('the theme census', () => {
     expect(undeclaredVars(sources, declared)).toEqual([])
   })
 
-  it('keeps PENDING honest: each one exists, is scanned, and still holds a literal', () => {
-    // A file listed here has been converted (or moved): take it off PENDING.
-    expect(stalePending(SCANNED, PENDING)).toEqual([])
+  it('has nothing PENDING: every scanned file is converted', () => {
+    // The conversion is finished. A file with a literal is fixed with a token
+    // (Mintflow's token map, FlowBase's addendum), not listed here.
+    expect(PENDING).toEqual([])
   })
 
   it('names allow-listed files that exist', () => {

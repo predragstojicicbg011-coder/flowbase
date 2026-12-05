@@ -563,10 +563,10 @@ export default function PayrollPostingPanel({
                 ostala primanja: {entry.plan.invoices.filter(i => i.kind === 'other_income').length},{' '}
                 stavke poreza: {entry.plan.invoices.filter(i => i.kind === 'obligation_child').length}
                 {entry.plan.transactions.length > 0 && `, storno: ${entry.plan.transactions.length}`}
-                {' · '}<b style={{ color: '#DCE9F6' }}>{money(planTotal(entry.plan))}</b>
+                {' · '}<b style={{ color: 'var(--text-1)' }}>{money(planTotal(entry.plan))}</b>
                 {kind === 'preliminary' && <span style={s.preliminaryMark}> · {PRELIMINARY}</span>}
                 {storno !== 0 && (
-                  <span style={{ color: '#7A9BB8' }}>
+                  <span style={{ color: 'var(--text-2)' }}>
                     {' '}i {money(storno)} storniranih na drugim troškovima
                   </span>
                 )}
@@ -633,12 +633,12 @@ function ProjectPreview({ totals, nameOf }: {
   if (totals.length === 0) return null
   const all = totals.reduce((s2, t) => s2 + t.amount, 0)
   return (
-    <div style={{ marginTop: '6px', fontSize: '11px', color: '#7A9BB8', lineHeight: 1.6 }}>
-      <span style={{ color: '#9BC4EC' }}>Po projektima (po satima): </span>
+    <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--text-2)', lineHeight: 1.6 }}>
+      <span style={{ color: 'var(--blue-soft)' }}>Po projektima (po satima): </span>
       {totals.map((t, i) => (
         <span key={t.project_id ?? 'overhead'}>
           {i > 0 && ' · '}
-          {nameOf(t.project_id)} <b style={{ color: '#DCE9F6' }}>{fmtNum(t.amount)}</b>
+          {nameOf(t.project_id)} <b style={{ color: 'var(--text-1)' }}>{fmtNum(t.amount)}</b>
           {all > 0 && ` (${Math.round((t.amount / all) * 1000) / 10}%)`}
         </span>
       ))}
@@ -777,28 +777,28 @@ function UnitMappingEditor({ companyId, units, existing, onChanged }: {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  panel: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '16px 18px', marginBottom: '16px', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  panel: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '16px 18px', marginBottom: '16px', boxShadow: '0 4px 20px var(--shade-a40)' },
   head: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginBottom: '12px' },
-  title: { fontSize: '15px', fontWeight: '600', color: '#DCE9F6' },
-  hint: { fontSize: '11px', color: '#7A9BB8', marginTop: '4px', maxWidth: '560px', lineHeight: 1.5 },
+  title: { fontSize: '15px', fontWeight: '600', color: 'var(--text-1)' },
+  hint: { fontSize: '11px', color: 'var(--text-2)', marginTop: '4px', maxWidth: '560px', lineHeight: 1.5 },
   dateLabel: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
-  dateCaption: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em' },
-  row: { display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '11px 0', borderTop: '0.5px solid rgba(255,255,255,0.06)' },
-  runName: { fontSize: '13px', fontWeight: '600', color: '#DCE9F6', display: 'flex', alignItems: 'center', gap: '8px' },
-  runDetail: { fontSize: '11px', color: '#7A9BB8', marginTop: '3px', lineHeight: 1.5 },
-  blocked: { fontSize: '11px', color: '#FF8E8D', marginTop: '5px', lineHeight: 1.45, maxWidth: '640px' },
-  preliminaryMark: { color: '#D8B96A', fontWeight: 600 },
-  postedBadge: { fontSize: '9px', fontWeight: '700', padding: '2px 7px', borderRadius: '20px', background: 'rgba(0,212,126,0.13)', color: '#00D47E' },
-  input: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '7px', padding: '7px 9px', background: '#060E1A', color: '#DCE9F6', outline: 'none', minWidth: '140px' },
-  primary: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12px', fontWeight: '500', cursor: 'pointer' },
-  disabled: { background: 'rgba(255,255,255,0.06)', color: '#5C7894', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12px', cursor: 'not-allowed' },
-  ghost: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', padding: '8px 16px', fontSize: '12px', cursor: 'pointer' },
+  dateCaption: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em' },
+  row: { display: 'flex', alignItems: 'flex-start', gap: '16px', padding: '11px 0', borderTop: '0.5px solid var(--ink-a06)' },
+  runName: { fontSize: '13px', fontWeight: '600', color: 'var(--text-1)', display: 'flex', alignItems: 'center', gap: '8px' },
+  runDetail: { fontSize: '11px', color: 'var(--text-2)', marginTop: '3px', lineHeight: 1.5 },
+  blocked: { fontSize: '11px', color: 'var(--red-soft)', marginTop: '5px', lineHeight: 1.45, maxWidth: '640px' },
+  preliminaryMark: { color: 'var(--gold)', fontWeight: 600 },
+  postedBadge: { fontSize: '9px', fontWeight: '700', padding: '2px 7px', borderRadius: '20px', background: 'var(--green-a13)', color: 'var(--green)' },
+  input: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid var(--border)', borderRadius: '7px', padding: '7px 9px', background: 'var(--page-bg)', color: 'var(--text-1)', outline: 'none', minWidth: '140px' },
+  primary: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12px', fontWeight: '500', cursor: 'pointer' },
+  disabled: { background: 'var(--ink-a06)', color: 'var(--text-4)', border: 'none', borderRadius: '8px', padding: '8px 18px', fontSize: '12px', cursor: 'not-allowed' },
+  ghost: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '8px', padding: '8px 16px', fontSize: '12px', cursor: 'pointer' },
   ghostSmall: { background: 'none', color: 'inherit', border: '1px solid currentColor', borderRadius: '6px', padding: '3px 10px', fontSize: '11px', cursor: 'pointer' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '10px' },
-  warn: { background: 'rgba(200,162,74,0.10)', border: '1px solid rgba(200,162,74,0.30)', color: '#D8B96A', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '10px' },
-  ok: { background: 'rgba(0,212,126,0.08)', border: '1px solid rgba(0,212,126,0.28)', color: '#00D47E', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', marginBottom: '10px' },
-  mapBox: { background: '#060E1A', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '9px', padding: '12px 14px', marginBottom: '12px' },
-  mapHead: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '10px' },
+  warn: { background: 'var(--gold-a10)', border: '1px solid var(--gold-a30)', color: 'var(--gold)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', lineHeight: 1.55, marginBottom: '10px' },
+  ok: { background: 'var(--green-a08)', border: '1px solid var(--green-a28)', color: 'var(--green)', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', marginBottom: '10px' },
+  mapBox: { background: 'var(--page-bg)', border: '1px solid var(--border)', borderRadius: '9px', padding: '12px 14px', marginBottom: '12px' },
+  mapHead: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px' },
   mapRow: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '7px' },
-  mapUnit: { fontSize: '12px', color: '#7A9BB8', flex: 1, minWidth: '200px' },
+  mapUnit: { fontSize: '12px', color: 'var(--text-2)', flex: 1, minWidth: '200px' },
 }

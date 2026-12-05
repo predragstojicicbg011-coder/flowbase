@@ -19,10 +19,10 @@ interface ClosedPeriod {
 // Strelice za godinu — iconBtn je previse prigusen (opacity 0.6) da bi se
 // vidjele, pa im treba vidljiv okvir kao ostalim kontrolama u headeru.
 const yearBtn: React.CSSProperties = {
-  background: '#0D1B2C',
-  border: '1px solid rgba(255,255,255,0.14)',
+  background: 'var(--surface)',
+  border: '1px solid var(--border-strong)',
   borderRadius: '6px',
-  color: '#DCE9F6',
+  color: 'var(--text-1)',
   cursor: 'pointer',
   fontSize: '15px',
   lineHeight: 1,
@@ -130,14 +130,14 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
 
       <div style={{
         ...s.readOnlyBanner,
-        background: lockEnabled ? 'rgba(0,212,126,0.10)' : 'rgba(255,91,90,0.10)',
-        border: `1px solid ${lockEnabled ? 'rgba(0,212,126,0.30)' : 'rgba(255,91,90,0.35)'}`,
-        color: lockEnabled ? '#00D47E' : '#FF5B5A',
+        background: lockEnabled ? 'var(--green-a10)' : 'var(--red-a10)',
+        border: `1px solid ${lockEnabled ? 'var(--green-a30)' : 'var(--red-a35)'}`,
+        color: lockEnabled ? 'var(--green)' : 'var(--red)',
         display: 'flex', alignItems: 'center', gap: '14px',
       }}>
         <div style={{ flex: 1 }}>
           <strong>{lockEnabled ? '🔒 Zaključavanje perioda je UKLJUČENO' : '⚠ Zaključavanje perioda je ISKLJUČENO'}</strong>
-          <div style={{ color: '#7A9BB8', marginTop: '3px' }}>
+          <div style={{ color: 'var(--text-2)', marginTop: '3px' }}>
             {lockEnabled
               ? 'Baza odbija svaku izmenu sa datumom u zaključanom mesecu.'
               : 'Zaključani meseci trenutno mogu da se menjaju. Zapisi o zaključavanju ispod ostaju i ponovo važe kada se uključi.'}
@@ -147,9 +147,9 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
           <button onClick={toggleFlag} disabled={togglingFlag}
             style={{
               ...s.deleteBtn,
-              border: `1px solid ${lockEnabled ? 'rgba(255,91,90,0.4)' : 'rgba(0,212,126,0.4)'}`,
-              background: lockEnabled ? 'rgba(255,91,90,0.10)' : 'rgba(0,212,126,0.10)',
-              color: lockEnabled ? '#FF5B5A' : '#00D47E',
+              border: `1px solid ${lockEnabled ? 'var(--red-a40)' : 'var(--green-a40)'}`,
+              background: lockEnabled ? 'var(--red-a10)' : 'var(--green-a10)',
+              color: lockEnabled ? 'var(--red)' : 'var(--green)',
               padding: '5px 14px', fontSize: '12px',
               opacity: togglingFlag ? 0.5 : 1,
             }}>
@@ -159,7 +159,7 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {error && (
-        <div style={{ ...s.readOnlyBanner, background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.3)', color: '#FF5B5A' }}>
+        <div style={{ ...s.readOnlyBanner, background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red)' }}>
           {error}
         </div>
       )}
@@ -176,7 +176,7 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
           </div>
 
           {showPicker && (
-            <div style={{ padding: '10px 12px', borderBottom: '0.5px solid rgba(255,255,255,0.05)' }}>
+            <div style={{ padding: '10px 12px', borderBottom: '0.5px solid var(--ink-a05)' }}>
               <select style={{ ...s.addInput, width: '100%', boxSizing: 'border-box' }}
                 value={companyId} onChange={e => setCompanyId(e.target.value)}>
                 {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -195,16 +195,16 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
                     style={{
                       display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px',
                       padding: '9px 11px', borderRadius: '8px',
-                      border: `1px solid ${lock ? 'rgba(255,91,90,0.40)' : 'rgba(255,255,255,0.10)'}`,
-                      background: lock ? 'rgba(255,91,90,0.10)' : '#111F30',
-                      color: lock ? '#FF5B5A' : '#DCE9F6',
+                      border: `1px solid ${lock ? 'var(--red-a40)' : 'var(--ink-a10)'}`,
+                      background: lock ? 'var(--red-a10)' : 'var(--surface-2)',
+                      color: lock ? 'var(--red)' : 'var(--text-1)',
                       fontFamily: "'Inter', system-ui, sans-serif",
                       cursor: canEdit ? 'pointer' : 'default',
                       opacity: busy === key ? 0.5 : 1,
                       textAlign: 'left',
                     }}>
                     <span style={{ fontSize: '13px', fontWeight: 500 }}>{label}</span>
-                    <span style={{ fontSize: '10px', color: lock ? '#FF5B5A' : 'rgba(255,255,255,0.30)' }}>
+                    <span style={{ fontSize: '10px', color: lock ? 'var(--red)' : 'var(--text-3)' }}>
                       {lock ? '🔒 zaključano' : 'otvoreno'}
                     </span>
                   </button>
@@ -227,7 +227,7 @@ export default function ClosedPeriodsTab({ canEdit }: { canEdit: boolean }) {
                 <div key={c.id} style={s.itemRow}>
                   <div>
                     <div style={s.itemName}>{c.period.slice(0, 7)}</div>
-                    <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.30)' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--text-3)' }}>
                       zaključano {srDate(c.closed_at)}
                     </div>
                   </div>

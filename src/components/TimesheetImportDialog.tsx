@@ -253,15 +253,15 @@ export default function TimesheetImportDialog({
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={r.match.parsed.name}
-                    style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                    style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                     <td style={s.td}>
-                      <div style={{ color: '#DCE9F6' }}>{r.match.parsed.name}</div>
+                      <div style={{ color: 'var(--text-1)' }}>{r.match.parsed.name}</div>
                       <div style={s.small}>{r.match.parsed.department || '—'}</div>
                     </td>
                     <td style={s.td}>
                       {r.match.employeeId ? (
                         <>
-                          <div style={{ color: '#00D47E' }}>{r.person?.employee.full_name}</div>
+                          <div style={{ color: 'var(--green)' }}>{r.person?.employee.full_name}</div>
                           <div style={s.small}>
                             {r.match.how === 'remembered' ? 'povezano ranije' : 'po imenu'}
                           </div>
@@ -282,7 +282,7 @@ export default function TimesheetImportDialog({
                     <td style={s.tdRight}>{hours(r.match.parsed.annualLeaveHours) || '—'}</td>
                     <td style={s.tdRight}>{hours(r.match.parsed.sickLeaveHours) || '—'}</td>
                     <td style={s.tdRight}>
-                      <b style={{ color: r.problems.length ? '#FF8E8D' : '#DCE9F6' }}>
+                      <b style={{ color: r.problems.length ? 'var(--red-soft)' : 'var(--text-1)' }}>
                         {r.sheet ? hours(totalHours(r.sheet)) : hours(r.match.parsed.totalHours)}
                       </b>
                       <div style={s.small}>od {r.match.parsed.nominalHours}</div>
@@ -328,35 +328,35 @@ export default function TimesheetImportDialog({
 }
 
 const s: Record<string, React.CSSProperties> = {
-  backdrop: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '24px' },
-  dialog: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '12px', width: '960px', maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' as const, fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px rgba(0,0,0,0.6)' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 12px', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  title: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: '#DCE9F6' },
-  sub: { fontSize: '12px', color: '#7A9BB8', marginTop: '3px', maxWidth: '640px', lineHeight: 1.5 },
-  close: { background: 'none', border: 'none', color: '#7A9BB8', fontSize: '15px', cursor: 'pointer' },
+  backdrop: { position: 'fixed', inset: 0, background: 'var(--shade-a60)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '24px' },
+  dialog: { background: 'var(--surface)', border: '1px solid var(--ink-a09)', borderRadius: '12px', width: '960px', maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' as const, fontFamily: "'Inter', system-ui, sans-serif", boxShadow: '0 20px 60px var(--shade-a60)' },
+  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 12px', borderBottom: '1px solid var(--border)' },
+  title: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '20px', color: 'var(--text-1)' },
+  sub: { fontSize: '12px', color: 'var(--text-2)', marginTop: '3px', maxWidth: '640px', lineHeight: 1.5 },
+  close: { background: 'none', border: 'none', color: 'var(--text-2)', fontSize: '15px', cursor: 'pointer' },
   body: { padding: '16px 22px', overflowY: 'auto' as const, flex: 1 },
-  footer: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.075)' },
-  file: { fontSize: '13px', color: '#DCE9F6', marginBottom: '12px' },
+  footer: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '14px 22px', borderTop: '1px solid var(--border)' },
+  file: { fontSize: '13px', color: 'var(--text-1)', marginBottom: '12px' },
   filesLine: { display: 'flex', gap: '6px', flexWrap: 'wrap' as const, marginBottom: '12px' },
-  fileChip: { fontSize: '11px', color: '#7A9BB8', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '20px', padding: '3px 10px' },
+  fileChip: { fontSize: '11px', color: 'var(--text-2)', background: 'var(--ink-a04)', border: '1px solid var(--ink-a08)', borderRadius: '20px', padding: '3px 10px' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px', marginBottom: '14px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '9px 10px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  thRight: { padding: '9px 10px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)' },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '9px 10px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)' },
+  thRight: { padding: '9px 10px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)' },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
   td: { padding: '7px 10px', verticalAlign: 'middle' as const },
-  tdRight: { padding: '7px 10px', textAlign: 'right' as const, color: '#7A9BB8', fontVariantNumeric: 'tabular-nums' },
-  small: { fontSize: '10.5px', color: '#5C7894', marginTop: '1px' },
-  select: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid rgba(255,91,90,0.35)', borderRadius: '7px', padding: '5px 8px', background: '#060E1A', color: '#DCE9F6', outline: 'none' },
-  muted: { fontSize: '12px', color: '#7A9BB8' },
-  primary: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
-  disabled: { background: 'rgba(255,255,255,0.06)', color: '#5C7894', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', cursor: 'not-allowed' },
-  ghost: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '11px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
-  ok: { background: 'rgba(0,212,126,0.08)', border: '1px solid rgba(0,212,126,0.28)', color: '#00D47E', borderRadius: '9px', padding: '11px 13px', fontSize: '12px', marginBottom: '12px' },
-  problems: { background: 'rgba(255,91,90,0.07)', border: '1px solid rgba(255,91,90,0.28)', borderRadius: '9px', padding: '11px 13px' },
-  problemsTitle: { fontSize: '12px', fontWeight: '600', color: '#FF8E8D', marginBottom: '6px' },
+  tdRight: { padding: '7px 10px', textAlign: 'right' as const, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' },
+  small: { fontSize: '10.5px', color: 'var(--text-4)', marginTop: '1px' },
+  select: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', border: '1px solid var(--red-a35)', borderRadius: '7px', padding: '5px 8px', background: 'var(--page-bg)', color: 'var(--text-1)', outline: 'none' },
+  muted: { fontSize: '12px', color: 'var(--text-2)' },
+  primary: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', fontWeight: '500', cursor: 'pointer' },
+  disabled: { background: 'var(--ink-a06)', color: 'var(--text-4)', border: 'none', borderRadius: '8px', padding: '9px 18px', fontSize: '13px', cursor: 'not-allowed' },
+  ghost: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '8px', padding: '9px 16px', fontSize: '13px', cursor: 'pointer' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '11px 13px', fontSize: '12px', lineHeight: 1.55, marginBottom: '12px' },
+  ok: { background: 'var(--green-a08)', border: '1px solid var(--green-a28)', color: 'var(--green)', borderRadius: '9px', padding: '11px 13px', fontSize: '12px', marginBottom: '12px' },
+  problems: { background: 'var(--red-a07)', border: '1px solid var(--red-a28)', borderRadius: '9px', padding: '11px 13px' },
+  problemsTitle: { fontSize: '12px', fontWeight: '600', color: 'var(--red-soft)', marginBottom: '6px' },
   problemRow: { display: 'flex', gap: '8px', alignItems: 'baseline', padding: '3px 0' },
-  problemName: { color: '#FF8E8D', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const, minWidth: '150px' },
-  problemWhy: { fontSize: '11px', color: '#C98C8B', lineHeight: 1.45 },
+  problemName: { color: 'var(--red-soft)', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const, minWidth: '150px' },
+  problemWhy: { fontSize: '11px', color: 'var(--red-muted)', lineHeight: 1.45 },
 }

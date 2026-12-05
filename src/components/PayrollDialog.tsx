@@ -510,11 +510,11 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
   if (posted) return (
     <div style={s.overlay}>
       <div style={{ ...s.dialog, alignItems: 'center', justifyContent: 'center', gap: '16px', minHeight: '260px' }}>
-        <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'rgba(0,212,126,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#00D47E" strokeWidth="2.5"><path d="M5 13l4 4L19 7" /></svg>
+        <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'var(--green-a15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ stroke: 'var(--green)' }} strokeWidth="2.5"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontSize: '20px', fontWeight: '600', color: '#DCE9F6' }}>Zarade su proknjižene!</div>
-        <div style={{ fontSize: '13px', color: '#7A9BB8', textAlign: 'center' }}>
+        <div style={{ fontSize: '20px', fontWeight: '600', color: 'var(--text-1)' }}>Zarade su proknjižene!</div>
+        <div style={{ fontSize: '13px', color: 'var(--text-2)', textAlign: 'center' }}>
           Zaposleni: {employees.filter(e => e.employee_name).length} · Fakture su napravljene za uparivanje sa plaćanjima.
         </div>
       </div>
@@ -549,7 +549,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                 <div style={{ ...s.stepNum, ...(step === i + 1 ? s.stepActive : {}), ...(step > i + 1 ? s.stepDone : {}) }}>
                   {step > i + 1 ? '✓' : i + 1}
                 </div>
-                <span style={{ ...s.stepLabel, ...(step === i + 1 ? { color: '#00D47E', fontWeight: '500' } : {}) }}>{t}</span>
+                <span style={{ ...s.stepLabel, ...(step === i + 1 ? { color: 'var(--green)', fontWeight: '500' } : {}) }}>{t}</span>
               </div>
               {i < 2 && <div style={s.stepDiv} />}
             </React.Fragment>
@@ -591,7 +591,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                   <div style={s.field}>
                     <label style={s.lbl}>Datum dospeća fakture</label>
                     <input type="date" style={s.input} value={dueDate} onChange={e => setDueDate(e.target.value)} />
-                    <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '3px' }}>Automatski: poslednji radni dan u mesecu</div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '3px' }}>Automatski: poslednji radni dan u mesecu</div>
                   </div>
                 </div>
                 <div style={s.grid2}>
@@ -612,13 +612,13 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                   <div style={s.field}>
                     <label style={s.lbl}>Poreska uprava (partner na fakturi za porez i doprinose)</label>
                     <div style={{ position: 'relative' as const }}>
-                      <input style={{ ...s.input, border: taxPartnerId ? '1.5px solid #00D47E' : undefined }}
+                      <input style={{ ...s.input, border: taxPartnerId ? '1.5px solid var(--green)' : undefined }}
                         value={taxPartnerSearch}
                         onChange={e => { setTaxPartnerSearch(e.target.value); setTaxPartnerId(''); setTaxPartnerDropdown(true) }}
                         onFocus={() => setTaxPartnerDropdown(true)}
                         onBlur={() => setTimeout(() => setTaxPartnerDropdown(false), 150)}
                         placeholder="npr. Poreska uprava…" />
-                      {taxPartnerId && <span style={{ position: 'absolute' as const, right: '10px', top: '50%', transform: 'translateY(-50%)', color: '#00D47E', fontSize: '12px' }}>✓</span>}
+                      {taxPartnerId && <span style={{ position: 'absolute' as const, right: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--green)', fontSize: '12px' }}>✓</span>}
                       {taxPartnerDropdown && taxPartnerSearch && (
                         <div style={s.empDropdown}>
                           {partners.filter(p => p.name.toLowerCase().includes(taxPartnerSearch.toLowerCase())).slice(0, 8).map(p => (
@@ -628,16 +628,16 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                             </div>
                           ))}
                           {partners.filter(p => p.name.toLowerCase().includes(taxPartnerSearch.toLowerCase())).length === 0 && (
-                            <div style={{ ...s.empDropdownItem, color: '#7A9BB8' }}>Nema poklapanja — knjiži se bez partnera</div>
+                            <div style={{ ...s.empDropdownItem, color: 'var(--text-2)' }}>Nema poklapanja — knjiži se bez partnera</div>
                           )}
                         </div>
                       )}
                     </div>
-                    <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '3px' }}>Koristi se na zbirnoj fakturi za porez i doprinose (Poreska uprava objedinjena naplata)</div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '3px' }}>Koristi se na zbirnoj fakturi za porez i doprinose (Poreska uprava objedinjena naplata)</div>
                   </div>
                   <div style={s.field}>
                     <label style={s.lbl}>Kako se biraju partneri</label>
-                    <div style={{ fontSize: '12px', color: '#7A9BB8', lineHeight: '1.6', paddingTop: '4px' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--text-2)', lineHeight: '1.6', paddingTop: '4px' }}>
                       Fakture za neto zarade → svaki zaposleni (partner) pojedinačno.<br/>
                       Obustave trećim licima → bira se na svakoj obustavi (korak 2).<br/>
                       Porez i doprinosi → jedna faktura Poreskoj upravi izabranoj iznad.
@@ -652,7 +652,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                   <div style={s.field}>
                     <label style={s.lbl}>Valuta</label>
                     <div style={{ ...s.input, cursor: 'default' }}>{currency}</div>
-                    <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '3px' }}>Zarade se knjiže u dinarima</div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '3px' }}>Zarade se knjiže u dinarima</div>
                   </div>
                   {(
                     <div style={s.field}>
@@ -664,7 +664,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                           {fetchingRate ? '…' : 'Preuzmi kurs NBS'}
                         </button>
                       </div>
-                      {rateWarning && <div style={{ fontSize: '11px', color: '#FF5B5A', fontWeight: 600, marginTop: '4px' }}>{rateWarning}</div>}
+                      {rateWarning && <div style={{ fontSize: '11px', color: 'var(--red)', fontWeight: 600, marginTop: '4px' }}>{rateWarning}</div>}
                     </div>
                   )}
                 </div>
@@ -718,15 +718,15 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1 }}>
                         <div style={s.empIndex}>{idx + 1}</div>
                         <div>
-                          <div style={{ fontSize: '13px', fontWeight: '600', color: '#DCE9F6' }}>
-                            {emp.employee_name || <span style={{ color: 'rgba(255,255,255,0.3)', fontWeight: '400' }}>Zaposleni bez imena</span>}
+                          <div style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-1)' }}>
+                            {emp.employee_name || <span style={{ color: 'var(--text-3)', fontWeight: '400' }}>Zaposleni bez imena</span>}
                           </div>
-                          {emp.department_name && <div style={{ fontSize: '11px', color: '#7A9BB8', marginTop: '2px' }}>{emp.department_name}</div>}
+                          {emp.department_name && <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>{emp.department_name}</div>}
                         </div>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        {totalEmp > 0 && <span style={{ fontSize: '13px', fontWeight: '600', color: '#00D47E' }}>{fmtNum(totalEmp)} {currency}</span>}
-                        <span style={{ fontSize: '11px', color: '#7A9BB8' }}>{emp.expanded ? '▲' : '▼'}</span>
+                        {totalEmp > 0 && <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--green)' }}>{fmtNum(totalEmp)} {currency}</span>}
+                        <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>{emp.expanded ? '▲' : '▼'}</span>
                         <button style={s.removeEmpBtn} aria-label="Ukloni zaposlenog" title="Ukloni zaposlenog" onClick={e => { e.stopPropagation(); removeEmployee(emp.id) }}>×</button>
                       </div>
                     </div>
@@ -740,7 +740,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                           <div style={s.field}>
                             <label style={s.lbl}>Zaposleni (partner) <span style={s.req}>*</span></label>
                             <div style={{ position: 'relative' }}>
-                              <input style={{ ...s.input, border: emp.partner_id ? '1.5px solid #00D47E' : undefined }}
+                              <input style={{ ...s.input, border: emp.partner_id ? '1.5px solid var(--green)' : undefined }}
                                 value={emp.partnerSearch !== undefined ? emp.partnerSearch : emp.employee_name}
                                 onChange={e => {
                                   updateEmployee(emp.id, { partnerSearch: e.target.value, employee_name: e.target.value, partner_id: '' })
@@ -755,7 +755,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                                     </div>
                                   ))}
                                   {partners.filter(p => p.name.toLowerCase().includes(emp.partnerSearch.toLowerCase())).length === 0 && (
-                                    <div style={{ ...s.empDropdownItem, color: '#7A9BB8', fontStyle: 'italic' }}>
+                                    <div style={{ ...s.empDropdownItem, color: 'var(--text-2)', fontStyle: 'italic' }}>
                                       Koristiće se kao slobodan tekst
                                     </div>
                                   )}
@@ -778,7 +778,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                         <div style={s.grid2}>
                           <div style={s.field}>
                             <label style={s.lbl}>Bruto zarada ({currency}) — automatski</label>
-                            <div style={{ ...s.input, background: 'rgba(0,212,126,0.06)', border: '1px solid rgba(0,212,126,0.25)', color: '#00D47E', fontWeight: '600', cursor: 'default' }}>
+                            <div style={{ ...s.input, background: 'var(--green-a06)', border: '1px solid var(--green-a25)', color: 'var(--green)', fontWeight: '600', cursor: 'default' }}>
                               {(
                                 (parseFloat(emp.net_salary) || 0) +
                                 (parseFloat(emp.tax_on_salary) || 0) +
@@ -788,7 +788,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                                 emp.deductions_retained.reduce((s: number, d: any) => s + (parseFloat(d.amount) || 0), 0)
                               ).toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </div>
-                            <div style={{ fontSize: '10px', color: '#7A9BB8', marginTop: '3px' }}>Neto + porez + doprinosi zaposlenog + doprinosi poslodavca + sve obustave</div>
+                            <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '3px' }}>Neto + porez + doprinosi zaposlenog + doprinosi poslodavca + sve obustave</div>
                           </div>
                         </div>
 
@@ -797,9 +797,9 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                         <div style={s.grid3}>
                           <div style={s.field}>
                             <label style={s.lbl}>Neto zarada ({currency}) <span style={s.req}>*</span></label>
-                            <input type="number" style={{ ...s.input, borderColor: '#00D47E' }} value={emp.net_salary}
+                            <input type="number" style={{ ...s.input, borderColor: 'var(--green)' }} value={emp.net_salary}
                               onChange={e => updateEmployee(emp.id, { net_salary: e.target.value })} placeholder="0.00" />
-                            <div style={{ fontSize: '10px', color: '#00D47E', marginTop: '3px' }}>Posle svih obustava</div>
+                            <div style={{ fontSize: '10px', color: 'var(--green)', marginTop: '3px' }}>Posle svih obustava</div>
                           </div>
                           <div style={s.field}>
                             <label style={s.lbl}>Porez na zarade ({currency})</label>
@@ -836,7 +836,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                                 onChange={e => updateDeductionThird(emp.id, ded.id, 'amount', e.target.value)}
                                 placeholder={`Iznos (${currency})`} />
                               <div style={{ position: 'relative' as const, flex: 1, minWidth: '140px' }}>
-                                <input style={{ ...s.input, width: '100%', border: ded.partner_id ? '1.5px solid #00D47E' : undefined }}
+                                <input style={{ ...s.input, width: '100%', border: ded.partner_id ? '1.5px solid var(--green)' : undefined }}
                                   value={ded.partner_name}
                                   onChange={e => updateDeductionThird(emp.id, ded.id, 'partner_name', e.target.value)}
                                   placeholder="Partner (primalac)" />
@@ -888,7 +888,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                             <label style={s.lbl}>Tip novčanog toka</label>
                             <div style={{ display: 'flex', gap: '6px' }}>
                               {[{ id: 'recurring', label: '🔁 Ponavljajući' }, { id: 'one_time', label: '1️⃣ Jednokratni' }].map(a => (
-                                <div key={a.id} style={{ flex: 1, padding: '7px 6px', border: emp.cf_type === a.id ? '2px solid #00D47E' : '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', background: emp.cf_type === a.id ? 'rgba(0,212,126,0.08)' : 'transparent', cursor: 'pointer', textAlign: 'center' as const, fontSize: '11px', fontWeight: '500', color: emp.cf_type === a.id ? '#00D47E' : '#7A9BB8' }}
+                                <div key={a.id} style={{ flex: 1, padding: '7px 6px', border: emp.cf_type === a.id ? '2px solid var(--green)' : '1px solid var(--ink-a08)', borderRadius: '7px', background: emp.cf_type === a.id ? 'var(--green-a08)' : 'transparent', cursor: 'pointer', textAlign: 'center' as const, fontSize: '11px', fontWeight: '500', color: emp.cf_type === a.id ? 'var(--green)' : 'var(--text-2)' }}
                                   onClick={() => updateEmployee(emp.id, { cf_type: a.id })}>
                                   {a.label}
                                 </div>
@@ -916,23 +916,23 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
               {/* Totals summary */}
               <div style={s.reviewGrid}>
                 {[
-                  { label: 'Neto zarade', val: totalNet, color: '#00D47E', invoiced: true },
-                  { label: 'Obustave trećim licima', val: totalThird, color: '#4EA8FF', invoiced: true },
-                  { label: 'Zadržane obustave (storno)', val: totalRetained, color: '#FF5B5A', invoiced: false },
-                  { label: 'Porez na zarade', val: totalTax, color: '#F5A623', invoiced: true },
-                  { label: 'Doprinosi na teret zaposlenog', val: totalContribEmp, color: '#F5A623', invoiced: true },
-                  { label: 'Doprinosi na teret poslodavca', val: totalContribEmpr, color: '#F5A623', invoiced: true },
-                  { label: 'Ukupne obaveze (porez i doprinosi)', val: totalObligations, color: '#F5A623', invoiced: true },
-                  { label: 'Ukupno bruto', val: totalGross, color: '#DCE9F6', invoiced: false },
+                  { label: 'Neto zarade', val: totalNet, color: 'var(--green)', invoiced: true },
+                  { label: 'Obustave trećim licima', val: totalThird, color: 'var(--blue)', invoiced: true },
+                  { label: 'Zadržane obustave (storno)', val: totalRetained, color: 'var(--red)', invoiced: false },
+                  { label: 'Porez na zarade', val: totalTax, color: 'var(--amber)', invoiced: true },
+                  { label: 'Doprinosi na teret zaposlenog', val: totalContribEmp, color: 'var(--amber)', invoiced: true },
+                  { label: 'Doprinosi na teret poslodavca', val: totalContribEmpr, color: 'var(--amber)', invoiced: true },
+                  { label: 'Ukupne obaveze (porez i doprinosi)', val: totalObligations, color: 'var(--amber)', invoiced: true },
+                  { label: 'Ukupno bruto', val: totalGross, color: 'var(--text-1)', invoiced: false },
                 ].map(row => (
                   <div key={row.label} style={s.reviewRow}>
-                    <span style={{ fontSize: '13px', color: '#7A9BB8' }}>{row.label}</span>
+                    <span style={{ fontSize: '13px', color: 'var(--text-2)' }}>{row.label}</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      {row.invoiced && <span style={{ fontSize: '10px', background: 'rgba(0,212,126,0.12)', color: '#00D47E', padding: '1px 7px', borderRadius: '20px' }}>Pravi se faktura</span>}
+                      {row.invoiced && <span style={{ fontSize: '10px', background: 'var(--green-bg)', color: 'var(--green)', padding: '1px 7px', borderRadius: '20px' }}>Pravi se faktura</span>}
                       <span style={{ fontSize: '14px', fontWeight: '600', color: row.color }}>
                         {fmtNum(row.val)} {currency}
                       </span>
-                      {hasEurRate && <span style={{ fontSize: '11px', color: '#7A9BB8' }}>{fmtEUR(book(row.val).amount_eur)}</span>}
+                      {hasEurRate && <span style={{ fontSize: '11px', color: 'var(--text-2)' }}>{fmtEUR(book(row.val).amount_eur)}</span>}
                     </div>
                   </div>
                 ))}
@@ -945,21 +945,21 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                   {employees.filter(e => e.employee_name).map(emp => (
                     <div key={emp.id} style={s.empReviewRow}>
                       <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: '13px', fontWeight: '500', color: '#DCE9F6' }}>{emp.employee_name}</div>
-                        <div style={{ fontSize: '11px', color: '#7A9BB8' }}>{emp.department_name || '—'}</div>
+                        <div style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-1)' }}>{emp.employee_name}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>{emp.department_name || '—'}</div>
                       </div>
                       <div style={{ textAlign: 'right' as const }}>
-                        <div style={{ fontSize: '13px', color: '#00D47E', fontWeight: '600' }}>Neto: {fmtNum(parseFloat(emp.net_salary) || 0)} {currency}</div>
-                        <div style={{ fontSize: '11px', color: '#7A9BB8' }}>
+                        <div style={{ fontSize: '13px', color: 'var(--green)', fontWeight: '600' }}>Neto: {fmtNum(parseFloat(emp.net_salary) || 0)} {currency}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-2)' }}>
                           Porez: {fmtNum(parseFloat(emp.tax_on_salary) || 0)} · Dopr. zaposlenog: {fmtNum(parseFloat(emp.contrib_employee) || 0)} · Dopr. poslodavca: {fmtNum(parseFloat(emp.contrib_employer) || 0)}
                         </div>
                         {emp.deductions_third_party.length > 0 && (
-                          <div style={{ fontSize: '11px', color: '#4EA8FF' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--blue)' }}>
                             Obustave: {emp.deductions_third_party.map(d => `${d.name} ${d.amount}`).join(' · ')}
                           </div>
                         )}
                         {emp.deductions_retained.length > 0 && (
-                          <div style={{ fontSize: '11px', color: '#FF5B5A' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--red)' }}>
                             Storno: {emp.deductions_retained.map(d => `${d.type === 'penalty' ? 'Kazne' : 'FitPass'} ${d.amount}`).join(' · ')}
                           </div>
                         )}
@@ -970,13 +970,13 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
               </div>
 
               {/* What will be created */}
-              <div style={{ ...s.reviewGrid, marginTop: '20px', background: 'rgba(0,212,126,0.05)', border: '1px solid rgba(0,212,126,0.15)' }}>
-                <div style={{ gridColumn: '1/-1', fontSize: '11px', fontWeight: '600', color: '#00D47E', textTransform: 'uppercase' as const, letterSpacing: '0.08em' }}>
+              <div style={{ ...s.reviewGrid, marginTop: '20px', background: 'var(--green-a05)', border: '1px solid var(--green-a15)' }}>
+                <div style={{ gridColumn: '1/-1', fontSize: '11px', fontWeight: '600', color: 'var(--green)', textTransform: 'uppercase' as const, letterSpacing: '0.08em' }}>
                   Šta će biti napravljeno
                 </div>
                 <div style={s.reviewRow}>
-                  <span style={{ color: '#7A9BB8', fontSize: '12px' }}>Otvorene fakture (za uparivanje u grupnom uvozu i izvodu)</span>
-                  <span style={{ color: '#00D47E', fontWeight: '600' }}>
+                  <span style={{ color: 'var(--text-2)', fontSize: '12px' }}>Otvorene fakture (za uparivanje u grupnom uvozu i izvodu)</span>
+                  <span style={{ color: 'var(--green)', fontWeight: '600' }}>
                     {(() => {
                       const n = employees.filter(e => e.employee_name && parseFloat(e.net_salary) > 0).length + /* net */
                         employees.reduce((s, e) => s + e.deductions_third_party.filter(d => parseFloat(d.amount) > 0 && d.name).length, 0) + /* third party */
@@ -986,8 +986,8 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
                   </span>
                 </div>
                 <div style={s.reviewRow}>
-                  <span style={{ color: '#7A9BB8', fontSize: '12px' }}>Storno transakcije u P&L (zadržane obustave, bez fakture)</span>
-                  <span style={{ color: '#FF5B5A', fontWeight: '600' }}>
+                  <span style={{ color: 'var(--text-2)', fontSize: '12px' }}>Storno transakcije u P&L (zadržane obustave, bez fakture)</span>
+                  <span style={{ color: 'var(--red)', fontWeight: '600' }}>
                     {countOf(
                       (employees.some(e => e.deductions_retained.some(d => d.type === 'penalty' && parseFloat(d.amount) > 0)) ? 1 : 0) +
                       (employees.some(e => e.deductions_retained.some(d => d.type === 'fitpass' && parseFloat(d.amount) > 0)) ? 1 : 0),
@@ -1002,7 +1002,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
               </div>
 
               {error && (
-                <div style={{ marginTop: '14px', background: 'rgba(255,91,90,0.1)', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: '#FF5B5A' }}>
+                <div style={{ marginTop: '14px', background: 'var(--red-a10)', border: '1px solid var(--red-a30)', borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: 'var(--red)' }}>
                   ⚠️ {error}
                 </div>
               )}
@@ -1012,7 +1012,7 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
 
         {/* Footer */}
         <div style={s.footer}>
-          <div style={{ fontSize: '12px', color: '#7A9BB8' }}>
+          <div style={{ fontSize: '12px', color: 'var(--text-2)' }}>
             {step === 2 && `Zaposleni: ${employees.filter(e => e.employee_name).length} · Ukupno bruto: ${fmtNum(totalGross)} ${currency}`}
             {step === 3 && `Spremno za knjiženje — zaposleni: ${employees.filter(e => e.employee_name).length}`}
           </div>
@@ -1039,56 +1039,56 @@ export default function PayrollDialog({ onClose, onPosted }: Props) {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  overlay: { position: 'fixed', inset: 0, colorScheme: 'dark', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
-  dialog: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', width: '900px', maxWidth: '96vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  header: { background: '#060E1A', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.07)' },
-  headerIcon: { fontSize: '22px', width: '40px', height: '40px', borderRadius: '10px', background: 'rgba(0,212,126,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { color: '#DCE9F6', fontSize: '15px', fontWeight: '600' },
-  headerSub: { color: '#7A9BB8', fontSize: '12px', marginTop: '2px' },
-  logoBadge: { color: '#00D47E', fontFamily: 'Georgia,serif', fontSize: '13px' },
-  closeBtn: { background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
-  stepsBar: { display: 'flex', alignItems: 'center', padding: '0.75rem 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.07)', background: '#060E1A', gap: 0 },
+  overlay: { position: 'fixed', inset: 0, colorScheme: 'var(--color-scheme)', background: DIALOG.overlay, backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: DIALOG.z },
+  dialog: { background: 'var(--surface)', border: '1px solid var(--ink-a08)', borderRadius: '16px', width: '900px', maxWidth: '96vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+  header: { background: 'var(--page-bg)', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--ink-a07)' },
+  headerIcon: { fontSize: '22px', width: '40px', height: '40px', borderRadius: '10px', background: 'var(--green-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { color: 'var(--text-1)', fontSize: '15px', fontWeight: '600' },
+  headerSub: { color: 'var(--text-2)', fontSize: '12px', marginTop: '2px' },
+  logoBadge: { color: 'var(--green)', fontFamily: 'Georgia,serif', fontSize: '13px' },
+  closeBtn: { background: 'none', border: 'none', color: 'var(--ink-a40)', fontSize: '22px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
+  stepsBar: { display: 'flex', alignItems: 'center', padding: '0.75rem 1.5rem', borderBottom: '1px solid var(--ink-a07)', background: 'var(--page-bg)', gap: 0 },
   stepItem: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '4px 8px', borderRadius: '8px' },
-  stepNum: { width: '22px', height: '22px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '500', background: 'rgba(255,255,255,0.06)', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.1)', flexShrink: 0 },
-  stepActive: { background: '#00D47E', color: '#060E1A', borderColor: '#00D47E' },
-  stepDone: { background: 'rgba(0,212,126,0.15)', color: '#00D47E', borderColor: 'rgba(0,212,126,0.4)' },
-  stepLabel: { fontSize: '12px', color: '#7A9BB8' },
-  stepDiv: { width: '24px', height: '1px', background: 'rgba(255,255,255,0.08)', flexShrink: 0 },
+  stepNum: { width: '22px', height: '22px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '500', background: 'var(--ink-a06)', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', flexShrink: 0 },
+  stepActive: { background: 'var(--green)', color: 'var(--on-accent)', borderColor: 'var(--green)' },
+  stepDone: { background: 'var(--green-a15)', color: 'var(--green)', borderColor: 'var(--green-a40)' },
+  stepLabel: { fontSize: '12px', color: 'var(--text-2)' },
+  stepDiv: { width: '24px', height: '1px', background: 'var(--ink-a08)', flexShrink: 0 },
   body: { padding: '1.5rem', overflowY: 'auto', flex: 1 },
-  footer: { padding: '1rem 1.5rem', borderTop: '1px solid rgba(255,255,255,0.07)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#060E1A' },
+  footer: { padding: '1rem 1.5rem', borderTop: '1px solid var(--ink-a07)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--page-bg)' },
   section: { marginBottom: '1.5rem' },
-  sectionTitle: { fontSize: '10px', fontWeight: '600', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '12px', paddingBottom: '6px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { fontSize: '10px', fontWeight: '600', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.1em', marginBottom: '12px', paddingBottom: '6px', borderBottom: '1px solid var(--ink-a06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
   grid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' },
   grid3: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' },
   field: { display: 'flex', flexDirection: 'column' as const, gap: '4px' },
-  lbl: { fontSize: '10px', fontWeight: '500', color: 'rgba(255,255,255,0.35)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
-  req: { color: '#FF5B5A' },
-  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  input: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', background: '#111F30', color: '#DCE9F6', outline: 'none' },
-  fetchBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 12px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '8px', background: 'rgba(0,212,126,0.08)', color: '#00D47E', cursor: 'pointer' },
-  summaryBar: { display: 'flex', gap: '0', background: '#060E1A', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.06)', marginTop: '16px', overflow: 'hidden' },
+  lbl: { fontSize: '10px', fontWeight: '500', color: 'var(--ink-a35)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
+  req: { color: 'var(--red)' },
+  select: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  input: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 10px', border: '1px solid var(--ink-a10)', borderRadius: '8px', background: 'var(--surface-2)', color: 'var(--text-1)', outline: 'none' },
+  fetchBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '8px 12px', border: '1px solid var(--green-a30)', borderRadius: '8px', background: 'var(--green-a08)', color: 'var(--green)', cursor: 'pointer' },
+  summaryBar: { display: 'flex', gap: '0', background: 'var(--page-bg)', borderRadius: '10px', border: '1px solid var(--ink-a06)', marginTop: '16px', overflow: 'hidden' },
   summaryItem: { flex: 1, padding: '12px 16px', display: 'flex', flexDirection: 'column' as const, gap: '3px' },
-  summaryLabel: { fontSize: '10px', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
-  summaryVal: { fontSize: '13px', fontWeight: '600', color: '#DCE9F6' },
-  summaryDivider: { width: '1px', background: 'rgba(255,255,255,0.06)', flexShrink: 0 },
-  addEmpBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 14px', border: '1px solid rgba(0,212,126,0.4)', borderRadius: '8px', background: 'rgba(0,212,126,0.08)', color: '#00D47E', cursor: 'pointer' },
-  empCard: { border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', background: '#0D1B2C', marginBottom: '10px', overflow: 'hidden' },
-  empCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', cursor: 'pointer', background: '#111F30' },
-  empIndex: { width: '24px', height: '24px', borderRadius: '50%', background: 'rgba(0,212,126,0.15)', color: '#00D47E', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '700', flexShrink: 0 },
+  summaryLabel: { fontSize: '10px', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em' },
+  summaryVal: { fontSize: '13px', fontWeight: '600', color: 'var(--text-1)' },
+  summaryDivider: { width: '1px', background: 'var(--ink-a06)', flexShrink: 0 },
+  addEmpBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '12px', padding: '7px 14px', border: '1px solid var(--green-a40)', borderRadius: '8px', background: 'var(--green-a08)', color: 'var(--green)', cursor: 'pointer' },
+  empCard: { border: '1px solid var(--ink-a08)', borderRadius: '12px', background: 'var(--surface)', marginBottom: '10px', overflow: 'hidden' },
+  empCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', cursor: 'pointer', background: 'var(--surface-2)' },
+  empIndex: { width: '24px', height: '24px', borderRadius: '50%', background: 'var(--green-a15)', color: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: '700', flexShrink: 0 },
   empCardBody: { padding: '16px' },
-  empSection: { fontSize: '10px', fontWeight: '600', color: '#7A9BB8', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px', marginTop: '16px', paddingBottom: '5px', borderBottom: '1px solid rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
-  empDropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: '#111F30', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', zIndex: 200, boxShadow: '0 8px 24px rgba(0,0,0,0.4)', maxHeight: '200px', overflowY: 'auto' as const, marginTop: '2px' },
-  empDropdownItem: { padding: '8px 12px', fontSize: '13px', color: '#DCE9F6', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)' },
-  removeEmpBtn: { background: 'none', border: 'none', color: 'rgba(255,91,90,0.5)', fontSize: '18px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
+  empSection: { fontSize: '10px', fontWeight: '600', color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '10px', marginTop: '16px', paddingBottom: '5px', borderBottom: '1px solid var(--ink-a05)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' },
+  empDropdown: { position: 'absolute' as const, top: '100%', left: 0, right: 0, background: 'var(--surface-2)', border: '1px solid var(--ink-a12)', borderRadius: '8px', zIndex: 200, boxShadow: '0 8px 24px var(--shade-a40)', maxHeight: '200px', overflowY: 'auto' as const, marginTop: '2px' },
+  empDropdownItem: { padding: '8px 12px', fontSize: '13px', color: 'var(--text-1)', cursor: 'pointer', borderBottom: '1px solid var(--ink-a05)' },
+  removeEmpBtn: { background: 'none', border: 'none', color: 'var(--red-a50)', fontSize: '18px', cursor: 'pointer', padding: '0 4px', lineHeight: 1 },
   deductionRow: { display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '6px' },
-  addSmallBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '3px 8px', border: '1px solid rgba(0,212,126,0.3)', borderRadius: '5px', background: 'rgba(0,212,126,0.06)', color: '#00D47E', cursor: 'pointer' },
-  removeSmallBtn: { background: 'none', border: '1px solid rgba(255,91,90,0.3)', borderRadius: '5px', color: '#FF5B5A', fontSize: '14px', cursor: 'pointer', padding: '2px 8px', lineHeight: 1 },
-  emptyHint: { fontSize: '12px', color: 'rgba(255,255,255,0.2)', padding: '6px 0', fontStyle: 'italic' },
-  reviewGrid: { background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '10px', padding: '4px 0', overflow: 'hidden' },
-  reviewRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderBottom: '1px solid rgba(255,255,255,0.04)' },
-  empReviewRow: { display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '10px 14px', background: 'rgba(255,255,255,0.02)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' },
-  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', background: 'transparent', color: '#7A9BB8', cursor: 'pointer' },
-  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 20px', borderRadius: '8px', border: 'none', background: '#00D47E', color: '#060E1A', cursor: 'pointer', fontWeight: '600' },
+  addSmallBtn: { fontFamily: 'system-ui,sans-serif', fontSize: '11px', padding: '3px 8px', border: '1px solid var(--green-a30)', borderRadius: '5px', background: 'var(--green-a06)', color: 'var(--green)', cursor: 'pointer' },
+  removeSmallBtn: { background: 'none', border: '1px solid var(--red-a30)', borderRadius: '5px', color: 'var(--red)', fontSize: '14px', cursor: 'pointer', padding: '2px 8px', lineHeight: 1 },
+  emptyHint: { fontSize: '12px', color: 'var(--ink-a20)', padding: '6px 0', fontStyle: 'italic' },
+  reviewGrid: { background: 'var(--ink-a02)', border: '1px solid var(--ink-a07)', borderRadius: '10px', padding: '4px 0', overflow: 'hidden' },
+  reviewRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderBottom: '1px solid var(--ink-a04)' },
+  empReviewRow: { display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '10px 14px', background: 'var(--ink-a02)', borderRadius: '8px', border: '1px solid var(--ink-a05)' },
+  btnGhost: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--ink-a12)', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' },
+  btnPrimary: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', padding: '8px 20px', borderRadius: '8px', border: 'none', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', fontWeight: '600' },
 }
 
 // `SearchableSelect` paints its border with longhands so it can recolour just

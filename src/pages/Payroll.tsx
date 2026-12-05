@@ -625,12 +625,12 @@ export default function Payroll() {
                           <tbody>
                             {run.salaries.map((line, i) => (
                               <tr key={line.employeeId}
-                                style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30',
+                                style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)',
                                   cursor: 'pointer' }}
                                 title="Otvori platni listić"
                                 onClick={() => setPayslip({ line, run })}>
                                 <td style={s.td}>
-                                  <div style={{ fontWeight: '600', fontSize: '13px', color: '#00D47E' }}>
+                                  <div style={{ fontWeight: '600', fontSize: '13px', color: 'var(--green)' }}>
                                     {line.name}
                                   </div>
                                   <div style={s.smallCell}>
@@ -646,7 +646,7 @@ export default function Payroll() {
                                 <td style={s.tdRight}>
                                   {money(line.line.gross)}
                                   {Math.abs(line.line.contributionBase - line.line.gross) > 0.005 && (
-                                    <div style={{ ...s.smallCell, color: '#C8A24A' }}
+                                    <div style={{ ...s.smallCell, color: 'var(--gold-2)' }}
                                       title="Doprinosi se obračunavaju na ovaj iznos, a ne na bruto — bruto je iznad najviše osnovice doprinosa">
                                       osnovica {money(line.line.contributionBase)}
                                     </div>
@@ -655,27 +655,27 @@ export default function Payroll() {
                                 <td style={s.tdRight}>{money(line.line.incomeTax)}</td>
                                 <td style={s.tdRight}>{money(line.line.employeeContributions)}</td>
                                 <td style={s.tdRight}>{money(line.line.employerContributions)}</td>
-                                <td style={s.tdRight}><b style={{ color: '#DCE9F6' }}>{money(line.line.net)}</b></td>
+                                <td style={s.tdRight}><b style={{ color: 'var(--text-1)' }}>{money(line.line.net)}</b></td>
                                 <td style={s.tdRight}>
                                   {line.deductions.total === 0 ? '—' : (
                                     <>
                                       {money(line.deductions.total)}
                                       {line.deductions.thirdParty > 0 && (
-                                        <div style={{ ...s.smallCell, color: '#FF5B5A' }}>
+                                        <div style={{ ...s.smallCell, color: 'var(--red)' }}>
                                           {money(line.deductions.thirdParty)} trećem licu
                                         </div>
                                       )}
                                     </>
                                   )}
                                 </td>
-                                <td style={s.tdRight}><b style={{ color: '#DCE9F6' }}>{money(line.line.totalCost)}</b></td>
+                                <td style={s.tdRight}><b style={{ color: 'var(--text-1)' }}>{money(line.line.totalCost)}</b></td>
                               </tr>
                             ))}
                             {run.otherIncome.map((line, i) => (
                               <tr key={line.employeeId}
-                                style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                                style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                                 <td style={s.td}>
-                                  <div style={{ fontWeight: '600', fontSize: '13px', color: '#00D47E' }}>
+                                  <div style={{ fontWeight: '600', fontSize: '13px', color: 'var(--green)' }}>
                                     {line.name}
                                   </div>
                                   <div style={s.smallCell}>{line.code ? `#${line.code}` : ''}</div>
@@ -685,9 +685,9 @@ export default function Payroll() {
                                 <td style={s.tdRight}>{money(line.line.incomeTax)}</td>
                                 <td style={s.tdRight}>—</td>
                                 <td style={s.tdRight}>—</td>
-                                <td style={s.tdRight}><b style={{ color: '#DCE9F6' }}>{money(line.line.net)}</b></td>
+                                <td style={s.tdRight}><b style={{ color: 'var(--text-1)' }}>{money(line.line.net)}</b></td>
                                 <td style={s.tdRight}>—</td>
-                                <td style={s.tdRight}><b style={{ color: '#DCE9F6' }}>{money(line.line.totalCost)}</b></td>
+                                <td style={s.tdRight}><b style={{ color: 'var(--text-1)' }}>{money(line.line.totalCost)}</b></td>
                               </tr>
                             ))}
                             <tr style={s.totalRow}>
@@ -778,57 +778,57 @@ const s: Record<string, React.CSSProperties> = {
   root: { minHeight: '100%', fontFamily: "'Inter', system-ui, sans-serif" },
   body: { padding: '24px 28px' },
   pageHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' },
-  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: '#DCE9F6', marginBottom: '4px' },
-  pageSub: { fontSize: '13px', color: '#7A9BB8', maxWidth: '620px', lineHeight: 1.5 },
+  pageTitle: { fontFamily: "'DM Serif Display', Georgia, serif", fontSize: '24px', fontWeight: '400', color: 'var(--text-1)', marginBottom: '4px' },
+  pageSub: { fontSize: '13px', color: 'var(--text-2)', maxWidth: '620px', lineHeight: 1.5 },
   filterBar: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem', flexWrap: 'wrap' as const },
-  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: '#0D1B2C', color: '#DCE9F6', cursor: 'pointer' },
-  totalBadge: { fontSize: '13px', color: '#7A9BB8', background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '8px', padding: '8px 12px', whiteSpace: 'nowrap' as const, fontWeight: '500' },
+  filterSelect: { fontFamily: 'system-ui,sans-serif', fontSize: '13px', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', outline: 'none', background: 'var(--surface)', color: 'var(--text-1)', cursor: 'pointer' },
+  totalBadge: { fontSize: '13px', color: 'var(--text-2)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', whiteSpace: 'nowrap' as const, fontWeight: '500' },
   summaryRow: { display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: '12px', marginBottom: '1.5rem' },
-  summaryCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
-  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
-  summaryVal: { fontSize: '20px', fontWeight: '600', color: '#DCE9F6', fontVariantNumeric: 'tabular-nums' },
-  runCard: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', marginBottom: '12px', overflow: 'hidden', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  summaryCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px', boxShadow: '0 4px 20px var(--shade-a40)' },
+  summaryLabel: { fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', marginBottom: '6px' },
+  summaryVal: { fontSize: '20px', fontWeight: '600', color: 'var(--text-1)', fontVariantNumeric: 'tabular-nums' },
+  runCard: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', marginBottom: '12px', overflow: 'hidden', boxShadow: '0 4px 20px var(--shade-a40)' },
   runTop: { display: 'flex', alignItems: 'flex-start' },
   runHead: { width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', background: 'none', border: 'none', padding: '14px 18px', cursor: 'pointer', textAlign: 'left' as const },
-  runTitle: { fontSize: '15px', fontWeight: '600', color: '#DCE9F6', display: 'flex', alignItems: 'baseline', gap: '10px' },
-  runCount: { fontSize: '11px', color: '#7A9BB8', fontWeight: '400' },
-  preliminaryTag: { fontSize: '10px', fontWeight: '600', padding: '1px 8px', borderRadius: '20px', background: 'rgba(200,162,74,0.15)', color: '#D8B96A' },
-  preliminaryLine: { fontSize: '11px', fontWeight: '600', color: '#D8B96A', marginTop: '4px' },
-  runDesc: { fontSize: '11px', color: '#7A9BB8', marginTop: '4px', maxWidth: '560px', lineHeight: 1.5 },
-  runTotal: { fontSize: '18px', fontWeight: '600', color: '#DCE9F6', fontVariantNumeric: 'tabular-nums' },
+  runTitle: { fontSize: '15px', fontWeight: '600', color: 'var(--text-1)', display: 'flex', alignItems: 'baseline', gap: '10px' },
+  runCount: { fontSize: '11px', color: 'var(--text-2)', fontWeight: '400' },
+  preliminaryTag: { fontSize: '10px', fontWeight: '600', padding: '1px 8px', borderRadius: '20px', background: 'var(--gold-a15)', color: 'var(--gold)' },
+  preliminaryLine: { fontSize: '11px', fontWeight: '600', color: 'var(--gold)', marginTop: '4px' },
+  runDesc: { fontSize: '11px', color: 'var(--text-2)', marginTop: '4px', maxWidth: '560px', lineHeight: 1.5 },
+  runTotal: { fontSize: '18px', fontWeight: '600', color: 'var(--text-1)', fontVariantNumeric: 'tabular-nums' },
   runState: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px', padding: '0 18px 12px' },
-  stateMuted: { fontSize: '11px', color: '#5C7894' },
-  stateOk: { fontSize: '11px', color: '#00D47E' },
-  stateStale: { fontSize: '11px', color: '#D8B96A', lineHeight: 1.5, maxWidth: '620px' },
-  statePosted: { fontSize: '11px', color: '#9BC4EC', lineHeight: 1.5, maxWidth: '620px' },
-  primarySmall: { background: '#00D47E', color: '#060E1A', border: 'none', borderRadius: '7px', padding: '6px 14px', fontSize: '12px', fontWeight: '500', cursor: 'pointer', whiteSpace: 'nowrap' as const },
-  disabledSmall: { background: 'rgba(255,255,255,0.06)', color: '#5C7894', border: 'none', borderRadius: '7px', padding: '6px 14px', fontSize: '12px', cursor: 'not-allowed', whiteSpace: 'nowrap' as const },
+  stateMuted: { fontSize: '11px', color: 'var(--text-4)' },
+  stateOk: { fontSize: '11px', color: 'var(--green)' },
+  stateStale: { fontSize: '11px', color: 'var(--gold)', lineHeight: 1.5, maxWidth: '620px' },
+  statePosted: { fontSize: '11px', color: 'var(--blue-soft)', lineHeight: 1.5, maxWidth: '620px' },
+  primarySmall: { background: 'var(--green)', color: 'var(--on-accent)', border: 'none', borderRadius: '7px', padding: '6px 14px', fontSize: '12px', fontWeight: '500', cursor: 'pointer', whiteSpace: 'nowrap' as const },
+  disabledSmall: { background: 'var(--ink-a06)', color: 'var(--text-4)', border: 'none', borderRadius: '7px', padding: '6px 14px', fontSize: '12px', cursor: 'not-allowed', whiteSpace: 'nowrap' as const },
   runTools: { padding: '0 18px 10px' },
-  emptyRun: { padding: '0 18px 16px', color: '#5C7894', fontSize: '12px' },
+  emptyRun: { padding: '0 18px 16px', color: 'var(--text-4)', fontSize: '12px' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '10px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  thRight: { padding: '10px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
-  totalRow: { background: '#060E1A', color: '#DCE9F6', borderTop: '1px solid rgba(255,255,255,0.10)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '10px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  thRight: { padding: '10px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
+  totalRow: { background: 'var(--page-bg)', color: 'var(--text-1)', borderTop: '1px solid var(--ink-a10)' },
   td: { padding: '9px 12px', verticalAlign: 'middle' as const },
-  tdRight: { padding: '9px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: '#7A9BB8', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' as const },
-  smallCell: { fontSize: '11px', color: '#5C7894' },
-  emptyState: { padding: '3rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '14px' },
-  ghostSmall: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', padding: '5px 12px', fontSize: '11px', cursor: 'pointer' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  warn: { background: 'rgba(200,162,74,0.10)', border: '1px solid rgba(200,162,74,0.30)', color: '#D8B96A', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  note: { background: 'rgba(78,168,255,0.07)', border: '1px solid rgba(78,168,255,0.20)', color: '#9BC4EC', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  offBox: { background: 'rgba(200,162,74,0.07)', border: '1px solid rgba(200,162,74,0.26)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
-  offTitle: { fontSize: '13px', fontWeight: '600', color: '#D8B96A', marginBottom: '4px' },
-  offHint: { fontSize: '11px', color: '#B79A57', lineHeight: 1.55, marginBottom: '8px' },
+  tdRight: { padding: '9px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' as const },
+  smallCell: { fontSize: '11px', color: 'var(--text-4)' },
+  emptyState: { padding: '3rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '14px' },
+  ghostSmall: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '6px', padding: '5px 12px', fontSize: '11px', cursor: 'pointer' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  warn: { background: 'var(--gold-a10)', border: '1px solid var(--gold-a30)', color: 'var(--gold)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  note: { background: 'var(--blue-a07)', border: '1px solid var(--blue-a20)', color: 'var(--blue-soft)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  offBox: { background: 'var(--gold-a07)', border: '1px solid var(--gold-a26)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
+  offTitle: { fontSize: '13px', fontWeight: '600', color: 'var(--gold)', marginBottom: '4px' },
+  offHint: { fontSize: '11px', color: 'var(--gold-muted)', lineHeight: 1.55, marginBottom: '8px' },
   offRow: { display: 'flex', gap: '8px', alignItems: 'baseline', padding: '3px 0' },
-  offName: { color: '#D8B96A', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const, minWidth: '170px' },
-  offWhy: { fontSize: '11px', color: '#B79A57' },
-  problems: { background: 'rgba(255,91,90,0.07)', border: '1px solid rgba(255,91,90,0.28)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
-  problemsTitle: { fontSize: '13px', fontWeight: '600', color: '#FF8E8D', marginBottom: '4px' },
-  problemsHint: { fontSize: '11px', color: '#C98C8B', lineHeight: 1.55, marginBottom: '8px' },
+  offName: { color: 'var(--gold)', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const, minWidth: '170px' },
+  offWhy: { fontSize: '11px', color: 'var(--gold-muted)' },
+  problems: { background: 'var(--red-a07)', border: '1px solid var(--red-a28)', borderRadius: '9px', padding: '12px 14px', marginBottom: '16px' },
+  problemsTitle: { fontSize: '13px', fontWeight: '600', color: 'var(--red-soft)', marginBottom: '4px' },
+  problemsHint: { fontSize: '11px', color: 'var(--red-muted)', lineHeight: 1.55, marginBottom: '8px' },
   problemRow: { display: 'flex', gap: '8px', alignItems: 'baseline', padding: '3px 0' },
-  problemName: { color: '#FF8E8D', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const },
-  problemWhy: { fontSize: '11px', color: '#C98C8B', lineHeight: 1.45 },
+  problemName: { color: 'var(--red-soft)', fontWeight: '600', fontSize: '12px', whiteSpace: 'nowrap' as const },
+  problemWhy: { fontSize: '11px', color: 'var(--red-muted)', lineHeight: 1.45 },
 }

@@ -84,9 +84,9 @@ export default function PayrollMonths({ companyId, current, onPick, reloadKey = 
               <span style={s.month}>{monthShortLabel(m.month)}</span>
               <span style={{
                 ...s.badge,
-                background: allPosted ? 'rgba(0,212,126,0.12)'
-                  : m.posted > 0 ? 'rgba(200,162,74,0.13)' : 'rgba(255,255,255,0.06)',
-                color: allPosted ? '#00D47E' : m.posted > 0 ? '#D8B96A' : '#7A9BB8',
+                background: allPosted ? 'var(--green-bg)'
+                  : m.posted > 0 ? 'var(--gold-a13)' : 'var(--ink-a06)',
+                color: allPosted ? 'var(--green)' : m.posted > 0 ? 'var(--gold)' : 'var(--text-2)',
               }}>
                 {monthBadge(m)}
               </span>
@@ -103,17 +103,17 @@ export default function PayrollMonths({ companyId, current, onPick, reloadKey = 
 }
 
 const s: Record<string, React.CSSProperties> = {
-  panel: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', marginBottom: '16px', overflow: 'hidden', boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  panel: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', marginBottom: '16px', overflow: 'hidden', boxShadow: '0 4px 20px var(--shade-a40)' },
   head: { width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '16px', background: 'none', border: 'none', padding: '13px 18px 10px', cursor: 'pointer', textAlign: 'left' as const },
-  title: { fontSize: '14px', fontWeight: '600', color: '#DCE9F6' },
-  hint: { fontSize: '11px', color: '#7A9BB8', marginTop: '3px' },
-  chevron: { fontSize: '11px', color: '#4EA8FF', whiteSpace: 'nowrap' as const },
-  rows: { borderTop: '1px solid rgba(255,255,255,0.06)' },
-  row: { width: '100%', display: 'flex', alignItems: 'center', gap: '12px', background: 'none', border: 'none', borderBottom: '0.5px solid rgba(255,255,255,0.05)', padding: '9px 18px', cursor: 'pointer', textAlign: 'left' as const },
-  rowCurrent: { background: 'rgba(0,212,126,0.05)', borderLeft: '2px solid #00D47E' },
-  month: { fontFamily: "'DM Mono', monospace", fontSize: '13px', color: '#DCE9F6', minWidth: '72px' },
+  title: { fontSize: '14px', fontWeight: '600', color: 'var(--text-1)' },
+  hint: { fontSize: '11px', color: 'var(--text-2)', marginTop: '3px' },
+  chevron: { fontSize: '11px', color: 'var(--blue)', whiteSpace: 'nowrap' as const },
+  rows: { borderTop: '1px solid var(--ink-a06)' },
+  row: { width: '100%', display: 'flex', alignItems: 'center', gap: '12px', background: 'none', border: 'none', borderBottom: '0.5px solid var(--ink-a05)', padding: '9px 18px', cursor: 'pointer', textAlign: 'left' as const },
+  rowCurrent: { background: 'var(--green-a05)', borderLeft: '2px solid var(--green)' },
+  month: { fontFamily: "'DM Mono', monospace", fontSize: '13px', color: 'var(--text-1)', minWidth: '72px' },
   badge: { fontSize: '10px', fontWeight: '600', padding: '2px 9px', borderRadius: '20px', whiteSpace: 'nowrap' as const, minWidth: '64px', textAlign: 'center' as const },
-  runs: { fontSize: '11px', color: '#5C7894', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
-  cost: { fontSize: '13px', color: '#DCE9F6', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' as const },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', marginBottom: '14px' },
+  runs: { fontSize: '11px', color: 'var(--text-4)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const },
+  cost: { fontSize: '13px', color: 'var(--text-1)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' as const },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '10px 13px', fontSize: '12px', marginBottom: '14px' },
 }

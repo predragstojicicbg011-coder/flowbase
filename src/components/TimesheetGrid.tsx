@@ -247,8 +247,8 @@ export default function TimesheetGrid({
       <div style={s.bar}>
         <div style={s.barStat}>
           <b>{summary.withHours}</b> od {people.length} ima upisane sate
-          {summary.missing > 0 && <span style={{ color: '#FF8E8D' }}> · {summary.missing} bez sati</span>}
-          {summary.failing > 0 && <span style={{ color: '#FF8E8D' }}> · {summary.failing} se ne slaže sa fondom</span>}
+          {summary.missing > 0 && <span style={{ color: 'var(--red-soft)' }}> · {summary.missing} bez sati</span>}
+          {summary.failing > 0 && <span style={{ color: 'var(--red-soft)' }}> · {summary.failing} se ne slaže sa fondom</span>}
         </div>
         <div style={s.barStat}>
           <b>{round(summary.worked)}</b> sati rada
@@ -312,9 +312,9 @@ export default function TimesheetGrid({
               return (
                 <React.Fragment key={p.employee.id}>
                 <tr
-                  style={{ ...s.tr, background: i % 2 === 0 ? '#0D1B2C' : '#111F30' }}>
+                  style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                   <td style={s.td}>
-                    <div style={{ fontWeight: '600', fontSize: '13px', color: '#00D47E' }}>
+                    <div style={{ fontWeight: '600', fontSize: '13px', color: 'var(--green)' }}>
                       {p.employee.full_name}
                     </div>
                     <div style={s.smallCell}>
@@ -337,7 +337,7 @@ export default function TimesheetGrid({
                     </td>
                   ))}
                   <td style={s.tdRight}>
-                    <b style={{ color: bad ? '#FF8E8D' : '#DCE9F6' }}>{round(totalHours(t))}</b>
+                    <b style={{ color: bad ? 'var(--red-soft)' : 'var(--text-1)' }}>{round(totalHours(t))}</b>
                     {rowFund !== monthHours && (
                       <div style={s.smallCell} title="Deo meseca — zaposleni je počeo ili prestao da radi u toku meseca">
                         od {round(rowFund)}
@@ -365,7 +365,7 @@ export default function TimesheetGrid({
                   </td>
                 </tr>
                 {isOpen && (
-                  <tr style={{ background: '#0A1626' }}>
+                  <tr style={{ background: 'var(--surface-deep-2)' }}>
                     <td colSpan={columns.length + 4} style={{ padding: '10px 14px 14px' }}>
                       <ProjectHoursEditor
                         companyId={p.employee.company_id}
@@ -466,7 +466,7 @@ function ProjectHoursEditor({
         </div>
       ))}
       <div style={{ ...s.smallCell, margin: '8px 0', lineHeight: 1.6 }}>
-        Na projektima <b style={{ color: problem ? '#FF8E8D' : '#DCE9F6' }}>{round(onProjects)} h</b>
+        Na projektima <b style={{ color: problem ? 'var(--red-soft)' : 'var(--text-1)' }}>{round(onProjects)} h</b>
         {' '}od {round(worked)} h rada.
         {rest > 0 && <> Ostatak od {round(rest)} h ide u {OVERHEAD_LABEL}.</>}
         {absenceHours > 0 && (
@@ -481,7 +481,7 @@ function ProjectHoursEditor({
       )}
       <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
         <button style={{ ...s.ghost, marginLeft: 0 }} onClick={add}>+ Dodaj projekat</button>
-        <button style={{ ...s.ghost, marginLeft: 0, color: '#00D47E' }} onClick={save}
+        <button style={{ ...s.ghost, marginLeft: 0, color: 'var(--green)' }} onClick={save}
           disabled={busy || !!problem}>
           {busy ? 'Čuvanje…' : 'Sačuvaj sate po projektima'}
         </button>
@@ -495,32 +495,32 @@ const round = (n: number) => Math.round(n * 100) / 100
 const round2 = round
 
 const s: Record<string, React.CSSProperties> = {
-  empty: { padding: '3rem', textAlign: 'center' as const, color: '#7A9BB8', fontSize: '14px' },
-  error: { background: 'rgba(255,91,90,0.10)', border: '1px solid rgba(255,91,90,0.30)', color: '#FF8E8D', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  note: { background: 'rgba(78,168,255,0.07)', border: '1px solid rgba(78,168,255,0.20)', color: '#9BC4EC', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
-  warn: { background: 'rgba(200,162,74,0.10)', border: '1px solid rgba(200,162,74,0.30)', color: '#D8B96A', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  empty: { padding: '3rem', textAlign: 'center' as const, color: 'var(--text-2)', fontSize: '14px' },
+  error: { background: 'var(--red-a10)', border: '1px solid var(--red-a30)', color: 'var(--red-soft)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  note: { background: 'var(--blue-a07)', border: '1px solid var(--blue-a20)', color: 'var(--blue-soft)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
+  warn: { background: 'var(--gold-a10)', border: '1px solid var(--gold-a30)', color: 'var(--gold)', borderRadius: '9px', padding: '11px 14px', fontSize: '12px', lineHeight: 1.55, marginBottom: '14px' },
   bar: { display: 'flex', alignItems: 'center', gap: '18px', marginBottom: '12px', flexWrap: 'wrap' as const },
-  barStat: { fontSize: '12px', color: '#7A9BB8' },
-  ghost: { background: 'none', color: '#7A9BB8', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '8px', padding: '7px 14px', fontSize: '12px', cursor: 'pointer', marginLeft: 'auto' },
-  tableWrap: { background: '#0D1B2C', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '10px', overflowX: 'auto' as const, boxShadow: '0 4px 20px rgba(0,0,0,0.4)' },
+  barStat: { fontSize: '12px', color: 'var(--text-2)' },
+  ghost: { background: 'none', color: 'var(--text-2)', border: '1px solid var(--ink-a10)', borderRadius: '8px', padding: '7px 14px', fontSize: '12px', cursor: 'pointer', marginLeft: 'auto' },
+  tableWrap: { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', overflowX: 'auto' as const, boxShadow: '0 4px 20px var(--shade-a40)' },
   table: { width: '100%', borderCollapse: 'collapse' as const, fontSize: '13px' },
-  thead: { background: '#060E1A' },
-  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  thRight: { padding: '11px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'rgba(255,255,255,0.30)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid rgba(255,255,255,0.075)', whiteSpace: 'nowrap' as const },
-  tr: { borderBottom: '0.5px solid rgba(255,255,255,0.05)' },
+  thead: { background: 'var(--page-bg)' },
+  th: { padding: '11px 12px', textAlign: 'left' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  thRight: { padding: '11px 12px', textAlign: 'right' as const, fontSize: '10px', fontWeight: '600', color: 'var(--text-3)', textTransform: 'uppercase' as const, letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const },
+  tr: { borderBottom: '0.5px solid var(--ink-a05)' },
   td: { padding: '8px 12px', verticalAlign: 'middle' as const },
   tdInput: { padding: '6px 6px', verticalAlign: 'middle' as const },
-  tdRight: { padding: '8px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: '#7A9BB8', fontVariantNumeric: 'tabular-nums' },
-  cell: { width: '62px', boxSizing: 'border-box' as const, textAlign: 'right' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontVariantNumeric: 'tabular-nums', border: '1px solid rgba(255,255,255,0.075)', borderRadius: '6px', padding: '6px 8px', background: '#060E1A', color: '#DCE9F6', outline: 'none' },
-  cellBad: { borderColor: 'rgba(255,91,90,0.40)' },
-  projBtn: { background: 'none', border: '1px solid rgba(255,255,255,0.10)', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', color: '#9BC4EC', cursor: 'pointer', whiteSpace: 'nowrap' as const, fontVariantNumeric: 'tabular-nums' },
-  projBtnBad: { borderColor: 'rgba(255,91,90,0.40)', color: '#FF8E8D' },
-  projTitle: { fontSize: '12px', fontWeight: '600', color: '#DCE9F6', marginBottom: '8px' },
+  tdRight: { padding: '8px 12px', verticalAlign: 'middle' as const, textAlign: 'right' as const, color: 'var(--text-2)', fontVariantNumeric: 'tabular-nums' },
+  cell: { width: '62px', boxSizing: 'border-box' as const, textAlign: 'right' as const, fontFamily: 'system-ui,sans-serif', fontSize: '13px', fontVariantNumeric: 'tabular-nums', border: '1px solid var(--border)', borderRadius: '6px', padding: '6px 8px', background: 'var(--page-bg)', color: 'var(--text-1)', outline: 'none' },
+  cellBad: { borderColor: 'var(--red-a40)' },
+  projBtn: { background: 'none', border: '1px solid var(--ink-a10)', borderRadius: '6px', padding: '4px 8px', fontSize: '11px', color: 'var(--blue-soft)', cursor: 'pointer', whiteSpace: 'nowrap' as const, fontVariantNumeric: 'tabular-nums' },
+  projBtnBad: { borderColor: 'var(--red-a40)', color: 'var(--red-soft)' },
+  projTitle: { fontSize: '12px', fontWeight: '600', color: 'var(--text-1)', marginBottom: '8px' },
   projRow: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' },
-  projRemove: { background: 'none', border: 'none', color: '#FF8E8D', fontSize: '16px', cursor: 'pointer' },
-  smallCell: { fontSize: '11px', color: '#7A9BB8' },
-  ok: { fontSize: '11px', color: '#00D47E' },
-  missing: { fontSize: '11px', color: '#C8A24A' },
-  badText: { fontSize: '11px', color: '#FF8E8D', display: 'block', maxWidth: '320px', lineHeight: 1.45, cursor: 'help' },
-  warnText: { fontSize: '11px', color: '#D8B96A', display: 'block', maxWidth: '320px', lineHeight: 1.45, cursor: 'help' },
+  projRemove: { background: 'none', border: 'none', color: 'var(--red-soft)', fontSize: '16px', cursor: 'pointer' },
+  smallCell: { fontSize: '11px', color: 'var(--text-2)' },
+  ok: { fontSize: '11px', color: 'var(--green)' },
+  missing: { fontSize: '11px', color: 'var(--gold-2)' },
+  badText: { fontSize: '11px', color: 'var(--red-soft)', display: 'block', maxWidth: '320px', lineHeight: 1.45, cursor: 'help' },
+  warnText: { fontSize: '11px', color: 'var(--gold)', display: 'block', maxWidth: '320px', lineHeight: 1.45, cursor: 'help' },
 }
