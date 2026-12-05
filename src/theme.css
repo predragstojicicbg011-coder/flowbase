@@ -114,6 +114,10 @@
 
   --card-shadow: 0 4px 20px rgba(0,0,0,0.4);
 
+  /* The net change on Cash Flow when it is negative. Dark keeps the pale red
+     it always had; Light takes the red of the other negative figures. */
+  --cash-net-out: #F09595;
+
   --chart-amber: #C9821B;
   --chart-annuity: #2B9C74;
   --chart-baseline: #2C4B6B;
@@ -296,6 +300,15 @@
   --on-bar-dark: #0A1626;
   --on-bar-muted: #060E1A;
 
+  /* State opacities, not colours. Dark keeps the opacity it always had. Dark
+     text keeps its contrast when dimmed; Light text, tuned near 4.5:1, does not,
+     so Light dims less. projected: a projected month on CashFlowTimeline,
+     which must still read as a bar (3:1). row-off: an absent or excluded
+     employee on HR, a row that still opens; its coloured name and badge carry
+     the state, so Light does not dim it at all. */
+  --opacity-projected: 0.5;
+  --opacity-row-off: 0.72;
+
   --orange: #FF8A4C;
 
   --page-bg: #060E1A;
@@ -451,7 +464,7 @@
   --age-4: #3374C4;
   --age-5: #1C5596;
 
-  --amber: #8C5300;
+  --amber: #824E00;
   --amber-a05: rgba(140,83,0,0.05);
   --amber-a06: rgba(140,83,0,0.06);
   --amber-a07: rgba(140,83,0,0.07);
@@ -469,11 +482,11 @@
   --amber-a50: rgba(140,83,0,0.5);
   --amber-a60: rgba(140,83,0,0.6);
   --amber-bg: rgba(140,83,0,0.13);
-  --amber-faded: #754500;
+  --amber-faded: #6A3E00;
 
   --auth-hero-bg: #0A1628;
 
-  --blue: #145FB5;
+  --blue: #1259AA;
   --blue-a035: rgba(20,95,181,0.035);
   --blue-a06: rgba(20,95,181,0.06);
   --blue-a07: rgba(20,95,181,0.07);
@@ -503,8 +516,10 @@
 
   --card-shadow: 0 4px 20px rgba(13,27,44,0.08);
 
+  --cash-net-out: #A32D2D;
+
   --chart-amber: #9B620B;
-  --chart-annuity: #2B9C74;
+  --chart-annuity: #28926D;
   --chart-baseline: #B4C1CF;
   --chart-blue: #2F67C8;
   --chart-coral: #FF481F;
@@ -533,7 +548,7 @@
   --chip-amber-fg-3: #7A6030;
   --chip-blue-bg: #E6F1FB;
   --chip-blue-fg: #0C447C;
-  --chip-blue-fg-a20: rgba(12,68,124,0.2);
+  --chip-blue-fg-a20: rgba(12,68,124,0.14);
   --chip-blue-fg-a30: rgba(12,68,124,0.3);
   --chip-gray-bg: #F0F0EE;
   --chip-gray-fg: #666666;
@@ -673,7 +688,7 @@
   --neutral-200: #DDDDDD;
   --neutral-300: #6E6E6E;
   --neutral-400: #6E6E6E;
-  --neutral-500: #6B6B6B;
+  --neutral-500: #626262;
   --neutral-600: #555555;
   --neutral-700: #444444;
   --neutral-900: #111111;
@@ -683,6 +698,9 @@
   --on-bar-amber: #FFFFFF;
   --on-bar-dark: #FFFFFF;
   --on-bar-muted: #060E1A;
+
+  --opacity-projected: 0.65;
+  --opacity-row-off: 1;
 
   --orange: #A8460F;
 
@@ -820,7 +838,7 @@
 
   --white: #FFFFFF;
 
-  --yellow: #7C5E00;
+  --yellow: #785B00;
   --yellow-a12: rgba(124,94,0,0.12);
   --yellow-a20: rgba(124,94,0,0.2);
   --yellow-a30: rgba(124,94,0,0.3);

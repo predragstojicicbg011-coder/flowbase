@@ -185,3 +185,60 @@ describe('Light reaches AA (WCAG 2.x)', () => {
     for (const s of SURFACES) expect(ratio(light(token), light(s))).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe('Light reaches AA on the pairs the FlowBase audit found (Task 6)', () => {
+  // A stack of tints, outermost first, laid over an opaque surface.
+  const stack = (base: string, ...tints: string[]): RGBA => tints.reduce((bg, t) => over(light(t), bg), light(base))
+  const opacity = (token: string): number => {
+    const v = parseFloat(LIGHT[token])
+    if (Number.isNaN(v)) throw new Error(`${token} is not an opacity`)
+    return v
+  }
+
+  // Text, 4.5:1. Mostly an accent on its own chip, laid over a row or header tint.
+  it.each([
+    ['--amber', 'a selected Reports row', ['--surface-alt', '--amber-a08', '--amber-a15']],
+    ['--amber', 'the SEF archive month chip and the "needs checking" badge', ['--surface-deep', '--amber-a14']],
+    ['--amber', 'a pre-books pick chip in the statement dialog', ['--surface', '--amber-a12', '--amber-a12']],
+    ['--blue', 'a proforma chip in a selected Reports row', ['--surface-alt', '--amber-a08', '--blue-a15']],
+    ['--blue', 'the passthrough badge in its dialog header', ['--surface-deep', '--chip-blue-fg-a20']],
+    ['--blue', 'the Budgeting total on its shaded cell', ['--surface-deep', '--shade-a18']],
+    ['--yellow', 'a Projects kind badge on a striped row', ['--surface-2', '--blue-bg']],
+    ['--neutral-500', 'the Partners "Neaktivan" badge on a striped row', ['--surface-2', '--ink-a06']],
+    ['--cash-net-out', 'a negative net change on Cash Flow', ['--page-bg']],
+    ['--advance-fg', 'the advance badge', ['--surface-deep', '--advance-bg']],
+  ] as [string, string, string[]][])('%s: %s', (fg, _where, [base, ...tints]) => {
+    expect(ratio(light(fg), stack(base, ...tints))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it.each(['--chart-tip-in', '--chart-tip-out', '--mint'])('%s in the Dashboard chart tooltip, its box at 0.88', fg => {
+    for (const s of [...SURFACES, '--surface-deep']) {
+      expect(ratio(light(fg), over(light('--chart-tip-bg'), light(s), 0.88))).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('an absent or excluded HR row: its coloured name and badge at --opacity-row-off', () => {
+    const o = opacity('--opacity-row-off')
+    for (const s of ['--surface', '--surface-2']) {
+      const row = over(light(s), light('--surface'), o)
+      for (const fg of ['--gold', '--green', '--red-soft', '--text-2']) expect(ratio(light(fg), row, o)).toBeGreaterThanOrEqual(4.5)
+      expect(ratio(light('--gold'), over(light('--gold-a15'), row, o), o)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  // Marks, 3:1, drawn at an opacity of their own.
+  it('a projected month on CashFlowTimeline, its bars at --opacity-projected', () => {
+    for (const s of SURFACES) for (const fg of ['--green', '--red']) {
+      expect(ratio(light(fg), light(s), opacity('--opacity-projected'))).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it.each([['--amber-faded', 0.6, 'the Pareto 80% line'], ['--chart-annuity', 0.92, 'the annuity bars']] as [string, number, string][])(
+    '%s at %s: %s', (token, o) => {
+      for (const s of SURFACES) expect(ratio(light(token), light(s), o)).toBeGreaterThanOrEqual(3)
+    })
+
+  it.each(['--blue-line-a50', '--ink-line-a30'])('%s, a state line, on surface-deep too', token => {
+    for (const s of [...SURFACES, '--surface-deep']) expect(ratio(light(token), light(s))).toBeGreaterThanOrEqual(3)
+  })
+})
