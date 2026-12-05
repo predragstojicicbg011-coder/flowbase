@@ -36,16 +36,6 @@ import { requestSignInFocus } from './signInFocus'
 // Re-export da postojeci importi `import type { Page } from '../App'` i dalje rade.
 export type { Page } from './navigation'
 
-// The theme toggle, and the strip above the pages it sits in, stay out of
-// production until every page is converted and Light has been looked at
-// (docs/superpowers/plans/2026-12-05-teme.md, Task 6, removes this). Until
-// then a push of main ships Dark only, unchanged, to the pixel: no toggle,
-// and no 24px strip moving every page down. REACT_APP_THEMES=1 shows both
-// anyway. Development and the tests always see them, so the batches work
-// against the final layout.
-const SHOW_THEME_TOGGLE =
-  process.env.NODE_ENV !== 'production' || process.env.REACT_APP_THEMES === '1'
-
 function AppContent() {
   const { user, loading } = useAuth()
 
@@ -60,11 +50,11 @@ function AppContent() {
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--page-bg)' }}>
       <Sidebar />
-      {SHOW_THEME_TOGGLE && <ThemeToggle />}
+      <ThemeToggle />
       {/* The top strip holds the theme toggle (ThemeToggle.tsx). <main>
           paints the page surface too, so the strip is the same surface as
           the page below it; the pages fill it with min-height: 100%. */}
-      <main className="app-surface" style={{ flex: 1, overflow: 'auto', paddingTop: SHOW_THEME_TOGGLE ? TOGGLE_STRIP : undefined }}>
+      <main className="app-surface" style={{ flex: 1, overflow: 'auto', paddingTop: TOGGLE_STRIP }}>
         <Routes>
           <Route path="/dashboard"    element={<Dashboard />} />
           <Route path="/transactions" element={<Transactions />} />

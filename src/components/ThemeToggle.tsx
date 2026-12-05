@@ -20,8 +20,7 @@ import { useTheme } from './ThemeProvider'
  * App.tsx pads <main> by it, and every page header starts below the toggle's
  * bottom edge (12 + 30 = 42px; a header starts at 24 + 24 = 48px or lower,
  * since every page pads its top by at least 24px). One rule for every page,
- * rather than a gap each page has to remember. The strip and the toggle come
- * and go together: App.tsx shows both behind SHOW_THEME_TOGGLE.
+ * rather than a gap each page has to remember.
  */
 
 const Z = 950
