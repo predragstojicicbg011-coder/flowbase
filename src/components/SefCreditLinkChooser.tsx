@@ -3,18 +3,22 @@ import { DIALOG } from './dialogTheme'
 import { fmtDate, fmtAmount } from './sefFormat'
 import { srDate } from '../services/currencyService'
 import {
-  rankInstalments, differenceSentence, differs as differsFrom,
-  type InstalmentCandidate, type InvoiceFacts, type DayRates, type PaidState,
+  rankInstalments, differenceSentence, differs as differsFrom, MATCH_LABEL, PRINCIPAL_NOTE,
+  type InstalmentCandidate, type InvoiceFacts, type DayRates, type PaidState, type LinkBasis,
 } from '../services/sef/creditInterestLink'
 
 // Which credit instalment a bank's interest invoice is for. Opened from a
 // waiting row of the SEF inbox; linking creates no invoice and changes nothing
-// in P&L, because the interest is booked when the instalment is paid.
+// in P&L, because the interest is booked when the instalment is paid. An
+// invoice that bills the whole instalment (principal + interest) is linked the
+// same way; the basis under the list says which of the two it covers.
 
 /** Shown at first; the rest one click away. */
 const FIRST = 8
 
 const PAID_LABEL: Record<PaidState, string> = { paid: 'Plaćena', partial: 'Delimično', unpaid: 'Neplaćena' }
+
+const BASIS_LABEL: Record<LinkBasis, string> = { interest: 'samo kamatu', instalment: 'glavnicu + kamatu' }
 
 interface Props {
   rowId: string
@@ -28,7 +32,7 @@ interface Props {
   rateProblem: string | null
   busy: boolean
   onCancel: () => void
-  onLink: (installmentId: string) => void
+  onLink: (installmentId: string, basis: LinkBasis) => void
 }
 
 export default function SefCreditLinkChooser({
@@ -39,7 +43,7 @@ export default function SefCreditLinkChooser({
   const ranked = useMemo(
     () => rankInstalments(invoice, candidates, { includeClosed, rates }),
     [invoice, candidates, includeClosed, rates])
-  // The proposal from the PIB, else an interest that matches the amount;
+  // The proposal from the PIB, else an instalment that matches the amount;
   // otherwise nothing is chosen for him, because a nearest guess is still a
   // guess. Only this one row is marked Predlog. Recomputed while he has not
   // chosen, because a rate that arrives later can make a match.
@@ -52,24 +56,30 @@ export default function SefCreditLinkChooser({
   // Linking an instalment whose interest is not the amount is asked twice,
   // the second time with the difference said.
   const [confirming, setConfirming] = useState(false)
-  const choose = (id: string) => { setPicked(id); setConfirming(false) }
+  // What the invoice covers. Preselected from the chosen row's match (the
+  // interest when it matches neither); his own pick holds until he picks
+  // another row.
+  const [basisPicked, setBasisPicked] = useState<LinkBasis | null>(null)
+  const choose = (id: string) => { setPicked(id); setBasisPicked(null); setConfirming(false) }
+  const chooseBasis = (b: LinkBasis) => { setBasisPicked(b); setConfirming(false) }
 
   const shown = showAll ? ranked : ranked.slice(0, FIRST)
   const chosenRow = ranked.find(r => r.installmentId === chosen) ?? null
   if (chosenRow && !shown.includes(chosenRow)) shown.push(chosenRow)
+  const basis: LinkBasis = basisPicked ?? chosenRow?.matchedBasis ?? 'interest'
   const amount = invoice.amount === null || invoice.amount === undefined ? null : Number(invoice.amount)
   const sentence = chosenRow && amount !== null
-    ? differenceSentence({ amount, currency: invoice.currency }, chosenRow, invoice.rateDate) : ''
-  const differs = !!chosenRow && differsFrom(amount, chosenRow)
+    ? differenceSentence({ amount, currency: invoice.currency }, chosenRow, invoice.rateDate, basis) : ''
+  const differs = !!chosenRow && differsFrom(amount, chosenRow, basis)
   const question = !chosenRow ? '' : amount === null
-    ? 'Faktura ne navodi iznos koji bi se uporedio sa kamatom rate. Ipak povezati?'
+    ? `Faktura ne navodi iznos koji bi se uporedio sa ${basis === 'instalment' ? 'glavnicom + kamatom' : 'kamatom'} rate. Ipak povezati?`
     : chosenRow.rateMissing
       ? `Iznosi ne mogu da se uporede: ${sentence}. Ipak povezati?`
       : `Iznosi se razlikuju: ${sentence}. Ipak povezati?`
   const press = () => {
     if (!chosenRow) return
     if (differs && !confirming) { setConfirming(true); return }
-    onLink(chosenRow.installmentId)
+    onLink(chosenRow.installmentId, basis)
   }
   const missingRate = ranked.some(r => r.rateMissing)
 
@@ -100,9 +110,9 @@ export default function SefCreditLinkChooser({
               <span style={s.dim}>{fmtDate(r.dueDate)}</span>
               <span style={s.money}>{fmtAmount(r.interestAmount, r.currency)}</span>
               <span style={{ ...s.dim, color: r.paidState === 'paid' ? DIALOG.accent : DIALOG.dim }}>{PAID_LABEL[r.paidState]}</span>
-              <span>
+              <span style={s.marks}>
                 {r.installmentId === auto && <span style={s.badge}>Predlog</span>}
-                {r.installmentId !== auto && r.matches && <span style={s.mark}>poklapa se</span>}
+                {r.matchedBasis && <span data-match={r.matchedBasis} style={s.mark}>{MATCH_LABEL[r.matchedBasis]}</span>}
               </span>
             </label>
           ))}
@@ -111,6 +121,19 @@ export default function SefCreditLinkChooser({
       {!showAll && ranked.length > FIRST && (
         <button style={s.linkBtn} onClick={() => setShowAll(true)}>Prikaži sve ({ranked.length})</button>
       )}
+
+      {chosenRow && (
+        <div role="radiogroup" aria-label="Faktura pokriva" style={s.basis}>
+          <span style={s.basisLabel}>Faktura pokriva:</span>
+          {(['interest', 'instalment'] as LinkBasis[]).map(b => (
+            <label key={b} data-basis={b} style={s.basisOption}>
+              <input type="radio" name={`basis-${rowId}`} checked={basis === b} onChange={() => chooseBasis(b)} />
+              {BASIS_LABEL[b]}
+            </label>
+          ))}
+        </div>
+      )}
+      {chosenRow && basis === 'instalment' && <div data-principal-note style={s.note}>{PRINCIPAL_NOTE}</div>}
 
       {chosenRow && amount !== null && !confirming && <div style={s.diff}>{sentence}</div>}
       {confirming && <div role="status" style={s.confirm}>{question}</div>}
@@ -136,7 +159,7 @@ const s: Record<string, React.CSSProperties> = {
   rate: { fontSize: '12px', color: DIALOG.amber, background: DIALOG.amberFill, borderRadius: '6px', padding: '6px 10px', marginTop: '8px' },
   none: { fontSize: '12px', color: DIALOG.amber, marginTop: '10px' },
   list: { display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '10px' },
-  option: { display: 'grid', gridTemplateColumns: '16px minmax(0, 1.3fr) minmax(0, 1.3fr) 36px 96px 120px 80px 74px', alignItems: 'center', gap: '10px', fontSize: '12px', padding: '7px 10px', border: '1px solid', borderRadius: '8px', background: DIALOG.panel, cursor: 'pointer' },
+  option: { display: 'grid', gridTemplateColumns: '16px minmax(0, 1.3fr) minmax(0, 1.3fr) 36px 96px 120px 80px 150px', alignItems: 'center', gap: '10px', fontSize: '12px', padding: '7px 10px', border: '1px solid', borderRadius: '8px', background: DIALOG.panel, cursor: 'pointer' },
   credit: { color: DIALOG.text, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   dim: { color: DIALOG.dim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   money: { color: DIALOG.text, whiteSpace: 'nowrap', textAlign: 'right' },
@@ -144,6 +167,11 @@ const s: Record<string, React.CSSProperties> = {
   diff: { fontSize: '12px', color: DIALOG.dim, marginTop: '8px' },
   confirm: { fontSize: '12px', color: DIALOG.amber, background: DIALOG.amberFill, borderRadius: '6px', padding: '6px 10px', marginTop: '8px' },
   mark: { fontSize: '10px', color: DIALOG.faint },
+  marks: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px' },
+  basis: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', fontSize: '12px', color: DIALOG.dim, marginTop: '10px' },
+  basisLabel: { color: DIALOG.text, fontWeight: 500 },
+  basisOption: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
+  note: { fontSize: '11px', color: DIALOG.faint, marginTop: '6px' },
   btnWarn: { background: DIALOG.amberFill, color: DIALOG.amber, border: '1px solid ' + DIALOG.amber, borderRadius: '8px', padding: '7px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '12px', fontWeight: 600, cursor: 'pointer' },
   actions: { display: 'flex', gap: '8px', justifyContent: 'flex-end', alignItems: 'center', marginTop: '10px' },
   toggle: { fontSize: '12px', color: DIALOG.dim, display: 'flex', alignItems: 'center', gap: '6px', marginRight: 'auto' },

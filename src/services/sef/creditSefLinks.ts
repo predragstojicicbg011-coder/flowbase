@@ -8,6 +8,7 @@
 
 import { fetchAllPages } from '../../utils/fetchAllPages'
 import { fmtAmount } from '../../components/sefFormat'
+import { basisOf, type LinkBasis } from './creditInterestLink'
 
 export interface CreditSefLink {
   inboxId: string
@@ -19,9 +20,11 @@ export interface CreditSefLink {
   /** The kept PDF in the private `sef-pdf` bucket, or null when none was kept. */
   pdfPath: string | null
   linkedAt: string | null
+  /** What the invoice covers: the interest, or the whole instalment (principal + interest). */
+  linkedAs: LinkBasis
 }
 
-export const LINK_COLUMNS = 'id, credit_installment_id, document_number, supplier_name, amount, currency, pdf_path, linked_at'
+export const LINK_COLUMNS = 'id, credit_installment_id, document_number, supplier_name, amount, currency, pdf_path, linked_at, linked_as'
 
 /** Every linked invoice. Throws the reason when the read fails. */
 export async function loadCreditSefLinks(client: { from(table: string): any }): Promise<CreditSefLink[]> {
@@ -41,6 +44,7 @@ export async function loadCreditSefLinks(client: { from(table: string): any }): 
       currency: r.currency ?? null,
       pdfPath: r.pdf_path ?? null,
       linkedAt: r.linked_at ?? null,
+      linkedAs: basisOf(r.linked_as),
     }))
 }
 
@@ -54,6 +58,7 @@ export function linksByInstalment(links: CreditSefLink[]): Map<string, CreditSef
   return by
 }
 
-/** "SEF KR-0101/26 · 30.705,92 RSD" */
-export const sefLinkLabel = (l: Pick<CreditSefLink, 'documentNumber' | 'amount' | 'currency'>): string =>
+/** "SEF KR-0101/26 · 30.705,92 RSD", and "… · glavnica + kamata" when the invoice covers the whole instalment. */
+export const sefLinkLabel = (l: Pick<CreditSefLink, 'documentNumber' | 'amount' | 'currency'> & { linkedAs?: LinkBasis }): string =>
   `SEF ${l.documentNumber || 'faktura'} · ${fmtAmount(l.amount, l.currency)}`
+  + (l.linkedAs === 'instalment' ? ' · glavnica + kamata' : '')

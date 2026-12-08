@@ -1,6 +1,7 @@
 import {
   rankInstalments, proposeInstalment, differenceSentence, linkToInstalment, loadInstalmentCandidates,
   convert, differs, MATCH_TOLERANCE, matchTolerance, rememberedCreditNames, rememberedSentence, rememberedRateMissing,
+  differenceOn, basisOf, figureOf, MATCH_LABEL, PRINCIPAL_NOTE,
   type InstalmentCandidate, type InvoiceFacts, type DayRates,
 } from './creditInterestLink'
 
@@ -10,7 +11,7 @@ const COMPANY = 'co-1'
 const inst = (over: Partial<InstalmentCandidate>): InstalmentCandidate => ({
   installmentId: 'i-1', creditId: 'cr-1', companyId: COMPANY, creditName: 'Obrtni kredit',
   bank: 'Larkspur banka', creditStatus: 'active', kind: 'annuity', currency: 'EUR',
-  lenderPib: null, installmentNo: 1, dueDate: '2026-10-31', interestAmount: 258, paidState: 'paid',
+  lenderPib: null, installmentNo: 1, dueDate: '2026-10-31', interestAmount: 258, totalAmount: 1258, paidState: 'paid',
   ...over,
 })
 
@@ -198,7 +199,13 @@ describe('linking', () => {
   it('sends the row and the instalment to the function', async () => {
     const rpc = jest.fn().mockResolvedValue({ data: null, error: null })
     await linkToInstalment({ rpc } as any, 'row-1', 'inst-1')
-    expect(rpc).toHaveBeenCalledWith('sef_inbox_link_installment', { p_id: 'row-1', p_installment_id: 'inst-1' })
+    expect(rpc).toHaveBeenCalledWith('sef_inbox_link_installment', { p_id: 'row-1', p_installment_id: 'inst-1', p_linked_as: 'interest' })
+  })
+
+  it('says what the invoice covers when it is the whole instalment', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: null, error: null })
+    await linkToInstalment({ rpc } as any, 'row-1', 'inst-1', 'instalment')
+    expect(rpc).toHaveBeenCalledWith('sef_inbox_link_installment', { p_id: 'row-1', p_installment_id: 'inst-1', p_linked_as: 'instalment' })
   })
 
   it('throws the function\'s own sentence', async () => {
@@ -221,7 +228,7 @@ describe('reading the candidates', () => {
     const got = await loadInstalmentCandidates(client(
       [{ id: 'cr-1', company_id: COMPANY, name: 'Obrtni kredit', bank: 'Larkspur banka', currency: 'EUR', status: 'active', kind: 'revolving', lender_pib: '900000017' }],
       [
-        { id: 'i-1', credit_id: 'cr-1', installment_no: 3, due_date: '2026-10-31', interest_amount: '262.01', status: 'outstanding', paid_amount: '100.00' },
+        { id: 'i-1', credit_id: 'cr-1', installment_no: 3, due_date: '2026-10-31', interest_amount: '262.01', total_amount: '1262.01', status: 'outstanding', paid_amount: '100.00' },
         { id: 'i-2', credit_id: 'cr-1', installment_no: 4, due_date: '2026-11-30', interest_amount: 1, status: 'paid', paid_amount: 0 },
         { id: 'i-3', credit_id: 'cr-1', installment_no: 5, due_date: '2026-12-31', interest_amount: 1, status: 'outstanding', paid_amount: null },
         { id: 'i-9', credit_id: 'cr-gone', installment_no: 1, due_date: '2026-10-31', interest_amount: 1, status: 'outstanding', paid_amount: null },
@@ -230,7 +237,7 @@ describe('reading the candidates', () => {
     expect(got[0]).toEqual({
       installmentId: 'i-1', creditId: 'cr-1', companyId: COMPANY, creditName: 'Obrtni kredit',
       bank: 'Larkspur banka', creditStatus: 'active', kind: 'revolving', currency: 'EUR',
-      lenderPib: '900000017', installmentNo: 3, dueDate: '2026-10-31', interestAmount: 262.01, paidState: 'partial',
+      lenderPib: '900000017', installmentNo: 3, dueDate: '2026-10-31', interestAmount: 262.01, totalAmount: 1262.01, paidState: 'partial',
     })
   })
 })
@@ -285,7 +292,7 @@ describe('a remembered PIB with no match', () => {
 
   it('says to link it if it is interest', () => {
     expect(rememberedSentence(['Obrtni kredit'])).toBe(
-      'PIB ovog dobavljača je zapamćen na kreditu „Obrtni kredit“, ali kamata nijedne rate se ne poklapa sa iznosom. '
+      'PIB ovog dobavljača je zapamćen na kreditu „Obrtni kredit“, ali se iznos ne poklapa ni sa kamatom ni sa glavnicom + kamatom nijedne rate. '
       + 'Ako je ovo kamata, povežite je sa ratom; ako je provizija ili druga usluga banke, proknjižite je.')
     expect(rememberedSentence(['A', 'B'])).toMatch(/^PIB ovog dobavljača je zapamćen na kreditima „A“, „B“, /)
   })
@@ -302,5 +309,109 @@ describe('a remembered PIB with no match', () => {
     expect(rememberedRateMissing(dinars, [rem], null)).toBe(true)
     expect(rememberedRateMissing(dinars, [rem], RATES)).toBe(false)
     expect(rememberedRateMissing(invoice({ amount: 263 }), [rem], null)).toBe(false)
+  })
+})
+
+describe('an invoice that bills the whole instalment (principal + interest)', () => {
+  // Invented: interest 262,01 EUR, principal 1.000,00 EUR, the instalment 1.262,01 EUR.
+  const whole = (over: Partial<InstalmentCandidate> = {}) => inst({ interestAmount: 262.01, totalAmount: 1262.01, ...over })
+  const dinars = (amount: number) => invoice({ amount, currency: 'RSD' })
+
+  it('matches the interest, and says so', () => {
+    const [r] = rankInstalments(invoice({ amount: 262.01 }), [whole()])
+    expect(r.matches).toBe(true)
+    expect(r.matchedBasis).toBe('interest')
+    expect(r.difference).toBe(0)
+    expect(r.wholeDifference).toBe(-1000)
+  })
+
+  it('matches the whole instalment, and ranks it first ahead of a nearer date', () => {
+    const got = rankInstalments(invoice({ amount: 1262.01, dates: ['2026-10-31'] }), [
+      inst({ installmentId: 'near', interestAmount: 258, totalAmount: 1258, dueDate: '2026-10-31' }),
+      whole({ installmentId: 'whole', dueDate: '2026-07-31' }),
+    ])
+    expect(got.map(r => r.installmentId)).toEqual(['whole', 'near'])
+    expect(got[0].matches).toBe(true)
+    expect(got[0].matchedBasis).toBe('instalment')
+    expect(got[0].wholeDifference).toBe(0)
+    expect(got[1].matchedBasis).toBeNull()
+  })
+
+  it('gives the interest when both figures match (no principal in the instalment)', () => {
+    const [r] = rankInstalments(invoice({ amount: 262.01 }), [whole({ totalAmount: 262.01 })])
+    expect(r.matchedBasis).toBe('interest')
+  })
+
+  it('across currencies, matches the whole instalment within 0,5 % of the instalment, and no further', () => {
+    expect(matchTolerance(true, 1262.01)).toBe(6.31)
+    // 148.493,57 RSD at 117,2 is 1.267,01 EUR: 5,00 EUR over the instalment, within 6,31.
+    const [r] = rankInstalments(dinars(148493.57), [whole()], { rates: RATES })
+    expect(r.converted?.amount).toBe(1267.01)
+    expect(r.wholeDifference).toBe(5)
+    expect(r.matchedBasis).toBe('instalment')
+    // 148.657,65 RSD is 1.268,41 EUR: 6,40 over, beyond 6,31.
+    const [far] = rankInstalments(dinars(148657.65), [whole()], { rates: RATES })
+    expect(far.wholeDifference).toBe(6.4)
+    expect(far.matches).toBe(false)
+    expect(far.matchedBasis).toBeNull()
+  })
+
+  it('matches neither when the amount is neither figure', () => {
+    const [r] = rankInstalments(invoice({ amount: 700 }), [whole()])
+    expect(r.matches).toBe(false)
+    expect(r.matchedBasis).toBeNull()
+  })
+
+  it('never compares an instalment that has no whole amount', () => {
+    const [r] = rankInstalments(invoice({ amount: 0 }), [whole({ interestAmount: 5, totalAmount: 0 })])
+    expect(Number.isNaN(r.wholeDifference)).toBe(true)
+    expect(r.matches).toBe(false)
+  })
+
+  it('is proposed from a remembered PIB on a whole-instalment match, carrying the basis', () => {
+    const remembered = whole({ lenderPib: '900000017' })
+    expect(proposeInstalment(invoice({ amount: 1262.01 }), [remembered])?.matchedBasis).toBe('instalment')
+    expect(proposeInstalment(invoice({ amount: 262.01 }), [remembered])?.matchedBasis).toBe('interest')
+    expect(proposeInstalment(dinars(148493.57), [remembered], RATES)?.matchedBasis).toBe('instalment')
+    expect(proposeInstalment(invoice({ amount: 700 }), [remembered])).toBeNull()
+  })
+
+  it('says the difference against the chosen basis', () => {
+    const [r] = rankInstalments(invoice({ amount: 1270 }), [whole()])
+    expect(differenceSentence({ amount: 1270, currency: 'EUR' }, r, null, 'instalment'))
+      .toBe('faktura 1.270,00 EUR, glavnica + kamata rate 1.262,01 EUR, razlika 7,99 EUR')
+    expect(differenceSentence({ amount: 1270, currency: 'EUR' }, r, null, 'interest'))
+      .toBe('faktura 1.270,00 EUR, kamata rate 262,01 EUR, razlika 1.007,99 EUR')
+    expect(differenceSentence({ amount: 1262.01, currency: 'EUR' }, r, null, 'instalment'))
+      .toBe('faktura 1.262,01 EUR, glavnica + kamata rate 1.262,01 EUR, bez razlike')
+  })
+
+  it('says the converted difference against the whole instalment, with its own tolerance', () => {
+    const [r] = rankInstalments(dinars(148493.57), [whole()], { rates: RATES })
+    expect(differenceSentence({ amount: 148493.57, currency: 'RSD' }, r, '2026-10-31', 'instalment'))
+      .toBe('faktura 148.493,57 RSD ≈ 1.267,01 EUR po srednjem kursu NBS za 31.10.2026. (1 EUR = 117,2000 RSD), '
+        + 'glavnica + kamata rate 1.262,01 EUR, razlika 5,00 EUR (u okviru tolerancije preračuna od 6,31 EUR)')
+    const [none] = rankInstalments(dinars(148493.57), [whole()])
+    expect(differenceSentence({ amount: 148493.57, currency: 'RSD' }, none, '2026-10-31', 'instalment'))
+      .toBe('faktura 148.493,57 RSD, glavnica + kamata rate 1.262,01 EUR; kurs NBS za 31.10.2026. nije dostupan, pa razlika nije izračunata')
+  })
+
+  it('measures "differs" on the chosen basis', () => {
+    const [r] = rankInstalments(invoice({ amount: 1262.01 }), [whole()])
+    expect(differs(1262.01, r, 'instalment')).toBe(false)
+    expect(differs(1262.01, r, 'interest')).toBe(true)
+    expect(differs(1262.01, r)).toBe(true)
+    expect(differenceOn(r, 'instalment')).toBe(0)
+    expect(differenceOn(r, 'interest')).toBe(1000)
+  })
+
+  it('reads a stored basis, names its figure, and has its words', () => {
+    expect(basisOf('instalment')).toBe('instalment')
+    expect(basisOf('interest')).toBe('interest')
+    expect(basisOf(null)).toBe('interest')
+    expect(figureOf(whole(), 'instalment')).toBe(1262.01)
+    expect(figureOf(whole(), 'interest')).toBe(262.01)
+    expect(MATCH_LABEL).toEqual({ interest: 'poklapa se sa kamatom', instalment: 'poklapa se sa glavnicom + kamatom' })
+    expect(PRINCIPAL_NOTE).toBe('Glavnica nije promet u smislu člana 3 Zakona o PDV-u: faktura je povezana, ne proknjižena.')
   })
 })

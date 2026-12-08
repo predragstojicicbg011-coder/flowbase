@@ -30,7 +30,8 @@ import {
   loadInstalmentCandidates, loadDayRates, proposeInstalment, rememberedCredits,
   rememberedCreditNames, rememberedSentence, rememberedRateMissing,
   linkToInstalment, differenceSentence, differs, needsRate, rankInstalments,
-  type InstalmentCandidate, type InvoiceFacts, type DayRates,
+  basisOf, figureOf, PRINCIPAL_NOTE,
+  type InstalmentCandidate, type InvoiceFacts, type DayRates, type LinkBasis,
 } from '../services/sef/creditInterestLink'
 import SefCreditLinkChooser from './SefCreditLinkChooser'
 import { fmtDate, fmtAmount } from './sefFormat'
@@ -94,6 +95,8 @@ interface SefRow {
   /** Set while the row is linked to a credit instalment (state `linked`). */
   credit_installment_id?: string | null
   linked_at?: string | null
+  /** What the linked invoice covers: 'interest', or 'instalment' (principal + interest). */
+  linked_as?: string | null
   /** The turnover date the database keeps (R1); compared with books start, never recomputed here. */
   turnover_date?: string | null
   /** Set while the row is ignored (state `ignored`): its turnover predates books start. */
@@ -139,7 +142,7 @@ const INBOX_COLUMNS = [
   'delivery_date', 'due_date', 'sent_date', 'sef_status', 'state',
   'dismiss_reason', 'dismissed_at', 'imported_at', 'ubl_fetched_at', 'pdf_path', 'pdf_kind', 'pdf_note',
   'sef_decision', 'sef_decision_comment', 'sef_decided_at', 'sef_decided_by_name',
-  'company_id', 'credit_installment_id', 'linked_at', 'turnover_date', 'ignored_at', 'ignored_reason',
+  'company_id', 'credit_installment_id', 'linked_at', 'linked_as', 'turnover_date', 'ignored_at', 'ignored_reason',
 ].join(', ')
 
 const LEDGER_COLUMNS = [
@@ -741,30 +744,31 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
    * function that may: no invoice is created and nothing reaches P&L, and SEF
    * is not touched. The function refuses in words, shown on the row as they came.
    */
-  const link = (row: SefRow, installmentId: string) => exclusive(async () => {
+  const link = (row: SefRow, installmentId: string, basis: LinkBasis) => exclusive(async () => {
     setError(''); setNotice(''); setRowError(null); setRowNotice(null)
     try {
-      await linkToInstalment(supabase, row.id, installmentId)
+      await linkToInstalment(supabase, row.id, installmentId, basis)
     } catch (e) {
       setRowError({ id: row.id, text: e instanceof Error ? e.message : String(e) })
       return
     }
     const inst = instalmentById.get(installmentId)
-    const said = inst ? linkedDifference(row, inst) : null
+    const said = inst ? linkedDifference(row, inst, basis) : null
     setLinking(null)
     await load()
-    const what = inst ? `ratom #${inst.installmentNo} kredita „${inst.creditName}“` : 'ratom kredita'
+    const what = (inst ? `ratom #${inst.installmentNo} kredita „${inst.creditName}“` : 'ratom kredita')
+      + (basis === 'instalment' ? ' (glavnica + kamata)' : '')
     setNotice(`Faktura${row.document_number ? ` ${row.document_number}` : ''} je povezana sa ${what}. Ništa nije proknjiženo.`
       + (said ? ` Iznosi se razlikuju: ${said}.` : ''))
   })
 
-  /** The difference between the invoice and the instalment's interest, said; null when there is none to say. */
-  const linkedDifference = (row: SefRow, inst: InstalmentCandidate): string | null => {
+  /** The difference between the invoice and the figure it covers (interest, or the whole instalment), said; null when there is none to say. */
+  const linkedDifference = (row: SefRow, inst: InstalmentCandidate, basis: LinkBasis): string | null => {
     const amount = row.amount === null || row.amount === undefined ? null : Number(row.amount)
     if (amount === null) return null
     const [r] = rankInstalments(factsOf(row), [inst], { includeClosed: true, rates: ratesOf(row) })
-    if (!r || !differs(amount, r)) return null
-    return differenceSentence({ amount, currency: row.currency }, r, rateDateOf(row))
+    if (!r || !differs(amount, r, basis)) return null
+    return differenceSentence({ amount, currency: row.currency }, r, rateDateOf(row), basis)
   }
 
   /**
@@ -1044,7 +1048,8 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
     const proposal = creditProposal || rememberedOn.length > 0 ? null : proposalFor(row, match)
     const linkedTo = row.state === 'linked' && row.credit_installment_id
       ? instalmentById.get(row.credit_installment_id) ?? null : null
-    const linkedDiff = linkedTo ? linkedDifference(row, linkedTo) : null
+    const linkedBasis = basisOf(row.linked_as)
+    const linkedDiff = linkedTo ? linkedDifference(row, linkedTo, linkedBasis) : null
     const opened = !!row.ubl_fetched_at
     const rowAttachments = attachments.get(row.id) || []
     // What the row allows, narrowed by what SEF's own status already settles
@@ -1114,7 +1119,11 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
         {dup && <div style={{ ...s.flag, color: DIALOG.amber, background: DIALOG.amberFill }}>{dup.text}</div>}
         {creditProposal && (
           <div style={{ ...s.flag, color: DIALOG.dim, background: DIALOG.raised }}>
-            Predlog: poveži sa kreditom „{creditProposal.creditName}“ · rata #{creditProposal.installmentNo} · dospeva {fmtDate(creditProposal.dueDate)} · kamata {fmtAmount(creditProposal.interestAmount, creditProposal.currency)}. PIB ovog dobavljača je zapamćen na tom kreditu.
+            {(() => {
+              const b = creditProposal.matchedBasis ?? 'interest'
+              const figure = b === 'instalment' ? 'glavnica + kamata' : 'kamata'
+              return `Predlog: poveži sa kreditom „${creditProposal.creditName}“ · rata #${creditProposal.installmentNo} · dospeva ${fmtDate(creditProposal.dueDate)} · ${figure} ${fmtAmount(figureOf(creditProposal, b), creditProposal.currency)}. PIB ovog dobavljača je zapamćen na tom kreditu.`
+            })()}
           </div>
         )}
         {rememberedOn.length > 0 && (
@@ -1155,9 +1164,12 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
         {row.state === 'linked' && (
           <div style={{ ...s.flag, color: DIALOG.blue, background: DIALOG.blueFill }}>
             {linkedTo
-              ? `Povezana sa kreditom „${linkedTo.creditName}“ · rata #${linkedTo.installmentNo} · dospeva ${fmtDate(linkedTo.dueDate)} · kamata ${fmtAmount(linkedTo.interestAmount, linkedTo.currency)}. Nije proknjižena: kamata je u knjigama sa otplatom rate.`
-              : 'Povezana sa ratom kredita koja ne može da se pročita.'}
+              ? `Povezana sa kreditom „${linkedTo.creditName}“ · rata #${linkedTo.installmentNo} · dospeva ${fmtDate(linkedTo.dueDate)} · ${linkedBasis === 'instalment' ? 'glavnica + kamata' : 'kamata'} ${fmtAmount(figureOf(linkedTo, linkedBasis), linkedTo.currency)}. Nije proknjižena: kamata je u knjigama sa otplatom rate.`
+              : `Povezana sa ratom kredita koja ne može da se pročita${linkedBasis === 'instalment' ? ' (glavnica + kamata)' : ''}.`}
           </div>
+        )}
+        {row.state === 'linked' && linkedBasis === 'instalment' && (
+          <div data-principal-note style={{ ...s.hint, marginTop: '4px' }}>{PRINCIPAL_NOTE}</div>
         )}
         {linkedDiff && (
           <div style={{ ...s.flag, color: DIALOG.amber, background: DIALOG.amberFill }}>
@@ -1261,7 +1273,7 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
             rateProblem={rateProblemOf(row)}
             busy={busy}
             onCancel={() => setLinking(null)}
-            onLink={id => link(row, id)} />
+            onLink={(id, basis) => link(row, id, basis)} />
         )}
 
         {declining?.id !== row.id && deciding?.row.id !== row.id && linking?.id !== row.id && (

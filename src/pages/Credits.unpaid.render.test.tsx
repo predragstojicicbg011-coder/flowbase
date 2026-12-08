@@ -52,9 +52,10 @@ const installments = [
   inst({ id: 'i-2', installment_no: 2, due_date: '2026-11-30', status: 'outstanding', paid_amount: 600, paid_date: null, transaction_id: null }),
   inst({ id: 'i-3', installment_no: 3, due_date: '2026-12-31', status: 'outstanding', paid_amount: 0, paid_date: null, transaction_id: null }),
 ]
-const link = (inboxId: string, installmentId: string, pdfPath: string | null = 'co-1/9000.pdf') => ({
+const link = (inboxId: string, installmentId: string, pdfPath: string | null = 'co-1/9000.pdf',
+  linkedAs: 'interest' | 'instalment' = 'interest') => ({
   inboxId, installmentId, documentNumber: `KR-${inboxId}/26`, supplierName: 'Larkspur banka',
-  amount: 30707.57, currency: 'RSD', pdfPath, linkedAt: '2026-11-02T10:00:00Z',
+  amount: 30707.57, currency: 'RSD', pdfPath, linkedAt: '2026-11-02T10:00:00Z', linkedAs,
 })
 
 let refreshed = 0
@@ -163,6 +164,13 @@ describe('the SEF interest invoices on an instalment', () => {
     expect(within(chips).getByText('SEF KR-s1/26 · 30.707,57 RSD')).toBeTruthy()
     expect(within(chips).getByText('SEF KR-s2/26 · 30.707,57 RSD (PDF nije sačuvan)')).toBeTruthy()
     expect(container.querySelector('[data-sef-links="i-2"]')).toBeNull()
+  })
+
+  it('labels an invoice that covers the whole instalment "glavnica + kamata"', () => {
+    const { container } = show(new Map([['i-1', [link('s1', 'i-1', 'co-1/9000.pdf', 'instalment'), link('s2', 'i-1')]]]))
+    const chips = container.querySelector('[data-sef-links="i-1"]') as HTMLElement
+    expect(within(chips).getByText('SEF KR-s1/26 · 30.707,57 RSD · glavnica + kamata')).toBeTruthy()
+    expect(within(chips).getByText('SEF KR-s2/26 · 30.707,57 RSD')).toBeTruthy()
   })
 
   it('opens the kept PDF from storage, never SEF', async () => {

@@ -16,6 +16,15 @@
 // FlowBase's own rate source, `getBookRates` -- for the ranking and for the
 // stated difference. Without a rate the instalment is still listed, ranked on
 // its date alone, and never called a match.
+//
+// THE WHOLE INSTALMENT (owner, 2026-12-08; docs/superpowers/specs/
+// 2026-12-08-faktura-pokriva-celu-ratu-design.md). Some banks bill the
+// principal together with the interest on one SEF invoice. Repaying principal
+// is not a supply, so that invoice is linked, not booked, exactly like an
+// interest invoice. Each instalment is therefore compared with two figures,
+// its interest and its whole amount (principal + interest), and the link
+// records which one the invoice covers (`sef_inbox.linked_as`, see
+// 20261208090000_faktura_banke_pokriva_celu_ratu.sql).
 
 import { fetchAllPages } from '../../utils/fetchAllPages'
 import { fmtMoney, fmtNum } from '../../utils/formatters'
@@ -40,8 +49,35 @@ export interface InstalmentCandidate {
   installmentNo: number
   dueDate: string
   interestAmount: number
+  /** The whole instalment, principal plus interest. */
+  totalAmount: number
   paidState: PaidState
 }
+
+/** What a linked invoice covers: the instalment's interest, or the whole instalment. */
+export type LinkBasis = 'interest' | 'instalment'
+
+/** The figure each basis compares the invoice with. */
+export const figureOf = (r: Pick<InstalmentCandidate, 'interestAmount' | 'totalAmount'>, basis: LinkBasis): number =>
+  basis === 'instalment' ? r.totalAmount : r.interestAmount
+
+/** "kamata rate" or "glavnica + kamata rate", as the sentences name the figure. */
+export const FIGURE_NAME: Record<LinkBasis, string> = {
+  interest: 'kamata rate',
+  instalment: 'glavnica + kamata rate',
+}
+
+/** What a chooser row says it matches. */
+export const MATCH_LABEL: Record<LinkBasis, string> = {
+  interest: 'poklapa se sa kamatom',
+  instalment: 'poklapa se sa glavnicom + kamatom',
+}
+
+/** Said, quietly, wherever the basis is the whole instalment. */
+export const PRINCIPAL_NOTE = 'Glavnica nije promet u smislu člana 3 Zakona o PDV-u: faktura je povezana, ne proknjižena.'
+
+/** Reads a stored `linked_as`; anything but 'instalment' is the interest, as the backfill made it. */
+export const basisOf = (v: string | null | undefined): LinkBasis => (v === 'instalment' ? 'instalment' : 'interest')
 
 /** What the inbox row says about the invoice. */
 export interface InvoiceFacts {
@@ -73,15 +109,23 @@ export interface Conversion {
 export interface RankedInstalment extends InstalmentCandidate {
   /** The invoice amount (in the credit's currency) minus the interest, to the cent; NaN when unknown. */
   difference: number
+  /** The invoice amount (in the credit's currency) minus the whole instalment, to the cent; NaN when unknown. */
+  wholeDifference: number
   /** Set when the currencies differ and the rate is known. */
   converted: Conversion | null
   /** The currencies differ and there is no rate to convert with. */
   rateMissing: boolean
   /** Days from the instalment's due date to the nearest invoice date; null when the invoice has none. */
   days: number | null
-  /** The interest is the invoice amount, within `matchTolerance`. */
+  /** The interest or the whole instalment is the invoice amount, within `matchTolerance`. */
   matches: boolean
+  /** Which figure matched; the interest when both do (that needs zero principal). Null when neither. */
+  matchedBasis: LinkBasis | null
 }
+
+/** The difference against the figure of this basis. */
+export const differenceOn = (r: Pick<RankedInstalment, 'difference' | 'wholeDifference'>, basis: LinkBasis): number =>
+  basis === 'instalment' ? r.wholeDifference : r.difference
 
 /**
  * How far an instalment's interest may be from the invoice amount and still be
@@ -99,9 +143,13 @@ export const MATCH_TOLERANCE = 0.01
  */
 export const CROSS_CURRENCY_SHARE = 0.005
 
-/** The match tolerance for this instalment, in the credit's currency. */
-export const matchTolerance = (cross: boolean, interest: number): number =>
-  cross ? Math.max(MATCH_TOLERANCE, cents(Math.abs(interest) * CROSS_CURRENCY_SHARE)) : MATCH_TOLERANCE
+/**
+ * The match tolerance for one figure of this instalment (its interest, or the
+ * whole instalment), in the credit's currency: 0,5 % of THAT figure across
+ * currencies.
+ */
+export const matchTolerance = (cross: boolean, figure: number): number =>
+  cross ? Math.max(MATCH_TOLERANCE, cents(Math.abs(figure) * CROSS_CURRENCY_SHARE)) : MATCH_TOLERANCE
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const cents = (n: number) => Math.round(n * 100) / 100
@@ -137,10 +185,11 @@ export const needsRate = (invoiceCcy: string | null, creditCcy: string | null): 
  * company only, active credits unless closed ones are asked for, in any
  * currency.
  *
- * An interest that matches the amount comes first. The rest are ordered by the
- * amount missed, as a share of the invoice, plus the days missed over ninety --
- * so a 1% miss weighs about as much as nine days. Then the later due date,
- * then the id.
+ * An instalment whose interest OR whole amount matches the invoice comes
+ * first. The rest are ordered by the amount missed (the nearer of the two
+ * figures), as a share of the invoice, plus the days missed over ninety -- so
+ * a 1% miss weighs about as much as nine days. Then the later due date, then
+ * the id. A whole amount is compared only when the instalment has one.
  */
 export function rankInstalments(
   invoice: InvoiceFacts,
@@ -158,13 +207,22 @@ export function rankInstalments(
     const rateMissing = cross && amount !== null && converted === null
     const inCredit = amount === null ? null : cross ? converted?.amount ?? null : amount
     const difference = inCredit === null ? NaN : cents(inCredit - c.interestAmount)
+    const hasWhole = Number.isFinite(c.totalAmount) && c.totalAmount > 0
+    const wholeDifference = inCredit === null || !hasWhole ? NaN : cents(inCredit - c.totalAmount)
     const due = dayOf(c.dueDate)
     const days = dates.length === 0 || Number.isNaN(due)
       ? null
       : Math.min(...dates.map(t => Math.round(Math.abs(t - due) / DAY_MS)))
-    const matches = inCredit !== null && Math.abs(difference) <= matchTolerance(cross, c.interestAmount) + 1e-9
-    const miss = inCredit === null ? 1 : Math.abs(difference) / Math.max(Math.abs(inCredit), 0.01)
-    ranked.push({ ...c, difference, converted, rateMissing, days, matches, score: miss + (days ?? 365) / 90 })
+    const matchesInterest = inCredit !== null && Math.abs(difference) <= matchTolerance(cross, c.interestAmount) + 1e-9
+    const matchesWhole = inCredit !== null && hasWhole
+      && Math.abs(wholeDifference) <= matchTolerance(cross, c.totalAmount) + 1e-9
+    const matchedBasis: LinkBasis | null = matchesInterest ? 'interest' : matchesWhole ? 'instalment' : null
+    const nearer = hasWhole ? Math.min(Math.abs(difference), Math.abs(wholeDifference)) : Math.abs(difference)
+    const miss = inCredit === null ? 1 : nearer / Math.max(Math.abs(inCredit), 0.01)
+    ranked.push({
+      ...c, difference, wholeDifference, converted, rateMissing, days,
+      matches: matchedBasis !== null, matchedBasis, score: miss + (days ?? 365) / 90,
+    })
   }
   ranked.sort((a, b) =>
     Number(b.matches) - Number(a.matches)
@@ -177,9 +235,10 @@ export function rankInstalments(
 /**
  * The instalment to propose when the invoice's PIB is remembered on an active
  * credit: the best of that credit's (or those credits') instalments, and ONLY
- * when its interest matches the amount. The same bank sends fee invoices, and a
- * fee proposed as a link would leave P&L; without a match the classification
- * proposal stands.
+ * when its interest or its whole amount matches the invoice. The same bank
+ * sends fee invoices, and a fee proposed as a link would leave P&L; without a
+ * match the classification proposal stands. The proposal carries the figure
+ * that matched (`matchedBasis`).
  */
 export function proposeInstalment(
   invoice: InvoiceFacts, candidates: InstalmentCandidate[], rates?: DayRates | null,
@@ -201,31 +260,35 @@ export function rememberedCredits(invoice: InvoiceFacts, candidates: InstalmentC
  * "faktura 262,01 EUR, kamata rate 258,00 EUR, razlika 4,01 EUR", and across
  * currencies "faktura 30.705,92 RSD ≈ 262,01 EUR po srednjem kursu NBS za
  * 28.11.2026. (1 EUR = 117,1953 RSD), kamata rate 262,01 EUR, bez razlike".
+ * With the whole instalment as the basis the figure is "glavnica + kamata
+ * rate 1.262,01 EUR".
  */
 export function differenceSentence(
   invoice: { amount: number; currency: string | null },
-  r: Pick<RankedInstalment, 'interestAmount' | 'currency' | 'converted'>,
+  r: Pick<RankedInstalment, 'interestAmount' | 'totalAmount' | 'currency' | 'converted'>,
   rateDate?: string | null,
+  basis: LinkBasis = 'interest',
 ): string {
   const ic = ccyKey(invoice.currency) || ccyKey(r.currency)
   const cc = ccyKey(r.currency)
-  const interest = `kamata rate ${fmtMoney(r.interestAmount, cc)}`
+  const figure = figureOf(r, basis)
+  const named = `${FIGURE_NAME[basis]} ${fmtMoney(figure, cc)}`
   if (ic === cc) {
-    const diff = cents(invoice.amount - r.interestAmount)
-    const head = `faktura ${fmtMoney(invoice.amount, ic)}, ${interest}`
+    const diff = cents(invoice.amount - figure)
+    const head = `faktura ${fmtMoney(invoice.amount, ic)}, ${named}`
     return Math.abs(diff) < 0.005 ? `${head}, bez razlike` : `${head}, razlika ${fmtMoney(diff, cc)}`
   }
   if (!r.converted) {
-    return `faktura ${fmtMoney(invoice.amount, ic)}, ${interest}; kurs NBS`
+    return `faktura ${fmtMoney(invoice.amount, ic)}, ${named}; kurs NBS`
       + `${rateDate ? ` za ${srDate(rateDate)}` : ''} nije dostupan, pa razlika nije izračunata`
   }
-  const diff = cents(r.converted.amount - r.interestAmount)
+  const diff = cents(r.converted.amount - figure)
   const head = `faktura ${fmtMoney(invoice.amount, ic)} ≈ ${fmtMoney(r.converted.amount, cc)} po srednjem kursu NBS`
-    + ` za ${srDate(r.converted.date)} (1 ${cc} = ${fmtNum(r.converted.rate, 4)} ${ic}), ${interest}`
+    + ` za ${srDate(r.converted.date)} (1 ${cc} = ${fmtNum(r.converted.rate, 4)} ${ic}), ${named}`
   if (Math.abs(diff) < 0.005) return `${head}, bez razlike`
-  const within = Math.abs(diff) <= matchTolerance(true, r.interestAmount) + 1e-9
+  const within = Math.abs(diff) <= matchTolerance(true, figure) + 1e-9
   return `${head}, razlika ${fmtMoney(diff, cc)}`
-    + (within ? ` (u okviru tolerancije preračuna od ${fmtMoney(matchTolerance(true, r.interestAmount), cc)})` : '')
+    + (within ? ` (u okviru tolerancije preračuna od ${fmtMoney(matchTolerance(true, figure), cc)})` : '')
 }
 
 /** The names of the active credits that remember this invoice's PIB, once each. */
@@ -235,7 +298,8 @@ export function rememberedCreditNames(invoice: InvoiceFacts, candidates: Instalm
 
 /**
  * Said instead of the expense-category proposal when the supplier's PIB is
- * remembered on a credit but no instalment's interest matches the amount: a
+ * remembered on a credit but no instalment's interest, nor any whole
+ * instalment, matches the amount: a
  * category proposal there invites "Otvori i proknjiži" on what may be interest
  * already booked with the instalment.
  */
@@ -243,7 +307,7 @@ export function rememberedSentence(names: string[], rate?: { missing: boolean; d
   const list = names.map(n => `„${n}“`).join(', ')
   const why = rate?.missing
     ? `ali kurs NBS${rate.date ? ` za ${srDate(rate.date)}` : ''} još nije dostupan, pa iznosi nisu upoređeni`
-    : 'ali kamata nijedne rate se ne poklapa sa iznosom'
+    : 'ali se iznos ne poklapa ni sa kamatom ni sa glavnicom + kamatom nijedne rate'
   return `PIB ovog dobavljača je zapamćen na ${names.length > 1 ? 'kreditima' : 'kreditu'} ${list}, ${why}. `
     + 'Ako je ovo kamata, povežite je sa ratom; ako je provizija ili druga usluga banke, proknjižite je.'
 }
@@ -254,9 +318,12 @@ export function rememberedRateMissing(invoice: InvoiceFacts, candidates: Instalm
     && rememberedCredits(invoice, candidates).some(c => needsRate(invoice.currency, c.currency) && !convert(1, invoice.currency, c.currency, rates))
 }
 
-/** Whether the chosen instalment's interest is not the amount to the cent (or cannot be compared). */
-export function differs(invoiceAmount: number | null, r: Pick<RankedInstalment, 'difference'>): boolean {
-  return invoiceAmount === null || !Number.isFinite(r.difference) || Math.abs(r.difference) >= 0.005
+/** Whether the chosen instalment's figure on this basis is not the amount to the cent (or cannot be compared). */
+export function differs(
+  invoiceAmount: number | null, r: Pick<RankedInstalment, 'difference' | 'wholeDifference'>, basis: LinkBasis = 'interest',
+): boolean {
+  const d = differenceOn(r, basis)
+  return invoiceAmount === null || !Number.isFinite(d) || Math.abs(d) >= 0.005
 }
 
 // ─── Reading and writing ────────────────────────────────────────────────────
@@ -275,7 +342,7 @@ export async function loadInstalmentCandidates(client: ReadClient): Promise<Inst
       .select('id, company_id, name, bank, currency, status, kind, lender_pib')
       .order('id').range(from, to)),
     fetchAllPages<any>((from, to) => client.from('credit_installments')
-      .select('id, credit_id, installment_no, due_date, interest_amount, status, paid_amount')
+      .select('id, credit_id, installment_no, due_date, interest_amount, total_amount, status, paid_amount')
       .order('credit_id').order('installment_no').order('id').range(from, to)),
   ])
   const byId = new Map<string, any>(credits.map(c => [c.id, c]))
@@ -296,6 +363,7 @@ export async function loadInstalmentCandidates(client: ReadClient): Promise<Inst
       installmentNo: Number(i.installment_no),
       dueDate: i.due_date,
       interestAmount: Number(i.interest_amount) || 0,
+      totalAmount: Number(i.total_amount) || 0,
       paidState: paidStateOf(i.status, Number(i.paid_amount) || 0),
     })
   }
@@ -308,12 +376,14 @@ export async function loadDayRates(date: string): Promise<DayRates> {
   return { date, rsdPer: { RSD: 1, EUR: r.eurRate, USD: r.usdRate } }
 }
 
-/** Links the inbox row to the instalment. Throws the function's own sentence. */
+/** Links the inbox row to the instalment, saying what it covers. Throws the function's own sentence. */
 export async function linkToInstalment(
   client: { rpc(fn: string, args: Record<string, unknown>): any },
   rowId: string,
   installmentId: string,
+  linkedAs: LinkBasis = 'interest',
 ): Promise<void> {
-  const { error } = await client.rpc('sef_inbox_link_installment', { p_id: rowId, p_installment_id: installmentId })
+  const { error } = await client.rpc('sef_inbox_link_installment',
+    { p_id: rowId, p_installment_id: installmentId, p_linked_as: linkedAs })
   if (error) throw new Error(error.message)
 }

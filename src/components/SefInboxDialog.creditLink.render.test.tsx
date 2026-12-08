@@ -103,9 +103,9 @@ const credits = (lenderPib: string | null = null) => [
   { id: 'cr-2', company_id: 'co-1', name: 'Stari kredit za opremu', bank: 'Larkspur banka', currency: 'EUR', status: 'closed', kind: 'annuity', lender_pib: null },
 ]
 const installments = [
-  { id: 'i-1', credit_id: 'cr-1', installment_no: 1, due_date: '2026-10-31', interest_amount: 250, status: 'paid', paid_amount: 1250 },
-  { id: 'i-2', credit_id: 'cr-1', installment_no: 2, due_date: '2026-11-30', interest_amount: 262.01, status: 'outstanding', paid_amount: 0 },
-  { id: 'i-3', credit_id: 'cr-2', installment_no: 9, due_date: '2026-11-30', interest_amount: 262.01, status: 'paid', paid_amount: 900 },
+  { id: 'i-1', credit_id: 'cr-1', installment_no: 1, due_date: '2026-10-31', interest_amount: 250, total_amount: 1250, status: 'paid', paid_amount: 1250 },
+  { id: 'i-2', credit_id: 'cr-1', installment_no: 2, due_date: '2026-11-30', interest_amount: 262.01, total_amount: 1262.01, status: 'outstanding', paid_amount: 0 },
+  { id: 'i-3', credit_id: 'cr-2', installment_no: 9, due_date: '2026-11-30', interest_amount: 262.01, total_amount: 1162.01, status: 'paid', paid_amount: 900 },
 ]
 
 beforeEach(() => {
@@ -214,6 +214,7 @@ describe('linking a waiting invoice', () => {
     expect(options(container)).toEqual(['i-2', 'i-1'])
     const first = container.querySelector('[data-option="i-2"]') as HTMLElement
     expect(within(first).getByText('Predlog')).toBeTruthy()
+    expect(within(first).getByText('poklapa se sa kamatom')).toBeTruthy()
     expect(within(first).getByText('Obrtni kredit')).toBeTruthy()
     expect(within(first).getByText('Larkspur banka')).toBeTruthy()
     expect(within(first).getByText('#2')).toBeTruthy()
@@ -240,7 +241,7 @@ describe('linking a waiting invoice', () => {
     fireEvent.click(within(rowOf('Larkspur banka')).getByText(LINK))
     fireEvent.click(screen.getByText(DO_LINK))
     await waitFor(() => expect(links()).toHaveLength(1))
-    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-2' })
+    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-2', p_linked_as: 'interest' })
     expect(updates()).toEqual([])
     expect(mock().__invoke).not.toHaveBeenCalled()
     expect((global as any).__db.ratesAsked).toEqual([])
@@ -258,7 +259,7 @@ describe('linking a waiting invoice', () => {
     expect(screen.getByText('Iznosi se razlikuju: faktura 262,01 EUR, kamata rate 250,00 EUR, razlika 12,01 EUR. Ipak povezati?')).toBeTruthy()
     fireEvent.click(screen.getByText('Poveži uz razliku'))
     await waitFor(() => expect(links()).toHaveLength(1))
-    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-1' })
+    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-1', p_linked_as: 'interest' })
     expect(await screen.findByText('Faktura KR-0101/26 je povezana sa ratom #1 kredita „Obrtni kredit“. Ništa nije proknjiženo. Iznosi se razlikuju: faktura 262,01 EUR, kamata rate 250,00 EUR, razlika 12,01 EUR.')).toBeTruthy()
   })
 
@@ -318,7 +319,7 @@ describe('linking a waiting invoice', () => {
   it('shows the first eight instalments and the rest on request', async () => {
     ;(global as any).__db.credit_installments = Array.from({ length: 10 }, (_, n) => ({
       id: `m-${n}`, credit_id: 'cr-1', installment_no: n + 1, due_date: `2026-${String(n + 1).padStart(2, '0')}-28`,
-      interest_amount: 100 + n, status: 'outstanding', paid_amount: 0,
+      interest_amount: 100 + n, total_amount: 1100 + n, status: 'outstanding', paid_amount: 0,
     }))
     const { container } = show()
     await screen.findByText('Kancelarija Kamenolom')
@@ -342,7 +343,7 @@ describe('an invoice in dinars for a credit in euros', () => {
     expect(screen.getByText('faktura 30.707,57 RSD ≈ 262,01 EUR po srednjem kursu NBS za 28.11.2026. (1 EUR = 117,2000 RSD), kamata rate 262,01 EUR, bez razlike')).toBeTruthy()
     fireEvent.click(screen.getByText(DO_LINK))
     await waitFor(() => expect(links()).toHaveLength(1))
-    expect(links()[0].args).toEqual({ p_id: 'd1', p_installment_id: 'i-2' })
+    expect(links()[0].args).toEqual({ p_id: 'd1', p_installment_id: 'i-2', p_linked_as: 'interest' })
   })
 
   it('states the converted difference of another instalment', async () => {
@@ -404,7 +405,7 @@ describe('an invoice in dinars for a credit in euros', () => {
     await waitFor(() => expect(screen.getByTestId('remembered-pib').textContent).toBe(
       'PIB ovog dobavljača je zapamćen na kreditu „Obrtni kredit“, ali kurs NBS za 28.11.2026. još nije dostupan, '
       + 'pa iznosi nisu upoređeni. Ako je ovo kamata, povežite je sa ratom; ako je provizija ili druga usluga banke, proknjižite je.'))
-    expect(screen.queryByText(/se ne poklapa/)).toBeNull()
+    expect(screen.queryByText(/ne poklapa/)).toBeNull()
     expect(screen.queryByText(/Provizije banke/)).toBeNull()
   })
 
@@ -452,7 +453,7 @@ describe('the proposal from a remembered PIB', () => {
     const { container } = show()
     await screen.findByText('Larkspur banka')
     expect(screen.getByTestId('remembered-pib').textContent).toBe(
-      'PIB ovog dobavljača je zapamćen na kreditu „Obrtni kredit“, ali kamata nijedne rate se ne poklapa sa iznosom. '
+      'PIB ovog dobavljača je zapamćen na kreditu „Obrtni kredit“, ali se iznos ne poklapa ni sa kamatom ni sa glavnicom + kamatom nijedne rate. '
       + 'Ako je ovo kamata, povežite je sa ratom; ako je provizija ili druga usluga banke, proknjižite je.')
     expect(screen.queryByText(/Provizije banke/)).toBeNull()
     expect(screen.queryByText(/Predlog: poveži/)).toBeNull()
@@ -475,5 +476,114 @@ describe('the edges', () => {
     await screen.findByText(/Ništa ne čeka/)
     fireEvent.click(chip(/^Vezane za kredite/))
     expect(screen.getByText('Povezana sa ratom kredita koja ne može da se pročita.')).toBeTruthy()
+  })
+})
+
+describe('an invoice that bills the whole instalment (principal + interest)', () => {
+  // Instalment #2: interest 262,01 EUR, the whole instalment 1.262,01 EUR (invented).
+  const NOTE = 'Glavnica nije promet u smislu člana 3 Zakona o PDV-u: faktura je povezana, ne proknjižena.'
+  const basisRadio = (c: HTMLElement, b: string) => c.querySelector(`[data-basis="${b}"] input`) as HTMLInputElement
+  const option = (c: HTMLElement, id: string) => c.querySelector(`[data-option="${id}"]`) as HTMLElement
+
+  it('says which figure a row matches, preselects that basis, shows the note, and links it as such', async () => {
+    ;(global as any).__db.sef_inbox = [{ ...pending, amount: 1262.01 }]
+    const { container } = show()
+    await screen.findByText('Larkspur banka')
+    fireEvent.click(screen.getByText(LINK))
+    expect(options(container)[0]).toBe('i-2')
+    expect(within(option(container, 'i-2')).getByText('Predlog')).toBeTruthy()
+    expect(within(option(container, 'i-2')).getByText('poklapa se sa glavnicom + kamatom')).toBeTruthy()
+    expect(within(option(container, 'i-1')).queryByText(/poklapa se/)).toBeNull()
+    expect(screen.getByRole('radiogroup', { name: 'Faktura pokriva' })).toBeTruthy()
+    expect(basisRadio(container, 'instalment').checked).toBe(true)
+    expect(basisRadio(container, 'interest').checked).toBe(false)
+    expect(screen.getByText(NOTE)).toBeTruthy()
+    expect(screen.getByText('faktura 1.262,01 EUR, glavnica + kamata rate 1.262,01 EUR, bez razlike')).toBeTruthy()
+    fireEvent.click(screen.getByText(DO_LINK))
+    await waitFor(() => expect(links()).toHaveLength(1))
+    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-2', p_linked_as: 'instalment' })
+    expect(await screen.findByText('Faktura KR-0101/26 je povezana sa ratom #2 kredita „Obrtni kredit“ (glavnica + kamata). Ništa nije proknjiženo.')).toBeTruthy()
+  })
+
+  it('preselects the interest on an interest match, with no note', async () => {
+    const { container } = show()
+    await screen.findByText('Kancelarija Kamenolom')
+    fireEvent.click(within(rowOf('Larkspur banka')).getByText(LINK))
+    expect(basisRadio(container, 'interest').checked).toBe(true)
+    expect(container.querySelector('[data-basis="interest"]')!.textContent).toBe('samo kamatu')
+    expect(container.querySelector('[data-basis="instalment"]')!.textContent).toBe('glavnicu + kamatu')
+    expect(screen.queryByText(NOTE)).toBeNull()
+  })
+
+  it('measures the difference and the question on the basis he chooses', async () => {
+    const { container } = show()
+    await screen.findByText('Kancelarija Kamenolom')
+    fireEvent.click(within(rowOf('Larkspur banka')).getByText(LINK))
+    fireEvent.click(basisRadio(container, 'instalment'))
+    expect(screen.getByText(NOTE)).toBeTruthy()
+    expect(screen.getByText('faktura 262,01 EUR, glavnica + kamata rate 1.262,01 EUR, razlika -1.000,00 EUR')).toBeTruthy()
+    fireEvent.click(screen.getByText(DO_LINK))
+    expect(links()).toEqual([])
+    expect(screen.getByText('Iznosi se razlikuju: faktura 262,01 EUR, glavnica + kamata rate 1.262,01 EUR, razlika -1.000,00 EUR. Ipak povezati?')).toBeTruthy()
+    fireEvent.click(screen.getByText('Poveži uz razliku'))
+    await waitFor(() => expect(links()).toHaveLength(1))
+    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-2', p_linked_as: 'instalment' })
+  })
+
+  it('preselects again from the next row chosen, and the interest for a row that matches neither', async () => {
+    ;(global as any).__db.sef_inbox = [{ ...pending, amount: 1262.01 }]
+    const { container } = show()
+    await screen.findByText('Larkspur banka')
+    fireEvent.click(screen.getByText(LINK))
+    expect(basisRadio(container, 'instalment').checked).toBe(true)
+    fireEvent.click(within(option(container, 'i-1')).getByRole('radio'))
+    expect(basisRadio(container, 'interest').checked).toBe(true)
+    expect(screen.queryByText(NOTE)).toBeNull()
+    expect(screen.getByText('faktura 1.262,01 EUR, kamata rate 250,00 EUR, razlika 1.012,01 EUR')).toBeTruthy()
+  })
+
+  it('across currencies, matches the whole instalment within 0,5 % and preselects it', async () => {
+    // 148.493,57 RSD at 117,2 is 1.267,01 EUR, 5,00 EUR over the instalment (tolerance 6,31).
+    ;(global as any).__db.sef_inbox = [{ ...inDinars, amount: 148493.57 }]
+    const { container } = show()
+    await screen.findByText('Larkspur banka')
+    fireEvent.click(screen.getByText(LINK))
+    await waitFor(() => expect(within(option(container, 'i-2')).queryByText('poklapa se sa glavnicom + kamatom')).toBeTruthy())
+    expect(basisRadio(container, 'instalment').checked).toBe(true)
+    expect(screen.getByText('faktura 148.493,57 RSD ≈ 1.267,01 EUR po srednjem kursu NBS za 28.11.2026. (1 EUR = 117,2000 RSD), '
+      + 'glavnica + kamata rate 1.262,01 EUR, razlika 5,00 EUR (u okviru tolerancije preračuna od 6,31 EUR)')).toBeTruthy()
+  })
+
+  it('proposes from a remembered PIB on a whole-instalment match, naming that figure', async () => {
+    ;(global as any).__db.credits = credits(BANK_PIB)
+    ;(global as any).__db.sef_inbox = [{ ...pending, amount: 1262.01 }]
+    show()
+    expect(await screen.findByText('Predlog: poveži sa kreditom „Obrtni kredit“ · rata #2 · dospeva 30. nov 2026. · glavnica + kamata 1.262,01 EUR. PIB ovog dobavljača je zapamćen na tom kreditu.')).toBeTruthy()
+    expect(screen.queryByTestId('remembered-pib')).toBeNull()
+    expect(screen.queryByText(/Provizije banke/)).toBeNull()
+  })
+
+  it('states on the linked row what the invoice covers, measures against it, and shows the note', async () => {
+    ;(global as any).__db.sef_inbox = [{ ...linked, amount: 1258, linked_as: 'instalment' }]
+    show()
+    await screen.findByText(/Ništa ne čeka/)
+    fireEvent.click(chip(/^Vezane za kredite/))
+    const row = rowOf('Larkspur banka')
+    expect(within(row).getByText('Povezana sa kreditom „Obrtni kredit“ · rata #1 · dospeva 31. okt 2026. · glavnica + kamata 1.250,00 EUR. Nije proknjižena: kamata je u knjigama sa otplatom rate.')).toBeTruthy()
+    expect(within(row).getByText('Iznosi se razlikuju: faktura 1.258,00 EUR, glavnica + kamata rate 1.250,00 EUR, razlika 8,00 EUR.')).toBeTruthy()
+    expect(within(row).getByText(NOTE)).toBeTruthy()
+  })
+
+  it('says no difference on a linked row whose invoice is the whole instalment, and no note for interest', async () => {
+    ;(global as any).__db.sef_inbox = [
+      { ...linked, amount: 1250, linked_as: 'instalment' },
+      { ...linked, id: 'l2', sef_invoice_id: 9009, supplier_name: 'Druga banka', linked_as: 'interest' },
+    ]
+    show()
+    await screen.findByText(/Ništa ne čeka/)
+    fireEvent.click(chip(/^Vezane za kredite/))
+    expect(within(rowOf('Larkspur banka')).queryByText(/Iznosi se razlikuju/)).toBeNull()
+    expect(within(rowOf('Druga banka')).queryByText(NOTE)).toBeNull()
+    expect(within(rowOf('Druga banka')).getByText(/· kamata 250,00 EUR\./)).toBeTruthy()
   })
 })
