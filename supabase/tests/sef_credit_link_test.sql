@@ -1,7 +1,9 @@
--- Tests for 20261125110000_an_interest_invoice_is_linked_to_its_instalment.sql.
+-- Tests for 20261125110000_an_interest_invoice_is_linked_to_its_instalment.sql
+-- and, in section 7, 20261208090000_faktura_banke_pokriva_celu_ratu.sql (what
+-- a linked invoice covers, `linked_as`).
 --
--- Run in ONE transaction that is rolled back, with the migration (begin/commit
--- stripped) in front when the database lacks it:
+-- Run in ONE transaction that is rolled back, with the migrations (begin/commit
+-- stripped) in front when the database lacks them:
 --   begin; \i <migration>; \i supabase/tests/sef_credit_link_test.sql; rollback;
 -- Fixtures only (companies "Test kamata (TEST-KR)" and "Test druga firma
 -- (TEST-KR)", users 0d5c...d1-d5, invented PIBs 900000017 / 900000042 and
@@ -312,6 +314,72 @@ begin
   -- the credit on relinking stays.
   assert (select lender_pib from public.credits where id = current_setting('kr.cr1')::uuid) = '900000017', 'PIB forgotten by a deleted instalment';
   raise notice '6 ok';
+end $$;
+
+-- ══ 7. What a linked invoice covers (20261208090000) ════════════════════════
+
+-- The three-argument call, and the two-argument NAMED call the screens made
+-- before p_linked_as existed (PostgREST names every argument).
+create function pg_temp.kr_link_as(p_user text, p_row text, p_inst text, p_as text) returns text
+language sql as $$
+  select pg_temp.kr_as(p_user, format(
+    'select public.sef_inbox_link_installment(p_id => %L::uuid, p_installment_id => %L::uuid, p_linked_as => %L)::text',
+    p_row, p_inst, p_as))
+$$;
+
+create function pg_temp.kr_link_named(p_user text, p_row text, p_inst text) returns text
+language sql as $$
+  select pg_temp.kr_as(p_user, format(
+    'select public.sef_inbox_link_installment(p_id => %L::uuid, p_installment_id => %L::uuid)::text', p_row, p_inst))
+$$;
+
+create function pg_temp.kr_covers(p_row text) returns text
+language sql as $$
+  select coalesce(linked_as, 'null') from public.sef_inbox where id = p_row::uuid
+$$;
+
+do $$
+declare a text;
+begin
+  -- A value that is neither: refused in the function's words, nothing moves.
+  a := pg_temp.kr_link_as('0d5c0000-0000-4000-8000-0000000000d1', current_setting('kr.p2'), current_setting('kr.i2'), 'principal');
+  assert a = 'SEFLK|Faktura pokriva ili samo kamatu rate ili celu ratu (glavnicu + kamatu); drugo nije moguće. Ništa nije povezano.|', 'bad value: ' || a;
+  assert pg_temp.kr_row(current_setting('kr.p2')) = 'pending/null/null/no-at' and pg_temp.kr_covers(current_setting('kr.p2')) = 'null',
+    'a refused value moved the row';
+
+  -- The two-argument named call links as interest.
+  a := pg_temp.kr_link_named('0d5c0000-0000-4000-8000-0000000000d4', current_setting('kr.p2'), current_setting('kr.i2'));
+  assert split_part(a, '|', 1) = '00000', 'named two-argument link: ' || a;
+  assert pg_temp.kr_covers(current_setting('kr.p2')) = 'interest', 'named two-argument link covers ' || pg_temp.kr_covers(current_setting('kr.p2'));
+
+  -- So does the positional two-argument call of sections 1-6.
+  a := pg_temp.kr_link('0d5c0000-0000-4000-8000-0000000000d1', current_setting('kr.p1'), current_setting('kr.i3'));
+  assert split_part(a, '|', 1) = '00000', 'positional link: ' || a;
+  assert pg_temp.kr_covers(current_setting('kr.p1')) = 'interest', 'positional link covers ' || pg_temp.kr_covers(current_setting('kr.p1'));
+
+  -- The three-argument call links as the whole instalment.
+  a := pg_temp.kr_link_as('0d5c0000-0000-4000-8000-0000000000d2', current_setting('kr.p3'), current_setting('kr.i3'), 'instalment');
+  assert split_part(a, '|', 1) = '00000', 'instalment link: ' || a;
+  assert pg_temp.kr_covers(current_setting('kr.p3')) = 'instalment', 'instalment link covers ' || pg_temp.kr_covers(current_setting('kr.p3'));
+  assert pg_temp.kr_row(current_setting('kr.p3')) = 'linked/' || current_setting('kr.i3') || '/0d5c0000-0000-4000-8000-0000000000d2/at',
+    'instalment link not taken: ' || pg_temp.kr_row(current_setting('kr.p3'));
+
+  -- Nobody writes it by hand.
+  a := pg_temp.kr_as('0d5c0000-0000-4000-8000-0000000000d1',
+    format('update public.sef_inbox set linked_as = ''interest'' where id = %L returning id::text', current_setting('kr.p3')));
+  assert a like '42501|permission denied for table sef_inbox|%', 'linked_as written by hand: ' || a;
+  assert pg_temp.kr_covers(current_setting('kr.p3')) = 'instalment', 'linked_as changed by hand';
+
+  -- Unlinked: it goes with the rest of the link.
+  foreach a in array array[current_setting('kr.p1'), current_setting('kr.p2'), current_setting('kr.p3')] loop
+    perform pg_temp.kr_as('0d5c0000-0000-4000-8000-0000000000d1',
+      format('update public.sef_inbox set state = ''pending'', restored_at = now() where id = %L returning id::text', a));
+    assert pg_temp.kr_row(a) = 'pending/null/null/no-at' and pg_temp.kr_covers(a) = 'null',
+      'unlink left ' || pg_temp.kr_row(a) || ' covering ' || pg_temp.kr_covers(a);
+  end loop;
+  -- Linked means said, and the reverse, on every row of the inbox.
+  assert not exists (select 1 from public.sef_inbox where (state = 'linked') <> (linked_as is not null)), 'linked without linked_as, or the reverse';
+  raise notice '7 ok';
 end $$;
 
 do $$ begin raise notice 'ALL TESTS PASSED'; end $$;
