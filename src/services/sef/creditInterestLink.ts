@@ -49,8 +49,8 @@ export interface InstalmentCandidate {
   installmentNo: number
   dueDate: string
   interestAmount: number
-  /** The whole instalment, principal plus interest. */
-  totalAmount: number
+  /** The whole instalment, principal plus interest; null when the row does not say. */
+  totalAmount: number | null
   paidState: PaidState
 }
 
@@ -58,8 +58,19 @@ export interface InstalmentCandidate {
 export type LinkBasis = 'interest' | 'instalment'
 
 /** The figure each basis compares the invoice with. */
-export const figureOf = (r: Pick<InstalmentCandidate, 'interestAmount' | 'totalAmount'>, basis: LinkBasis): number =>
+export const figureOf = (r: Pick<InstalmentCandidate, 'interestAmount' | 'totalAmount'>, basis: LinkBasis): number | null =>
   basis === 'instalment' ? r.totalAmount : r.interestAmount
+
+/**
+ * Whether the instalment's whole amount is known (positive). Without it the
+ * whole instalment is never compared, never offered as a basis, and no
+ * difference is ever computed against it (fix round 1).
+ */
+export const hasWholeAmount = (r: Pick<InstalmentCandidate, 'totalAmount'>): r is { totalAmount: number } =>
+  typeof r.totalAmount === 'number' && Number.isFinite(r.totalAmount) && r.totalAmount > 0
+
+/** Said where the whole amount would be, when it is not known. */
+export const WHOLE_UNKNOWN = 'iznos cele rate (glavnica + kamata) nije poznat'
 
 /** "kamata rate" or "glavnica + kamata rate", as the sentences name the figure. */
 export const FIGURE_NAME: Record<LinkBasis, string> = {
@@ -207,15 +218,16 @@ export function rankInstalments(
     const rateMissing = cross && amount !== null && converted === null
     const inCredit = amount === null ? null : cross ? converted?.amount ?? null : amount
     const difference = inCredit === null ? NaN : cents(inCredit - c.interestAmount)
-    const hasWhole = Number.isFinite(c.totalAmount) && c.totalAmount > 0
-    const wholeDifference = inCredit === null || !hasWhole ? NaN : cents(inCredit - c.totalAmount)
+    const hasWhole = hasWholeAmount(c)
+    const total = hasWhole ? (c.totalAmount as number) : NaN
+    const wholeDifference = inCredit === null || !hasWhole ? NaN : cents(inCredit - total)
     const due = dayOf(c.dueDate)
     const days = dates.length === 0 || Number.isNaN(due)
       ? null
       : Math.min(...dates.map(t => Math.round(Math.abs(t - due) / DAY_MS)))
     const matchesInterest = inCredit !== null && Math.abs(difference) <= matchTolerance(cross, c.interestAmount) + 1e-9
     const matchesWhole = inCredit !== null && hasWhole
-      && Math.abs(wholeDifference) <= matchTolerance(cross, c.totalAmount) + 1e-9
+      && Math.abs(wholeDifference) <= matchTolerance(cross, total) + 1e-9
     const matchedBasis: LinkBasis | null = matchesInterest ? 'interest' : matchesWhole ? 'instalment' : null
     const nearer = hasWhole ? Math.min(Math.abs(difference), Math.abs(wholeDifference)) : Math.abs(difference)
     const miss = inCredit === null ? 1 : nearer / Math.max(Math.abs(inCredit), 0.01)
@@ -271,7 +283,11 @@ export function differenceSentence(
 ): string {
   const ic = ccyKey(invoice.currency) || ccyKey(r.currency)
   const cc = ccyKey(r.currency)
-  const figure = figureOf(r, basis)
+  // No whole amount to measure against: say so, and compute nothing.
+  if (basis === 'instalment' && !hasWholeAmount(r)) {
+    return `faktura ${fmtMoney(invoice.amount, ic)}; ${WHOLE_UNKNOWN}, pa razlika nije izračunata`
+  }
+  const figure = figureOf(r, basis) as number  // known: the unknown whole amount returned above
   const named = `${FIGURE_NAME[basis]} ${fmtMoney(figure, cc)}`
   if (ic === cc) {
     const diff = cents(invoice.amount - figure)
@@ -363,7 +379,9 @@ export async function loadInstalmentCandidates(client: ReadClient): Promise<Inst
       installmentNo: Number(i.installment_no),
       dueDate: i.due_date,
       interestAmount: Number(i.interest_amount) || 0,
-      totalAmount: Number(i.total_amount) || 0,
+      // Null stays null: an unknown whole amount is never read as zero.
+      totalAmount: i.total_amount === null || i.total_amount === undefined || i.total_amount === ''
+        || !Number.isFinite(Number(i.total_amount)) ? null : Number(i.total_amount),
       paidState: paidStateOf(i.status, Number(i.paid_amount) || 0),
     })
   }

@@ -20,6 +20,8 @@ jest.mock('../services/bookAmounts', () => {
       const db = (global as any).__db
       db.ratesAsked.push(date)
       if (db.rateHangs) return new Promise(() => {})
+      // A rate that arrives when the test says so.
+      if (db.rateGate) await db.rateGate
       if (db.rateFails) throw new Error(`Kurs NBS nije dostupan za ${date}`)
       return { date, eurRate: 117.2, usdRate: 108.5, source: 'test' }
     },
@@ -585,5 +587,111 @@ describe('an invoice that bills the whole instalment (principal + interest)', ()
     expect(within(rowOf('Larkspur banka')).queryByText(/Iznosi se razlikuju/)).toBeNull()
     expect(within(rowOf('Druga banka')).queryByText(NOTE)).toBeNull()
     expect(within(rowOf('Druga banka')).getByText(/· kamata 250,00 EUR\./)).toBeTruthy()
+  })
+})
+
+describe('the whole instalment, fix round 1', () => {
+  const NOTE = 'Glavnica nije promet u smislu člana 3 Zakona o PDV-u: faktura je povezana, ne proknjižena.'
+  const basisRadio = (c: HTMLElement, b: string) => c.querySelector(`[data-basis="${b}"] input`) as HTMLInputElement
+  const option = (c: HTMLElement, id: string) => c.querySelector(`[data-option="${id}"]`) as HTMLElement
+  // Instalment #2 with no whole amount recorded (total 0).
+  const noTotal = () => installments.map(i => (i.id === 'i-2' ? { ...i, total_amount: 0 } : i))
+
+  it('does not offer "glavnicu + kamatu" for an instalment whose whole amount is not known, and never measures against it', async () => {
+    ;(global as any).__db.credit_installments = noTotal()
+    const { container } = show()
+    await screen.findByText('Kancelarija Kamenolom')
+    fireEvent.click(within(rowOf('Larkspur banka')).getByText(LINK))
+    expect(basisRadio(container, 'instalment').disabled).toBe(true)
+    expect(container.querySelector('[data-whole-unknown]')!.textContent)
+      .toBe('Za ovu ratu iznos cele rate (glavnica + kamata) nije poznat.')
+    fireEvent.click(basisRadio(container, 'instalment'))
+    expect(basisRadio(container, 'interest').checked).toBe(true)
+    expect(screen.queryByText(NOTE)).toBeNull()
+    expect(screen.getByText('faktura 262,01 EUR, kamata rate 262,01 EUR, bez razlike')).toBeTruthy()
+    expect(screen.queryByText(/glavnica \+ kamata rate 0,00/)).toBeNull()
+    fireEvent.click(screen.getByText(DO_LINK))
+    await waitFor(() => expect(links()).toHaveLength(1))
+    expect(links()[0].args).toEqual({ p_id: 'p1', p_installment_id: 'i-2', p_linked_as: 'interest' })
+  })
+
+  it('offers it again on a row whose whole amount is known', async () => {
+    ;(global as any).__db.credit_installments = noTotal()
+    const { container } = show()
+    await screen.findByText('Kancelarija Kamenolom')
+    fireEvent.click(within(rowOf('Larkspur banka')).getByText(LINK))
+    fireEvent.click(within(option(container, 'i-1')).getByRole('radio'))
+    expect(basisRadio(container, 'instalment').disabled).toBe(false)
+    expect(container.querySelector('[data-whole-unknown]')).toBeNull()
+  })
+
+  it('on a row linked as the whole instalment whose whole amount is not known, says so and states no difference', async () => {
+    ;(global as any).__db.credit_installments = installments.map(i => (i.id === 'i-1' ? { ...i, total_amount: null } : i))
+    ;(global as any).__db.sef_inbox = [{ ...linked, amount: 1258, linked_as: 'instalment' }]
+    show()
+    await screen.findByText(/Ništa ne čeka/)
+    fireEvent.click(chip(/^Vezane za kredite/))
+    const row = rowOf('Larkspur banka')
+    expect(within(row).getByText('Povezana sa kreditom „Obrtni kredit“ · rata #1 · dospeva 31. okt 2026. · glavnica + kamata (iznos cele rate nije poznat). Nije proknjižena: kamata je u knjigama sa otplatom rate.')).toBeTruthy()
+    expect(within(row).queryByText(/Iznosi se razlikuju/)).toBeNull()
+    expect(within(row).getByText(NOTE)).toBeTruthy()
+  })
+
+  /**
+   * His basis is kept with the row he made it on. Here nothing is picked by
+   * hand: a dinar credit's instalment is proposed first, he switches the basis,
+   * and then the NBS rate arrives and the euro instalment becomes the proposal.
+   * His pick must not follow onto the new row.
+   */
+  it('drops a hand-picked basis when a rate arriving moves the proposal to another row', async () => {
+    let open: () => void = () => {}
+    ;(global as any).__db.rateGate = new Promise<void>(r => { open = r })
+    ;(global as any).__db.credits = [...credits(), { id: 'cr-3', company_id: 'co-1', name: 'Dinarski kredit', bank: 'Larkspur banka', currency: 'RSD', status: 'active', kind: 'annuity', lender_pib: null }]
+    ;(global as any).__db.credit_installments = [...installments,
+      { id: 'i-r', credit_id: 'cr-3', installment_no: 4, due_date: '2026-10-31', interest_amount: 30707.57, total_amount: 130707.57, status: 'outstanding', paid_amount: 0 }]
+    ;(global as any).__db.sef_inbox = [inDinars]
+    const { container } = show()
+    await screen.findByText('Larkspur banka')
+    fireEvent.click(screen.getByText(LINK))
+    // Before the rate: the dinar instalment is the only match, and chosen.
+    expect(within(option(container, 'i-r')).getByText('Predlog')).toBeTruthy()
+    fireEvent.click(basisRadio(container, 'instalment'))
+    expect(basisRadio(container, 'instalment').checked).toBe(true)
+    expect(screen.getByText(NOTE)).toBeTruthy()
+    // The rate arrives: the euro instalment, due on the invoice's own day, is proposed.
+    open()
+    await waitFor(() => expect(within(option(container, 'i-2')).queryByText('Predlog')).toBeTruthy())
+    expect((within(option(container, 'i-2')).getByRole('radio') as HTMLInputElement).checked).toBe(true)
+    expect(basisRadio(container, 'interest').checked).toBe(true)
+    expect(screen.queryByText(NOTE)).toBeNull()
+    expect(screen.getByText('faktura 30.707,57 RSD ≈ 262,01 EUR po srednjem kursu NBS za 28.11.2026. (1 EUR = 117,2000 RSD), kamata rate 262,01 EUR, bez razlike')).toBeTruthy()
+  })
+})
+
+describe('the question for a difference, fix round 1', () => {
+  const option = (c: HTMLElement, id: string) => c.querySelector(`[data-option="${id}"]`) as HTMLElement
+
+  it('is withdrawn when a rate arriving moves the proposal to another row', async () => {
+    let open: () => void = () => {}
+    ;(global as any).__db.rateGate = new Promise<void>(r => { open = r })
+    ;(global as any).__db.credits = [...credits(), { id: 'cr-3', company_id: 'co-1', name: 'Dinarski kredit', bank: 'Larkspur banka', currency: 'RSD', status: 'active', kind: 'annuity', lender_pib: null }]
+    // A cent off: a match, but not to the cent, so linking it asks first.
+    ;(global as any).__db.credit_installments = [...installments,
+      { id: 'i-r', credit_id: 'cr-3', installment_no: 4, due_date: '2026-10-31', interest_amount: 30707.56, total_amount: 130707.56, status: 'outstanding', paid_amount: 0 }]
+    ;(global as any).__db.sef_inbox = [inDinars]
+    const { container } = show()
+    await screen.findByText('Larkspur banka')
+    fireEvent.click(screen.getByText(LINK))
+    expect(within(option(container, 'i-r')).getByText('Predlog')).toBeTruthy()
+    fireEvent.click(screen.getByText(DO_LINK))
+    expect(screen.getByText(/^Iznosi se razlikuju: .*\. Ipak povezati\?$/)).toBeTruthy()
+    expect(screen.getByText('Poveži uz razliku')).toBeTruthy()
+    open()
+    await waitFor(() => expect(within(option(container, 'i-2')).queryByText('Predlog')).toBeTruthy())
+    expect(screen.queryByText(/Ipak povezati\?/)).toBeNull()
+    expect(screen.queryByText('Poveži uz razliku')).toBeNull()
+    fireEvent.click(screen.getByText(DO_LINK))
+    await waitFor(() => expect(links()).toHaveLength(1))
+    expect(links()[0].args).toEqual({ p_id: 'd1', p_installment_id: 'i-2', p_linked_as: 'interest' })
   })
 })

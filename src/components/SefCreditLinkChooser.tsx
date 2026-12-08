@@ -4,6 +4,7 @@ import { fmtDate, fmtAmount } from './sefFormat'
 import { srDate } from '../services/currencyService'
 import {
   rankInstalments, differenceSentence, differs as differsFrom, MATCH_LABEL, PRINCIPAL_NOTE,
+  hasWholeAmount, WHOLE_UNKNOWN,
   type InstalmentCandidate, type InvoiceFacts, type DayRates, type PaidState, type LinkBasis,
 } from '../services/sef/creditInterestLink'
 
@@ -55,18 +56,29 @@ export default function SefCreditLinkChooser({
   const chosen = picked ?? auto
   // Linking an instalment whose interest is not the amount is asked twice,
   // the second time with the difference said.
-  const [confirming, setConfirming] = useState(false)
+  // Kept with the row it was asked for, like the basis below: a change of the
+  // chosen row, by any path, withdraws the question.
+  const [confirmingRow, setConfirmingRow] = useState<string | null>(null)
   // What the invoice covers. Preselected from the chosen row's match (the
-  // interest when it matches neither); his own pick holds until he picks
-  // another row.
-  const [basisPicked, setBasisPicked] = useState<LinkBasis | null>(null)
-  const choose = (id: string) => { setPicked(id); setBasisPicked(null); setConfirming(false) }
-  const chooseBasis = (b: LinkBasis) => { setBasisPicked(b); setConfirming(false) }
+  // interest when it matches neither). His own pick is kept WITH the row it
+  // was made for, so it lapses whenever the chosen row changes, by any path:
+  // his click, or a rate that arrives and moves the proposal to another row.
+  const [basisPick, setBasisPick] = useState<{ row: string; basis: LinkBasis } | null>(null)
+  const choose = (id: string) => { setPicked(id); setConfirmingRow(null) }
+  const confirming = !!chosen && confirmingRow === chosen
 
   const shown = showAll ? ranked : ranked.slice(0, FIRST)
   const chosenRow = ranked.find(r => r.installmentId === chosen) ?? null
   if (chosenRow && !shown.includes(chosenRow)) shown.push(chosenRow)
-  const basis: LinkBasis = basisPicked ?? chosenRow?.matchedBasis ?? 'interest'
+  // The whole instalment is a basis only when its amount is known.
+  const wholeKnown = !!chosenRow && hasWholeAmount(chosenRow)
+  const own = basisPick && basisPick.row === chosen ? basisPick.basis : null
+  const wanted: LinkBasis = own ?? chosenRow?.matchedBasis ?? 'interest'
+  const basis: LinkBasis = wanted === 'instalment' && !wholeKnown ? 'interest' : wanted
+  const chooseBasis = (b: LinkBasis) => {
+    if (!chosen || (b === 'instalment' && !wholeKnown)) return
+    setBasisPick({ row: chosen, basis: b }); setConfirmingRow(null)
+  }
   const amount = invoice.amount === null || invoice.amount === undefined ? null : Number(invoice.amount)
   const sentence = chosenRow && amount !== null
     ? differenceSentence({ amount, currency: invoice.currency }, chosenRow, invoice.rateDate, basis) : ''
@@ -78,7 +90,7 @@ export default function SefCreditLinkChooser({
       : `Iznosi se razlikuju: ${sentence}. Ipak povezati?`
   const press = () => {
     if (!chosenRow) return
-    if (differs && !confirming) { setConfirming(true); return }
+    if (differs && !confirming) { setConfirmingRow(chosenRow.installmentId); return }
     onLink(chosenRow.installmentId, basis)
   }
   const missingRate = ranked.some(r => r.rateMissing)
@@ -125,12 +137,17 @@ export default function SefCreditLinkChooser({
       {chosenRow && (
         <div role="radiogroup" aria-label="Faktura pokriva" style={s.basis}>
           <span style={s.basisLabel}>Faktura pokriva:</span>
-          {(['interest', 'instalment'] as LinkBasis[]).map(b => (
-            <label key={b} data-basis={b} style={s.basisOption}>
-              <input type="radio" name={`basis-${rowId}`} checked={basis === b} onChange={() => chooseBasis(b)} />
-              {BASIS_LABEL[b]}
-            </label>
-          ))}
+          {(['interest', 'instalment'] as LinkBasis[]).map(b => {
+            const off = b === 'instalment' && !wholeKnown
+            return (
+              <label key={b} data-basis={b} style={{ ...s.basisOption, ...(off ? s.basisOff : null) }}>
+                <input type="radio" name={`basis-${rowId}`} checked={basis === b} disabled={off}
+                  onChange={() => chooseBasis(b)} />
+                {BASIS_LABEL[b]}
+              </label>
+            )
+          })}
+          {!wholeKnown && <span data-whole-unknown style={s.note}>{`Za ovu ratu ${WHOLE_UNKNOWN}.`}</span>}
         </div>
       )}
       {chosenRow && basis === 'instalment' && <div data-principal-note style={s.note}>{PRINCIPAL_NOTE}</div>}
@@ -171,6 +188,7 @@ const s: Record<string, React.CSSProperties> = {
   basis: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', fontSize: '12px', color: DIALOG.dim, marginTop: '10px' },
   basisLabel: { color: DIALOG.text, fontWeight: 500 },
   basisOption: { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
+  basisOff: { opacity: 0.5, cursor: 'default' },
   note: { fontSize: '11px', color: DIALOG.faint, marginTop: '6px' },
   btnWarn: { background: DIALOG.amberFill, color: DIALOG.amber, border: '1px solid ' + DIALOG.amber, borderRadius: '8px', padding: '7px 14px', fontFamily: 'system-ui,sans-serif', fontSize: '12px', fontWeight: 600, cursor: 'pointer' },
   actions: { display: 'flex', gap: '8px', justifyContent: 'flex-end', alignItems: 'center', marginTop: '10px' },

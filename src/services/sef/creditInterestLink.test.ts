@@ -1,7 +1,7 @@
 import {
   rankInstalments, proposeInstalment, differenceSentence, linkToInstalment, loadInstalmentCandidates,
   convert, differs, MATCH_TOLERANCE, matchTolerance, rememberedCreditNames, rememberedSentence, rememberedRateMissing,
-  differenceOn, basisOf, figureOf, MATCH_LABEL, PRINCIPAL_NOTE,
+  differenceOn, basisOf, figureOf, MATCH_LABEL, PRINCIPAL_NOTE, hasWholeAmount,
   type InstalmentCandidate, type InvoiceFacts, type DayRates,
 } from './creditInterestLink'
 
@@ -413,5 +413,55 @@ describe('an invoice that bills the whole instalment (principal + interest)', ()
     expect(figureOf(whole(), 'interest')).toBe(262.01)
     expect(MATCH_LABEL).toEqual({ interest: 'poklapa se sa kamatom', instalment: 'poklapa se sa glavnicom + kamatom' })
     expect(PRINCIPAL_NOTE).toBe('Glavnica nije promet u smislu člana 3 Zakona o PDV-u: faktura je povezana, ne proknjižena.')
+  })
+})
+
+describe('an instalment whose whole amount is not known (fix round 1)', () => {
+  const noTotal = inst({ interestAmount: 262.01, totalAmount: 0 })
+
+  it('is known only when positive', () => {
+    expect(hasWholeAmount(inst({ totalAmount: 1262.01 }))).toBe(true)
+    expect(hasWholeAmount(inst({ totalAmount: 0 }))).toBe(false)
+    expect(hasWholeAmount(inst({ totalAmount: null }))).toBe(false)
+    expect(hasWholeAmount(inst({ totalAmount: NaN }))).toBe(false)
+  })
+
+  it('never computes a difference against it, in one currency or across', () => {
+    const [r] = rankInstalments(invoice({ amount: 700 }), [noTotal])
+    expect(differenceSentence({ amount: 700, currency: 'EUR' }, r, null, 'instalment'))
+      .toBe('faktura 700,00 EUR; iznos cele rate (glavnica + kamata) nije poznat, pa razlika nije izračunata')
+    const [x] = rankInstalments(invoice({ amount: 148493.57, currency: 'RSD' }), [noTotal], { rates: RATES })
+    expect(differenceSentence({ amount: 148493.57, currency: 'RSD' }, x, '2026-10-31', 'instalment'))
+      .toBe('faktura 148.493,57 RSD; iznos cele rate (glavnica + kamata) nije poznat, pa razlika nije izračunata')
+    expect(differs(700, r, 'instalment')).toBe(true)
+  })
+})
+
+describe('a null whole amount (fix round 1, addendum)', () => {
+  const client = (installments: any[]) => ({
+    from: (table: string) => {
+      const rows = table === 'credits'
+        ? [{ id: 'cr-1', company_id: COMPANY, name: 'Obrtni kredit', bank: null, currency: 'EUR', status: 'active', kind: 'annuity', lender_pib: null }]
+        : installments
+      const q: any = { select: () => q, order: () => q, range: () => Promise.resolve({ data: rows, error: null }) }
+      return q
+    },
+  })
+
+  it('is read as null, never as zero', async () => {
+    const got = await loadInstalmentCandidates(client([
+      { id: 'i-n', credit_id: 'cr-1', installment_no: 1, due_date: '2026-10-31', interest_amount: 5, total_amount: null, status: 'outstanding', paid_amount: 0 },
+      { id: 'i-u', credit_id: 'cr-1', installment_no: 2, due_date: '2026-11-30', interest_amount: 5, status: 'outstanding', paid_amount: 0 },
+      { id: 'i-z', credit_id: 'cr-1', installment_no: 3, due_date: '2026-12-31', interest_amount: 5, total_amount: '0', status: 'outstanding', paid_amount: 0 },
+    ]) as any)
+    expect(got.map(g => g.totalAmount)).toEqual([null, null, 0])
+  })
+
+  it('is never matched, and no difference is computed against it', () => {
+    const [r] = rankInstalments(invoice({ amount: 0 }), [inst({ interestAmount: 5, totalAmount: null })])
+    expect(r.matchedBasis).toBeNull()
+    expect(Number.isNaN(r.wholeDifference)).toBe(true)
+    expect(differenceSentence({ amount: 0, currency: 'EUR' }, r, null, 'instalment'))
+      .toBe('faktura 0,00 EUR; iznos cele rate (glavnica + kamata) nije poznat, pa razlika nije izračunata')
   })
 })

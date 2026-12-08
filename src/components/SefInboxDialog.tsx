@@ -30,7 +30,7 @@ import {
   loadInstalmentCandidates, loadDayRates, proposeInstalment, rememberedCredits,
   rememberedCreditNames, rememberedSentence, rememberedRateMissing,
   linkToInstalment, differenceSentence, differs, needsRate, rankInstalments,
-  basisOf, figureOf, PRINCIPAL_NOTE,
+  basisOf, figureOf, hasWholeAmount, PRINCIPAL_NOTE,
   type InstalmentCandidate, type InvoiceFacts, type DayRates, type LinkBasis,
 } from '../services/sef/creditInterestLink'
 import SefCreditLinkChooser from './SefCreditLinkChooser'
@@ -766,6 +766,8 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
   const linkedDifference = (row: SefRow, inst: InstalmentCandidate, basis: LinkBasis): string | null => {
     const amount = row.amount === null || row.amount === undefined ? null : Number(row.amount)
     if (amount === null) return null
+    // No whole amount to measure against: the row says so, and no difference is computed.
+    if (basis === 'instalment' && !hasWholeAmount(inst)) return null
     const [r] = rankInstalments(factsOf(row), [inst], { includeClosed: true, rates: ratesOf(row) })
     if (!r || !differs(amount, r, basis)) return null
     return differenceSentence({ amount, currency: row.currency }, r, rateDateOf(row), basis)
@@ -1164,7 +1166,10 @@ export default function SefInboxDialog({ onClose, onImported }: Props) {
         {row.state === 'linked' && (
           <div style={{ ...s.flag, color: DIALOG.blue, background: DIALOG.blueFill }}>
             {linkedTo
-              ? `Povezana sa kreditom „${linkedTo.creditName}“ · rata #${linkedTo.installmentNo} · dospeva ${fmtDate(linkedTo.dueDate)} · ${linkedBasis === 'instalment' ? 'glavnica + kamata' : 'kamata'} ${fmtAmount(figureOf(linkedTo, linkedBasis), linkedTo.currency)}. Nije proknjižena: kamata je u knjigama sa otplatom rate.`
+              ? `Povezana sa kreditom „${linkedTo.creditName}“ · rata #${linkedTo.installmentNo} · dospeva ${fmtDate(linkedTo.dueDate)} · ${
+                linkedBasis === 'interest' ? `kamata ${fmtAmount(linkedTo.interestAmount, linkedTo.currency)}`
+                : hasWholeAmount(linkedTo) ? `glavnica + kamata ${fmtAmount(figureOf(linkedTo, linkedBasis), linkedTo.currency)}`
+                : 'glavnica + kamata (iznos cele rate nije poznat)'}. Nije proknjižena: kamata je u knjigama sa otplatom rate.`
               : `Povezana sa ratom kredita koja ne može da se pročita${linkedBasis === 'instalment' ? ' (glavnica + kamata)' : ''}.`}
           </div>
         )}
