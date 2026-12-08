@@ -11,7 +11,7 @@
 -- PASSED.
 --
 -- Actors: d1 administrator, d2 owner, d3 manager, d4 administrative assistant,
--- d5 a signed-in account with no profile (as MCFlow's MCOdobri users are).
+-- d5 a signed-in account with no profile (as a client's approver-only users are).
 --
 -- Credits (all invented):
 --   CR1  EUR, active: #1 paid in full by a bank line, #2 partly paid, #3 unpaid.

@@ -56,8 +56,8 @@ export default function SefCreditLinkChooser({
   const chosen = picked ?? auto
   // Linking an instalment whose interest is not the amount is asked twice,
   // the second time with the difference said.
-  // Kept with the row it was asked for, like the basis below: a change of the
-  // chosen row, by any path, withdraws the question.
+  // Kept with the row AND the basis it was asked for (`row|basis`), like the
+  // basis below: a change of either, by any path, withdraws the question.
   const [confirmingRow, setConfirmingRow] = useState<string | null>(null)
   // What the invoice covers. Preselected from the chosen row's match (the
   // interest when it matches neither). His own pick is kept WITH the row it
@@ -65,7 +65,6 @@ export default function SefCreditLinkChooser({
   // his click, or a rate that arrives and moves the proposal to another row.
   const [basisPick, setBasisPick] = useState<{ row: string; basis: LinkBasis } | null>(null)
   const choose = (id: string) => { setPicked(id); setConfirmingRow(null) }
-  const confirming = !!chosen && confirmingRow === chosen
 
   const shown = showAll ? ranked : ranked.slice(0, FIRST)
   const chosenRow = ranked.find(r => r.installmentId === chosen) ?? null
@@ -75,6 +74,7 @@ export default function SefCreditLinkChooser({
   const own = basisPick && basisPick.row === chosen ? basisPick.basis : null
   const wanted: LinkBasis = own ?? chosenRow?.matchedBasis ?? 'interest'
   const basis: LinkBasis = wanted === 'instalment' && !wholeKnown ? 'interest' : wanted
+  const confirming = !!chosen && confirmingRow === `${chosen}|${basis}`
   const chooseBasis = (b: LinkBasis) => {
     if (!chosen || (b === 'instalment' && !wholeKnown)) return
     setBasisPick({ row: chosen, basis: b }); setConfirmingRow(null)
@@ -90,7 +90,7 @@ export default function SefCreditLinkChooser({
       : `Iznosi se razlikuju: ${sentence}. Ipak povezati?`
   const press = () => {
     if (!chosenRow) return
-    if (differs && !confirming) { setConfirmingRow(chosenRow.installmentId); return }
+    if (differs && !confirming) { setConfirmingRow(`${chosenRow.installmentId}|${basis}`); return }
     onLink(chosenRow.installmentId, basis)
   }
   const missingRate = ranked.some(r => r.rateMissing)
