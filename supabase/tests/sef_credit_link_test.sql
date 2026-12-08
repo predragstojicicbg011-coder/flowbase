@@ -144,7 +144,10 @@ begin
   end loop;
   a := pg_temp.kr_link(null, current_setting('kr.p1'), current_setting('kr.i2'));
   assert a = 'SEFLK|Prijavite se: zahtev nije nosio prijavljenog korisnika. Ništa nije povezano.|', 'nobody: ' || a;
-  assert not has_function_privilege('anon', 'public.sef_inbox_link_installment(uuid, uuid)', 'execute'), 'anon may link';
+  -- Three arguments since 20261208090000 (p_linked_as), two before it.
+  assert not has_function_privilege('anon',
+    coalesce(to_regprocedure('public.sef_inbox_link_installment(uuid, uuid, text)'),
+             to_regprocedure('public.sef_inbox_link_installment(uuid, uuid)'))::oid, 'execute'), 'anon may link';
   assert pg_temp.kr_row(current_setting('kr.p1')) = 'pending/null/null/no-at', 'a refused caller changed the row';
 
   -- Nobody writes the link by hand, and the state alone cannot say linked.
