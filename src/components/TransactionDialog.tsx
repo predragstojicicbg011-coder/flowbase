@@ -1193,33 +1193,27 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     // settlement on the line is asked about before the first write — see the
     // pre-flight below. A warning does not need the certainty a refusal does,
     // which is how the half this count cannot see is reached at all.
-    let links = 0
     let instalments = 0
     const isMove = isCrossTableMove({ rowId, sourceTable: rowTable, nextType: txType })
     if (rowTable === 'transactions' && rowId && (isMove || txType === 'credit_payment')) {
-      const [linkRes, instRes] = await Promise.all([
-        supabase.from('invoice_transaction_links')
-          .select('invoice_id', { count: 'exact', head: true }).eq('transaction_id', rowId),
-        supabase.from('credit_installments')
-          .select('id', { count: 'exact', head: true }).eq('transaction_id', rowId),
-      ])
-      const checkErr = linkRes.error || instRes.error
-      if (checkErr) {
+      const instRes = await supabase.from('credit_installments')
+        .select('id', { count: 'exact', head: true }).eq('transaction_id', rowId)
+      if (instRes.error) {
         setPostError(isMove
-          ? `Nije moguće proveriti da li ova transakcija sme da se premesti: ${checkErr.message}. Ništa nije promenjeno.`
-          : `Nije moguće proveriti da li je ova transakcija već zatvorila neku ratu: ${checkErr.message}. Ništa nije promenjeno.`)
+          ? `Nije moguće proveriti da li ova transakcija sme da se premesti: ${instRes.error.message}. Ništa nije promenjeno.`
+          : `Nije moguće proveriti da li je ova transakcija već zatvorila neku ratu: ${instRes.error.message}. Ništa nije promenjeno.`)
         return
       }
-      links = linkRes.count ?? 0
       instalments = instRes.count ?? 0
     }
 
     const plan = planSave({
       rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
-      invoiceLinkCount: links, settledInstallmentCount: instalments,
+      settledInstallmentCount: instalments,
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
     })
     if (plan.kind === 'refuse') { setPostError(plan.reason); return }
+    if (plan.kind === 'convert') { setPostError('Promena sačuvane stavke u otplatu kredita još nije dostupna.'); return }
 
     // The book columns of the payment, checked BEFORE anything is written. A
     // credit's instalments are in the credit's own currency (RSD or EUR), and

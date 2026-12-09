@@ -1,6 +1,17 @@
 import {
   tableForType, isCrossTableMove, moveRefusal, planSave,
+  typeChangeReleaseNotice, typeChangePairNotice,
 } from './transactionMove'
+
+// The refusals, word for word. The brief fixes these sentences exactly, so
+// the tests hold them exactly rather than by fragment.
+const CREDIT_SOURCE = (dest: string) =>
+  `Ovo je otplata kredita i za sada ne može da se promeni u tip „${dest}“. Zatvorila je rate u Kreditima i proknjižila posebne stavke glavnice i kamate, a ovaj dijalog to za sada ne može da poništi. Stornirajte je u Kreditima i proknjižite ponovo.`
+const LEG = 'Ova stavka je jedan od P&L redova koje otplata kredita upisuje — glavnica ili kamata — a ne stavka izvoda iz koje su nastali. Otvorite stavku izvoda u Glavnoj knjizi i ispravite je tamo.'
+const CREDIT_AGAIN = 'Ova otplata kredita za sada ne može ponovo da se proknjiži niti da se prebaci na drugu ratu. Njene rate su zatvorene, a stavke glavnice i kamate su upisane. Stornirajte je u Kreditima i proknjižite ponovo.'
+const MOVEMENT = (dest: string) =>
+  `Ova transakcija je upisala kretanje na revolving liniji, a promena u tip „${dest}“ ostavila bi to kretanje za sobom. Umesto toga je obrišite i unesite ponovo.`
+const SPLIT = 'Ova transakcija je podeljena na više troškova, a otplata kredita nema sopstvenu klasifikaciju. Prvo uklonite podelu, pa je promenite u otplatu kredita.'
 
 describe('tableForType', () => {
   it('puts pass-through in its own table', () => {
@@ -42,17 +53,14 @@ describe('moveRefusal', () => {
   it('lets an unencumbered transaction go', () => {
     expect(moveRefusal({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'passthrough',
-      invoiceLinkCount: 0, settledInstallmentCount: 0,
+      settledInstallmentCount: 0,
     })).toBeNull()
   })
 
-  it('refuses a row that pays an invoice, and says which invoice count', () => {
-    const reason = moveRefusal({
+  it('lets a row that pays invoices go; the dialog releases them', () => {
+    expect(moveRefusal({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'invoice_payment', nextType: 'passthrough',
-      invoiceLinkCount: 2,
-    })
-    expect(reason).toContain('2 fakture')
-    expect(reason).toContain('Prolazna stavka')
+    })).toBeNull()
   })
 
   it('refuses a row that settled credit instalments', () => {
@@ -67,8 +75,7 @@ describe('moveRefusal', () => {
     const reason = moveRefusal({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'passthrough',
     })
-    expect(reason).toContain('otplata kredita')
-    expect(reason).toContain('Kreditima')
+    expect(reason).toBe(CREDIT_SOURCE('Prolazna stavka'))
   })
 
   it('counts missing from the context are treated as none, not as unknown', () => {
@@ -88,7 +95,7 @@ describe('planSave', () => {
   it('direct → pass-through is a move out of transactions', () => {
     expect(planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'passthrough',
-      invoiceLinkCount: 0, settledInstallmentCount: 0,
+      settledInstallmentCount: 0,
     })).toEqual({ kind: 'move', from: 'transactions', to: 'passthrough' })
   })
 
@@ -116,19 +123,15 @@ describe('planSave', () => {
     })).toEqual({ kind: 'update', table: 'passthrough' })
   })
 
-  it('a row with invoice links may not move', () => {
-    const plan = planSave({
+  it('a row that pays invoices may move', () => {
+    expect(planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'invoice_payment', nextType: 'passthrough',
-      invoiceLinkCount: 1,
-    })
-    expect(plan.kind).toBe('refuse')
-    if (plan.kind === 'refuse') expect(plan.reason).toContain('1 fakturu')
+    })).toEqual({ kind: 'move', from: 'transactions', to: 'passthrough' })
   })
 
   it('a row with invoice links may still be updated inside its own table', () => {
     expect(planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'invoice_payment', nextType: 'direct',
-      invoiceLinkCount: 1,
     })).toEqual({ kind: 'update', table: 'transactions' })
   })
 
@@ -145,23 +148,25 @@ describe('planSave', () => {
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'passthrough',
     })
-    expect(plan.kind).toBe('refuse')
-    if (plan.kind === 'refuse') expect(plan.reason).toContain('otplata kredita')
+    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_SOURCE('Prolazna stavka') })
   })
 
   it('a credit payment may not be turned into a direct transaction either', () => {
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'direct',
     })
-    expect(plan.kind).toBe('refuse')
+    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_SOURCE('Direktna transakcija') })
   })
 
-  it('a saved row may not be turned into a credit payment', () => {
-    const plan = planSave({
+  it('a saved direct row is converted into a credit payment', () => {
+    expect(planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'credit_payment',
-    })
-    expect(plan.kind).toBe('refuse')
-    if (plan.kind === 'refuse') expect(plan.reason).toContain('novu transakciju')
+    })).toEqual({ kind: 'convert', from: 'transactions' })
+  })
+
+  it('a saved pass-through is converted, from the pass-through table', () => {
+    expect(planSave({ rowId: 'pt-1', sourceTable: 'passthrough', currentType: 'passthrough', nextType: 'credit_payment' }))
+      .toEqual({ kind: 'convert', from: 'passthrough' })
   })
 
   it('a saved credit payment is not re-posted by saving it again', () => {
@@ -186,31 +191,29 @@ describe('planSave', () => {
     expect(plan).toEqual({ kind: 'update', table: 'transactions' })
   })
 
-  it('and only from a row that is already a credit payment', () => {
-    // A direct expense turned into one would keep its own P&L classification
-    // beside the principal leg, and the same money would be counted twice.
-    const plan = planSave({
+  it('a direct row repaying a revolving line is converted too', () => {
+    // The conversion turns the row itself into the bank line and clears its
+    // own P&L classification, so the principal leg is the only expense left.
+    expect(planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct',
       nextType: 'credit_payment', paysRevolvingPrincipal: true,
-    })
-    expect(plan.kind).toBe('refuse')
-    if (plan.kind === 'refuse') expect(plan.reason).toContain('novu transakciju')
+    })).toEqual({ kind: 'convert', from: 'transactions' })
   })
 
-  it('and not from a row that is itself one of the legs a credit payment writes', () => {
+  it('the revolving door does not open for a leg: planSave refuses a leg first', () => {
     // Every row in that family carries `type = 'credit_payment'` — the bank
-    // line AND each principal and interest leg. A leg is what a repayment
-    // PRODUCES: re-marking a principal leg writes a second movement for money
-    // already off the balance.
+    // line AND each principal and interest leg — so `currentType` alone would
+    // open the credit-payment-to-credit-payment door to every leg ever
+    // written. A leg is what a repayment PRODUCES: re-marking a principal leg
+    // writes a second movement for money already off the balance, and the
+    // duplicate check cannot stop it, because the leg's own amount and date
+    // match the movement that wrote it. So `planSave` refuses a leg before any
+    // credit-payment branch is reached, whatever it is being changed to.
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
       nextType: 'credit_payment', paysRevolvingPrincipal: true, rowIsCreditLeg: true,
     })
-    expect(plan.kind).toBe('refuse')
-    if (plan.kind === 'refuse') {
-      expect(plan.reason).toContain('jedan od P&L redova koje otplata kredita upisuje')
-      expect(plan.reason).toContain('Glavnoj knjizi')
-    }
+    expect(plan).toEqual({ kind: 'refuse', reason: LEG })
   })
 
   it('and not from a bank line that has already settled an instalment', () => {
@@ -246,14 +249,72 @@ describe('planSave', () => {
   })
 
   it('never plans an update against a table the row is not in', () => {
-    const cases: Array<[('transactions' | 'passthrough'), ('direct' | 'invoice_payment' | 'passthrough')]> = [
+    const cases: Array<[('transactions' | 'passthrough'), ('direct' | 'invoice_payment' | 'passthrough' | 'credit_payment')]> = [
       ['transactions', 'direct'], ['transactions', 'invoice_payment'], ['transactions', 'passthrough'],
+      ['transactions', 'credit_payment'],
       ['passthrough', 'direct'], ['passthrough', 'invoice_payment'], ['passthrough', 'passthrough'],
+      ['passthrough', 'credit_payment'],
     ]
     for (const [sourceTable, nextType] of cases) {
       const plan = planSave({ rowId: 'row-1', sourceTable, currentType: null, nextType })
       if (plan.kind === 'update') expect(plan.table).toBe(sourceTable)
       if (plan.kind === 'move') expect(plan.from).toBe(sourceTable)
+      if (plan.kind === 'convert') expect(plan.from).toBe(sourceTable)
     }
+  })
+
+  it('a credit payment cannot be posted again or moved to another instalment yet', () => {
+    const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'credit_payment' })
+    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_AGAIN })
+  })
+
+  it('a leg is refused whatever it is changed to', () => {
+    for (const nextType of ['direct', 'passthrough', 'credit_payment'] as const) {
+      const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType, rowIsCreditLeg: true })
+      expect(plan).toEqual({ kind: 'refuse', reason: LEG })
+    }
+  })
+
+  it('a row split over several costs is not converted', () => {
+    const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'credit_payment', splitLineCount: 2 })
+    expect(plan).toEqual({ kind: 'refuse', reason: SPLIT })
+  })
+
+  it('a row that recorded a revolving movement neither moves nor converts', () => {
+    for (const nextType of ['passthrough', 'credit_payment'] as const) {
+      const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType, movementCount: 1 })
+      expect(plan).toEqual({ kind: 'refuse', reason: MOVEMENT(nextType === 'passthrough' ? 'Prolazna stavka' : 'Otplata kredita') })
+    }
+  })
+
+  it('a non-credit row that settled instalments is not converted', () => {
+    const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'credit_payment', settledInstallmentCount: 1 })
+    if (plan.kind === 'refuse') expect(plan.reason).toContain('1 ratu kredita'); else throw new Error(plan.kind)
+  })
+})
+
+describe('typeChangeReleaseNotice', () => {
+  it('names the invoices and says they go back to unpaid', () => {
+    expect(typeChangeReleaseNotice('direct', ['INV-1', 'INV-2'])).toBe(
+      'Čuvanjem u tipu „Direktna transakcija“ od ovog plaćanja se odvajaju 2 fakture — INV-1, INV-2. Vraćaju se u neplaćene, osim ako ih pokriva neko drugo plaćanje. '
+      + 'Kursna razlika proknjižena uz ovo plaćanje se ne uklanja: u Glavnoj knjizi potražite „Kursna razlika po fakturi INV-1“ ili „Kursna razlika po fakturi INV-2“.')
+    expect(typeChangeReleaseNotice('passthrough', ['INV-7'])).toBe(
+      'Čuvanjem u tipu „Prolazna stavka“ od ovog plaćanja se odvaja 1 faktura — INV-7. Vraća se u neplaćene, osim ako je pokriva neko drugo plaćanje. '
+      + 'Kursna razlika proknjižena uz ovo plaćanje se ne uklanja: u Glavnoj knjizi potražite „Kursna razlika po fakturi INV-7“.')
+  })
+  it('uses the Serbian plural for five invoices', () => {
+    expect(typeChangeReleaseNotice('direct', ['A', 'B', 'C', 'D', 'E'])).toContain('od ovog plaćanja se odvaja 5 faktura — A, B, C, D, E. Vraćaju se')
+  })
+  it('says nothing when the row stays an invoice payment or paid nothing', () => {
+    expect(typeChangeReleaseNotice('invoice_payment', ['INV-1'])).toBeNull()
+    expect(typeChangeReleaseNotice('direct', [])).toBeNull()
+  })
+})
+
+describe('typeChangePairNotice', () => {
+  it('says the pair is released when a paired pass-through becomes another type', () => {
+    expect(typeChangePairNotice('direct', true)).toBe('Čuvanjem u tipu „Direktna transakcija“ ova stavka se odvaja od svog para: druga stavka ponovo postaje neuparena.')
+    expect(typeChangePairNotice('passthrough', true)).toBeNull()
+    expect(typeChangePairNotice('direct', false)).toBeNull()
   })
 })
