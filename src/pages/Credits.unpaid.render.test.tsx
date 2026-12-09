@@ -103,9 +103,13 @@ describe('Vrati na neplaćeno', () => {
       '· rata postaje neplaćena: plaćeno 0, bez datuma plaćanja i bez veze sa stavkom izvoda (sada plaćeno 1.250,00 EUR od 1.250,00 EUR)',
       // #1 was paid by a statement line still in the books (tx-1, with a batch).
       '· ratu je platila stavka izvoda koja je i dalje u knjigama. Ako je ta uplata pogrešna, obrišite izvod '
-        + 'kojem pripada („Obriši izvod“): to u jednom koraku vraća ratu na neplaćenu i uklanja njene redove glavnice '
-        + 'i kamate (kod izvoda proknjiženih pre nego što je izvod pamtio te redove, njih ručno). Brisanje same '
-        + 'stavke na strani Transakcije vraća ratu, ali te redove ostavlja. Ovo dugme ne uklanja ni stavku ni te redove.',
+        + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
+        + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
+        + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
+        + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+        + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
+        + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
+        + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.',
       '· kredit je zatvoren, pa se ponovo otvara',
       '· SEF faktura kamate vezana za ovu ratu ostaje vezana',
       '',

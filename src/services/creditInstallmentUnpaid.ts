@@ -84,23 +84,41 @@ export function unpaidQuestion(
 /**
  * When a bank line still in the books paid the instalment, the delete is the
  * better way out: "Obriši izvod" returns the instalment AND takes the rows it
- * posted (20261125090000). A line deleted alone on Transakcije returns the
- * instalment but leaves the rows (writeOrder.deleteConfirmText says so).
+ * posted (20261125090000) -- since 20261209100000, for a linked payment, only
+ * that payment's own amount, so another payer's stands. A line deleted alone
+ * on Transakcije removes its whole payment when the payment is linked
+ * (delivery 2, writeOrder.linkedPaymentConfirmText), and only the line,
+ * returning the instalment and leaving the rows, when it was posted before
+ * its rows were linked to it (writeOrder.deleteConfirmText;
+ * delete_transaction_cascade resets every instalment the line is stamped on
+ * to paid 0, outstanding, so the sentence says the instalment goes back too).
+ * This question cannot tell which from the stamp, so it says both.
  */
 export const PAID_BY_A_LINE =
   '· ratu je platila stavka izvoda koja je i dalje u knjigama. Ako je ta uplata pogrešna, obrišite izvod '
-  + 'kojem pripada („Obriši izvod“): to u jednom koraku vraća ratu na neplaćenu i uklanja njene redove glavnice '
-  + 'i kamate (kod izvoda proknjiženih pre nego što je izvod pamtio te redove, njih ručno). Brisanje same '
-  + 'stavke na strani Transakcije vraća ratu, ali te redove ostavlja. Ovo dugme ne uklanja ni stavku ni te redove.'
+  + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
+  + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
+  + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
+  + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+  + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
+  + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
+  + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.'
 
 /**
- * A transaction entered by hand (the transaction dialog) has no statement:
- * deleting it returns the instalment (delete_transaction_cascade) and leaves
- * the principal and interest rows, which go by hand.
+ * A transaction entered by hand (the transaction dialog) has no statement.
+ * Deleting it removes its whole payment when the payment is linked (delivery
+ * 2); one posted before its rows were linked is deleted as before -- the
+ * instalment returned (delete_transaction_cascade) and any other principal or
+ * interest row posted with it left, to go by hand. (The dialog stamps the
+ * instalment with its principal leg, a statement with its bank line -- so
+ * "the other rows" is the true sentence for both.)
  */
 export const PAID_BY_A_MANUAL_ENTRY =
-  '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije vraća '
-  + 'ratu na neplaćenu, a redove glavnice i kamate obrišite ručno. Ovo dugme ne uklanja ni transakciju ni te redove.'
+  '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije uklanja '
+  + 'celu njenu otplatu, sa svim redovima glavnice i kamate proknjiženim uz nju, i skida sa rate iznos te '
+  + 'otplate; kod otplate proknjižene pre nego što su njeni redovi povezani sa njom, vraća ratu na neplaćenu, '
+  + 'a ostale redove glavnice i kamate proknjižene uz nju obrišite ručno. Ovo dugme ne uklanja ni transakciju '
+  + 'ni te redove.'
 
 /** When what paid it could not be read: names neither way. */
 export const PAID_BY_A_TRANSACTION =

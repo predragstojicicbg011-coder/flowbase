@@ -43,22 +43,32 @@ describe('the question', () => {
     expect(q.endsWith(UNPAID_LEAVES_LEGS)).toBe(true)
   })
 
-  it('when a statement line paid it, says deleting the statement also takes the rows', () => {
+  // Delivery 2: a linked payment is removed whole and only its own amount
+  // comes off the instalment; one posted before its rows were linked still
+  // loses only the line, and its instalment still goes back to unpaid.
+  it('when a statement line paid it, says what each delete takes, linked or not', () => {
     const q = unpaidQuestion(inst({ transaction_id: 'tx-1' }), credit(), 0, 'statement')
     expect(q.split('\n')[3]).toBe(PAID_BY_A_LINE)
     expect(PAID_BY_A_LINE).toBe(
       '· ratu je platila stavka izvoda koja je i dalje u knjigama. Ako je ta uplata pogrešna, obrišite izvod '
-      + 'kojem pripada („Obriši izvod“): to u jednom koraku vraća ratu na neplaćenu i uklanja njene redove glavnice '
-      + 'i kamate (kod izvoda proknjiženih pre nego što je izvod pamtio te redove, njih ručno). Brisanje same '
-      + 'stavke na strani Transakcije vraća ratu, ali te redove ostavlja. Ovo dugme ne uklanja ni stavku ni te redove.')
+      + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
+      + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
+      + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
+      + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+      + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
+      + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
+      + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.')
   })
 
-  it('when a transaction entered by hand paid it, says its delete returns the instalment and the rows go by hand', () => {
+  it('when a transaction entered by hand paid it, says its delete removes the whole payment, or returns the instalment', () => {
     const q = unpaidQuestion(inst({ transaction_id: 'tx-1' }), credit(), 0, 'manual')
     expect(q.split('\n')[3]).toBe(PAID_BY_A_MANUAL_ENTRY)
     expect(PAID_BY_A_MANUAL_ENTRY).toBe(
-      '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije vraća '
-      + 'ratu na neplaćenu, a redove glavnice i kamate obrišite ručno. Ovo dugme ne uklanja ni transakciju ni te redove.')
+      '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije uklanja '
+      + 'celu njenu otplatu, sa svim redovima glavnice i kamate proknjiženim uz nju, i skida sa rate iznos te '
+      + 'otplate; kod otplate proknjižene pre nego što su njeni redovi povezani sa njom, vraća ratu na neplaćenu, '
+      + 'a ostale redove glavnice i kamate proknjižene uz nju obrišite ručno. Ovo dugme ne uklanja ni transakciju '
+      + 'ni te redove.')
     expect(q).not.toMatch(/izvod kojem/)
   })
 

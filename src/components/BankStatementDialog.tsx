@@ -11,7 +11,7 @@ import InlineCategoryAdd from './InlineCategoryAdd'
 import { importRowHash } from '../utils/importHash'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import {
-  gatherDeletion, deletionWarning, deletionSummary, deleteStatementBatch,
+  gatherDeletion, deletionWarning, deletionSummary, deleteStatementBatch, movedLinesAfterTakeBack,
 } from '../services/statementDelete'
 import { softDeleteRow } from '../services/writeOrder'
 import CreditInstallmentSelector from './CreditInstallmentSelector'
@@ -2083,10 +2083,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      * lines, so no line is left in a batch no statement record names. What
      * could not be taken back, in the database's words.
      */
+    /** What the statement delete answered when it took this post back: which lines it repriced. */
+    let takenBack: any = null
     const giveUp = async (): Promise<string[]> => {
       const problems: string[] = []
       if (bookingsWritten > 0) {
-        try { await deleteStatementBatch(supabase, importBatchId) }
+        try { takenBack = await deleteStatementBatch(supabase, importBatchId) }
         catch (err: any) { problems.push(withStop(err?.message || String(err))) }
       }
       // A post on no account wrote no line: nothing to give up (as BulkImport).
@@ -2617,17 +2619,14 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       //
       // A movement this post recorded goes with its bank line: the statement
       // delete removes it and the trigger puts the line's principal back. Its
-      // interest schedule does NOT go back — it is priced in the application
-      // (revolvingCredit.ts), not in the database — so it is still the one
-      // written with the movement, and the owner is told where to make it
-      // again. Only when everything was taken back: otherwise the movement is
-      // still there and the schedule agrees with it.
+      // interest schedule is priced in the application (revolvingCredit.ts),
+      // not in the database: since 20261209100000 the delete names the line
+      // and `deleteStatementBatch` reprices it, and the owner is told that, or
+      // what could not be repriced (`movedLinesAfterTakeBack`); before it, he
+      // is told where to make it again. Only when everything was taken back:
+      // otherwise the movement is still there and the schedule agrees with it.
       await failAndRecord(problems => stopped(err?.message || String(err), problems)
-        + (linesMoved.length > 0 && problems.length === 0
-          ? ` Kretanje na ${Array.from(new Set(linesMoved)).map(n => `liniji ${n}`).join(', ')} uklonjeno je sa ostatkom izvoda, `
-            + 'ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, '
-            + 'dugmetom „Napravi plan otplate“.'
-          : '')
+        + (linesMoved.length > 0 && problems.length === 0 ? movedLinesAfterTakeBack(linesMoved, takenBack) : '')
         + preBooksAfterFailure(err, preBooks.picks, preBooksIds, true))
       setPosting(false)
       return

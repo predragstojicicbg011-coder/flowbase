@@ -2,7 +2,7 @@ import {
   planDelete, reportStepFailure, reportLinkFailure, isMissingFunction,
   DELETE_STEP_ORDER, LINK_STEP_ORDER,
   deleteTransactionSafely, deleteTransactionInSteps, reallocateInvoiceLink, reallocateInvoiceLinks,
-  reportPostFailure, softDeleteRow, runWrite,
+  reportPostFailure, softDeleteRow, runWrite, CREDIT_ROW_NEEDS_CASCADE,
   type SupabaseLike,
 } from './writeOrder'
 
@@ -331,6 +331,21 @@ describe('deleteTransactionSafely — the atomic path', () => {
     expect(out.movementsDeleted).toBe(0)
   })
 
+  // Since 20261209100000 the cascade answers which revolving lines to
+  // reprice; the page reprices them. A database before it answers without the
+  // key, and nothing is then repriced.
+  it('returns the lines the cascade says to reprice, in the app’s names', async () => {
+    db.rpc.data = {
+      invoice_links_removed: 0, installments_unlinked: 0, movements_deleted: 1,
+      reprice: [{ credit_id: 'cr-r', from_month: '2027-03' }],
+    }
+    const out = await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1' })
+    expect(out.reprice).toEqual([{ creditId: 'cr-r', fromMonth: '2027-03' }])
+
+    db.rpc.data = { invoice_links_removed: 0, installments_unlinked: 0 }
+    expect((await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1' })).reprice).toEqual([])
+  })
+
   it('falls back when the migration has not reached this database', async () => {
     db.rpc.missing = true
     const out = await deleteTransactionSafely(makeClient(db), { transactionId: 'tx-1', deletedBy: 'u-1' })
@@ -343,6 +358,22 @@ describe('deleteTransactionSafely — the atomic path', () => {
 describe('deleteTransactionInSteps — the path for a database without the RPC', () => {
   let db: MockDb
   beforeEach(() => { db = freshDb(); seed(db) })
+
+  // Delivery 2: this path could only reopen an instalment whole and would
+  // leave `credit_installment_id` naming it from a deleted row, so a credit
+  // row is refused here, before anything is written.
+  it('refuses a credit-payment row, bank line or leg, and writes nothing', async () => {
+    for (const pl_impact of [false, true]) {
+      db = freshDb(); seed(db)
+      db.rows.transactions[0] = { ...db.rows.transactions[0], type: 'credit_payment', pl_impact }
+      const out = await deleteTransactionInSteps(makeClient(db), { transactionId: 'tx-1', deletedBy: 'u-1' })
+      expect(out).toMatchObject({ ok: false, done: [], reprice: [] })
+      expect(out.message).toBe(`Transakcija nije obrisana (${CREDIT_ROW_NEEDS_CASCADE}). `
+        + 'Raspodela na fakture i rate kredita su netaknuti — ništa nije izgubljeno.')
+      expect(db.calls.every(c => c.op === 'select')).toBe(true)
+      expect(db.rows.credit_installments.find(i => i.id === 'i-1')).toMatchObject({ transaction_id: 'tx-1', paid_amount: 100, status: 'paid' })
+    }
+  })
 
   it('a locked period leaves every link intact', async () => {
     lock(db, '2026-01-01')

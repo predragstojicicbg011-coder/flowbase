@@ -10,6 +10,7 @@
 
 import { fmtMoney } from '../utils/formatters'
 import { toLineMovements, type LineMovement } from './writeOrder'
+import { creditPaymentInstalmentUnknown, repriceAndSay } from './creditPaymentRemoval'
 
 export interface DeletionCounts {
   /**
@@ -23,14 +24,35 @@ export interface DeletionCounts {
    * They carry the batch since 20261125090000, so the delete takes them too;
    * counted apart so that one credit payment does not read as three lines.
    * Optional so a count built before it existed still reads.
+   *
+   * Since 20261209100000 it also counts the principal and interest rows of a
+   * LINKED credit payment of the batch that lie outside it (an older leg
+   * linked to its line later carries no batch): the delete removes the whole
+   * payment, those rows too, and counts them in `transactions_deleted`.
    */
   creditLegs?: number
+  /**
+   * Of `creditLegs`, those outside the batch. `null` when the linked payments
+   * could not be read, which the warning says rather than reading as none.
+   * Optional, as `creditLegs` is.
+   */
+  creditLegsOutside?: number | null
+  /**
+   * Rows of those linked payments outside the batch that were booked from a
+   * line of ANOTHER statement (`statement_line_id` set). The delete removes
+   * them with their payment (ruling T2b), and that line stays on its own
+   * statement with nothing booked from it. Optional; 0 when the payments could
+   * not be read (`creditLegsOutside` null says that).
+   */
+  outsideOnOtherLines?: number
   /**
    * The statement's credit BANK LINES (`credit_payment`, `pl_impact` not true)
    * that no instalment points to: credit payments posted before 20261125090000,
    * whose legs carry no batch and whose instalment was never stamped. The
-   * delete cannot find their legs or their instalments. null when it could not
-   * be read; optional so a count built before it existed still reads.
+   * delete cannot find their legs or their instalments. A line that is a
+   * LINKED payment's is not one: the delete removes its whole payment
+   * (20261209100000). null when it could not be read; optional so a count
+   * built before it existed still reads.
    */
   unlinkedCreditLines?: number | null
   passthroughs: number
@@ -68,8 +90,10 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
     `· transakcija: ${c.transactions}`,
   ]
   const legs = c.creditLegs ?? 0
+  const outside = Math.min(c.creditLegsOutside ?? 0, legs)
   if (legs > 0) {
-    lines.push(`· redova glavnice i kamate iz otplata kredita: ${legs}`)
+    lines.push(`· redova glavnice i kamate iz otplata kredita: ${legs}`
+      + (outside > 0 ? ` (od toga van ovog izvoda: ${outside})` : ''))
   }
   if (c.passthroughs > 0) {
     lines.push(`· prolaznih stavki: ${c.passthroughs}`)
@@ -99,6 +123,14 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
     lines.push('')
     lines.push(LINES_UNKNOWN)
   }
+  if (c.creditLegsOutside === null) {
+    lines.push('')
+    lines.push(OUTSIDE_UNKNOWN)
+  }
+  if ((c.outsideOnOtherLines ?? 0) > 0) {
+    lines.push('')
+    lines.push(otherLinesLeft(c.outsideOnOtherLines as number))
+  }
   const moved = movementLines(c.movements)
   if (moved.length > 0) {
     lines.push('')
@@ -117,8 +149,9 @@ export const MOVEMENTS_UNKNOWN = 'Nije bilo moguće proveriti povlačenja i povr
 /**
  * The revolving lines whose balance the delete moves, by name, with what goes
  * back on each (Mintflow 3122e03 + 555e321): a repayment is owed again, a
- * drawdown is no longer owed. The interest schedule is the one thing the
- * delete cannot put back, so the owner is told where to make it again.
+ * drawdown is no longer owed. Each line's interest schedule is repriced
+ * afterwards (`deleteStatementBatch`, 20261209100000); one that cannot be is
+ * said then, naming "Napravi plan otplate".
  */
 function movementLines(movements: LineMovement[] | null | undefined): string[] {
   if (movements === null) return [MOVEMENTS_UNKNOWN]
@@ -138,10 +171,31 @@ function movementLines(movements: LineMovement[] | null | undefined): string[] {
     if (l.draw > 0) what.push(`povlačenje ${money(l.draw, l.currency)} se poništava — linija više ne duguje taj iznos`)
     out.push(`· „${l.name}“: ${what.join('; ')}`)
   })
-  out.push('Plan otplate kamate tih linija to još ne zna — posle brisanja otvorite svaku na stranici Krediti '
-    + 'i pritisnite „Napravi plan otplate“.')
+  out.push(MOVEMENTS_REPRICED)
   return out
 }
+
+/** What follows the movements a statement delete takes off its lines. */
+export const MOVEMENTS_REPRICED = 'Plan otplate kamate tih linija ponovo se obračunava od meseca najranijeg '
+  + 'kretanja. Ako za neku liniju ne može, biće vam rečeno posle brisanja.'
+
+/**
+ * The linked credit payments of the statement could not be read, so neither
+ * could their rows outside it, which the delete removes too (20261209100000).
+ */
+export const OUTSIDE_UNKNOWN = 'Nije bilo moguće proveriti da li otplate kredita ovog izvoda imaju redove '
+  + 'glavnice ili kamate van ovog izvoda. Ako imaju, ovo brisanje uklanja i te redove.'
+
+/**
+ * Rows of a linked payment outside the statement, booked from a line of
+ * another statement: removed with their payment (ruling T2b), they leave that
+ * line with nothing booked from it.
+ */
+export const otherLinesLeft = (n: number) => (n === 1
+  ? 'Jedan od tih redova van ovog izvoda proknjižen je iz reda drugog izvoda. Brisanje ga uklanja sa njegovom '
+    + 'otplatom, a taj red drugog izvoda ostaje, ali bez knjiženja.'
+  : `Od tih redova van ovog izvoda, ${n} je proknjiženo iz redova drugih izvoda. Brisanje ih uklanja sa njihovom `
+    + 'otplatom, a ti redovi drugih izvoda ostaju, ali bez knjiženja.')
 
 /** The statement's lines could not be counted. *(plan wording)* */
 export const LINES_UNKNOWN = 'Nije bilo moguće proveriti redove izvoda; brisanje ih svejedno uklanja.'
@@ -163,16 +217,28 @@ export const UNLINKED_UNKNOWN =
 /**
  * What was actually done, in the same terms the warning used.
  *
- * `transactions_deleted` counts EVERY row of the batch in `transactions`, the
- * credit legs included. Given the counts the warning was built from, the
+ * `transactions_deleted` counts EVERY row the delete took in `transactions`,
+ * the credit legs included -- since 20261209100000 also a linked payment's
+ * rows outside the batch. Given the counts the warning was built from, the
  * figure is split back into lines and legs so it reads as the warning did.
+ *
+ * `payments_removed` (20261209100000) is the linked credit payments removed
+ * as one. `repriceNotes` is what `deleteStatementBatch` adds: a sentence per
+ * revolving line it could not reprice cleanly. A result with no `reprice`
+ * key is from a database before 20261209100000, which nothing repriced, and
+ * is said as it always was: press "Napravi plan otplate".
  */
-export function deletionSummary(r: any, counts?: Pick<DeletionCounts, 'creditLegs'>): string {
+export function deletionSummary(r: any, counts?: Pick<DeletionCounts, 'creditLegs' | 'creditLegsOutside'>): string {
   const d = (r || {}) as any
   const all = d.transactions_deleted ?? 0
   const legs = Math.min(counts?.creditLegs ?? 0, all)
+  const outside = Math.min(counts?.creditLegsOutside ?? 0, legs)
+  const repriced = Array.isArray(d.reprice)
+  const notes: string[] = Array.isArray(d.repriceNotes) ? d.repriceNotes : []
   return `Obrisano transakcija: ${all - legs}`
     + (legs > 0 ? `, redova glavnice i kamate iz otplata kredita: ${legs}` : '')
+    + (outside > 0 ? ` (od toga van ovog izvoda: ${outside})` : '')
+    + ((d.payments_removed ?? 0) > 0 ? `, otplata kredita uklonjenih u celosti: ${d.payments_removed}` : '')
     + ((d.passthroughs_deleted ?? 0) > 0 ? `, prolaznih stavki: ${d.passthroughs_deleted}` : '')
     + `, uklonjeno raspodela: ${d.allocations_removed ?? 0}`
     + ((d.installments_reopened ?? 0) > 0 ? `, ponovo otvoreno rata kredita: ${d.installments_reopened}` : '')
@@ -189,9 +255,13 @@ export function deletionSummary(r: any, counts?: Pick<DeletionCounts, 'creditLeg
     + ((d.statement_lines_removed ?? 0) > 0 ? `, uklonjeno redova izvoda: ${d.statement_lines_removed}` : '')
     + '.'
     + ((d.movements_deleted ?? 0) > 0
-      ? ' Te linije duguju koliko su dugovale pre ovog izvoda, ali njihov plan otplate kamate to još ne zna'
-        + ' — otvorite svaku na stranici Krediti i pritisnite „Napravi plan otplate“.'
+      ? (repriced
+        ? ' Te linije duguju koliko su dugovale pre ovog izvoda'
+          + (notes.length === 0 && d.reprice.length > 0 ? ', a njihov plan otplate kamate ponovo je obračunat.' : '.')
+        : ' Te linije duguju koliko su dugovale pre ovog izvoda, ali njihov plan otplate kamate to još ne zna'
+          + ' — otvorite svaku na stranici Krediti i pritisnite „Napravi plan otplate“.')
       : '')
+    + notes.map(n => ` ${n}`).join('')
 }
 
 /** Count what a batch holds, before asking. Soft-deleted rows are excluded. */
@@ -224,10 +294,16 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
 
   const creditLegs = legErr ? 0 : Math.min(legCount ?? 0, txCount ?? 0)
   const movements = await batchMovements(supabase, batchId)
+  // The linked credit payments the delete removes whole. Unreadable, nothing
+  // outside the batch is counted and the old lines are not known either: a
+  // linked line must not be warned about as one the delete leaves behind.
+  const linked = await linkedPaymentsInBatch(supabase, batchId)
   return {
-    transactions: (txCount ?? 0) - creditLegs,
-    creditLegs,
-    unlinkedCreditLines: await countUnlinkedCreditLines(supabase, batchId),
+    transactions: (txCount ?? 0) - creditLegs + (linked?.outsideOther ?? 0),
+    creditLegs: creditLegs + (linked?.outsideLegs ?? 0),
+    creditLegsOutside: linked === null ? null : linked.outsideLegs,
+    outsideOnOtherLines: linked?.outsideOnLines ?? 0,
+    unlinkedCreditLines: linked === null ? null : await countUnlinkedCreditLines(supabase, batchId, new Set(linked.payments)),
     passthroughs: ptCount ?? 0,
     statementLines: lineCount,
     movements,
@@ -247,15 +323,20 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
  * A line counts only when, besides, the batch holds NO stamped leg
  * (`credit_payment`, `pl_impact` true) on that line's date, bank and partner
  * -- the legs a new line writes beside itself.
+ *
+ * A line that is the id of a LINKED payment (`linkedPayments`) is not one:
+ * the delete removes its whole payment, wherever its rows are.
  */
-async function countUnlinkedCreditLines(supabase: any, batchId: string): Promise<number | null> {
+async function countUnlinkedCreditLines(
+  supabase: any, batchId: string, linkedPayments: Set<string>,
+): Promise<number | null> {
   try {
     const { data: lines, error } = await supabase.from('transactions')
       .select('id, transaction_date, bank_id, partner_id')
       .eq('import_batch_id', batchId).is('deleted_at', null)
       .eq('type', 'credit_payment').not('pl_impact', 'is', true)
     if (error) return null
-    const all = (lines || []) as any[]
+    const all = ((lines || []) as any[]).filter(l => !linkedPayments.has(l.id))
     if (all.length === 0) return 0
     const { data: paid, error: paidErr } = await supabase.from('credit_installments')
       .select('transaction_id').in('transaction_id', all.map(l => l.id))
@@ -295,8 +376,131 @@ async function batchMovements(supabase: any, batchId: string): Promise<LineMovem
 }
 
 /**
+ * What a stopped post says about the revolving lines it had moved, once the
+ * statement delete took its bookings back (BulkImport and BankStatementDialog,
+ * ruling 2). The movement went with the delete and the line's balance with
+ * it. Its interest schedule had been rewritten with the movement: since
+ * 20261209100000 the delete names the line and `deleteStatementBatch`
+ * reprices it, so the sentence says that, or what could not be repriced; an
+ * answer with no `reprice` key is from a database before it, which repriced
+ * nothing, and the owner is sent to „Napravi plan otplate“ as before.
+ * Opens with a space, as it follows the stop sentence.
+ */
+export function movedLinesAfterTakeBack(lines: string[], takenBack: any): string {
+  const named = Array.from(new Set(lines)).map(n => `liniji ${n}`).join(', ')
+  const head = ` Kretanje na ${named} uklonjeno je sa ostatkom izvoda`
+  const notes: string[] = Array.isArray(takenBack?.repriceNotes) ? takenBack.repriceNotes : []
+  if (Array.isArray(takenBack?.reprice) && takenBack.reprice.length > 0) {
+    return notes.length === 0
+      ? `${head}, a plan otplate kamate ponovo je obračunat.`
+      : `${head}. ${notes.join(' ')}`
+  }
+  return `${head}, ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici `
+    + 'Krediti, dugmetom „Napravi plan otplate“.'
+}
+
+// ── The linked credit payments of a batch ─────────────────────────────────
+
+const PAYMENT_ROW =
+  'id, company_id, type, pl_impact, note, import_batch_id, statement_line_id, credit_payment_id, credit_installment_id'
+
+/**
+ * The linked credit payments `delete_statement_cascade` removes whole, found
+ * as it finds them (20261209100000): the payment of each credit row of the
+ * batch -- the payment its `credit_payment_id` names, or the row itself when
+ * a live row names it -- whose rows pass ruling P2
+ * (`creditPaymentInstalmentUnknown`); a payment that does not is deleted as
+ * an unlinked one (ruling C3) and is not here. And how many of their live
+ * rows lie outside the batch, which the delete removes and counts too:
+ * principal and interest rows (`pl_impact` true) apart from any other, and
+ * of all of them those booked from a line of another statement
+ * (`statement_line_id` set), whose line is left with nothing booked.
+ *
+ * Only the batch's `credit_payment` rows are asked: every writer gives a
+ * credit payment's rows that type, and asking every row of a statement by id
+ * would make a request too long to send.
+ *
+ * null when a read fails or throws.
+ */
+export async function linkedPaymentsInBatch(supabase: any, batchId: string): Promise<{
+  payments: string[]; outsideLegs: number; outsideOther: number; outsideOnLines: number
+} | null> {
+  const none = { payments: [], outsideLegs: 0, outsideOther: 0, outsideOnLines: 0 }
+  try {
+    const { data: batch, error } = await supabase.from('transactions').select(PAYMENT_ROW)
+      .eq('import_batch_id', batchId).is('deleted_at', null).eq('type', 'credit_payment')
+    if (error) return null
+    const inBatch = (batch || []) as any[]
+    if (inBatch.length === 0) return none
+
+    const asked = Array.from(new Set([
+      ...inBatch.map(r => r.id),
+      ...inBatch.map(r => r.credit_payment_id).filter(Boolean),
+    ])) as string[]
+    const { data: named, error: namedErr } = await supabase.from('transactions').select(PAYMENT_ROW)
+      .in('credit_payment_id', asked).is('deleted_at', null)
+    if (namedErr) return null
+    const naming = (named || []) as any[]
+
+    // Each row's payment, as credit_payment_of answers it.
+    const namedIds = new Set(naming.map(r => r.credit_payment_id))
+    const payments = Array.from(new Set(inBatch
+      .map(r => r.credit_payment_id ?? (namedIds.has(r.id) ? r.id : null))
+      .filter(Boolean))) as string[]
+    if (payments.length === 0) return none
+
+    // A payment's own row outside the batch (its bank line, or a dialog
+    // payment's first leg).
+    const known = new Map<string, any>()
+    for (const r of [...inBatch, ...naming]) known.set(r.id, r)
+    const missing = payments.filter(p => !known.has(p))
+    if (missing.length > 0) {
+      const { data: own, error: ownErr } = await supabase.from('transactions').select(PAYMENT_ROW)
+        .in('id', missing).is('deleted_at', null)
+      if (ownErr) return null
+      for (const r of (own || []) as any[]) known.set(r.id, r)
+    }
+
+    // Ruling P2, asked as the database asks it.
+    const rowsOf = (p: string) => Array.from(known.values()).filter(r => r.id === p || r.credit_payment_id === p)
+    const companies = Array.from(new Set(Array.from(known.values()).map(r => r.company_id).filter(Boolean)))
+    const { data: lines, error: linesErr } = companies.length === 0
+      ? { data: [], error: null }
+      : await supabase.from('credits').select('name, company_id').eq('kind', 'revolving').in('company_id', companies)
+    if (linesErr) return null
+
+    const linked = payments.filter(p => {
+      const rows = rowsOf(p)
+      return rows.length > 0 && !creditPaymentInstalmentUnknown(p, rows, (lines || []) as any[])
+    }).sort()
+    let outsideLegs = 0
+    let outsideOther = 0
+    let outsideOnLines = 0
+    for (const p of linked) {
+      for (const r of rowsOf(p)) {
+        if (r.import_batch_id === batchId) continue
+        if (r.pl_impact === true) outsideLegs += 1
+        else outsideOther += 1
+        if (r.statement_line_id) outsideOnLines += 1
+      }
+    }
+    return { payments: linked, outsideLegs, outsideOther, outsideOnLines }
+  } catch {
+    return null
+  }
+}
+
+/**
  * One call, one database transaction: a closed period refuses the whole batch
  * rather than leaving half a statement behind.
+ *
+ * Then each revolving line the delete moved is repriced, in the order the
+ * database named them (`reprice`, 20261209100000), by the same tail a removed
+ * credit payment runs (`creditPaymentRemoval.repriceAndSay`). That is not
+ * atomic with the delete: the delete has happened, and a line that could not
+ * be repriced is said in `repriceNotes`, added to what the database answered,
+ * which `deletionSummary` reads. A database before that migration names no
+ * line, and nothing is repriced; its answer is passed on as it came.
  */
 export async function deleteStatementBatch(supabase: any, batchId: string): Promise<any> {
   const { data, error } = await supabase.rpc('delete_statement_cascade', {
@@ -304,5 +508,9 @@ export async function deleteStatementBatch(supabase: any, batchId: string): Prom
     p_deleted_by: null,
   })
   if (error) throw error
-  return data
+  if (!Array.isArray(data?.reprice)) return data
+  const reprice = data.reprice
+    .map((r: any) => ({ creditId: String(r.credit_id), fromMonth: String(r.from_month) }))
+  const repriceNotes = await repriceAndSay(supabase, reprice, 'statement')
+  return { ...data, repriceNotes }
 }

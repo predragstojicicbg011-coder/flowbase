@@ -193,11 +193,19 @@ export interface DeleteOutcome {
    * database deletes them — see `DeleteStep`.
    */
   movementsDeleted: number
+  /**
+   * The revolving lines whose movements went, each from the month of its
+   * earliest: the cascade's `reprice` (20261209100000), returned on every
+   * path. The schedule is priced in the application, so the caller reprices
+   * them (`creditPaymentRemoval.repriceAndSay`). Empty from a database
+   * before that migration, and on the step-by-step path.
+   */
+  reprice: { creditId: string; fromMonth: string }[]
 }
 
 const nothingDone = (message: string): DeleteOutcome => ({
   ok: false, message, done: [], atomic: false, invoiceLinksRemoved: 0, installmentsUnlinked: 0,
-  movementsDeleted: 0,
+  movementsDeleted: 0, reprice: [],
 })
 
 /**
@@ -235,6 +243,8 @@ export async function deleteTransactionSafely(
       // before it answers without it, and 0 is then the truth: that function
       // deleted no movement because it had never heard of one.
       movementsDeleted: Number(data?.movements_deleted) || 0,
+      reprice: (Array.isArray(data?.reprice) ? data.reprice : [])
+        .map((r: any) => ({ creditId: String(r.credit_id), fromMonth: String(r.from_month) })),
     }
   }
 
@@ -262,7 +272,7 @@ export async function deleteTransactionInSteps(
   const id = opts.transactionId
 
   const read = async () => client.from('transactions')
-    .select('id, company_id, transaction_date').eq('id', id).maybeSingle()
+    .select('id, company_id, transaction_date, type').eq('id', id).maybeSingle()
 
   const { data: row, error: readErr } = await read()
   if (readErr) return nothingDone(reportStepFailure('transaction', readErr.message))
@@ -271,6 +281,14 @@ export async function deleteTransactionInSteps(
       'transaction',
       `transakcija ${id} nije vidljiva — možda je već obrisana`,
     ))
+  }
+  // A credit-payment row is never deleted here (delivery 2). This path runs
+  // only on a database without `delete_transaction_cascade`; it could only
+  // reopen an instalment whole, never take off just this payment's own
+  // amount, and it would leave `credit_installment_id` naming the
+  // instalment from a deleted row. Refused before anything is written.
+  if (row.type === 'credit_payment') {
+    return nothingDone(reportStepFailure('transaction', CREDIT_ROW_NEEDS_CASCADE))
   }
 
   // The courtesy check. Cheap, and it turns the overwhelmingly likely failure
@@ -350,14 +368,21 @@ export async function deleteTransactionInSteps(
 
   return {
     ok: true, message: '', done, atomic: false,
-    invoiceLinksRemoved: 0, installmentsUnlinked: 0, movementsDeleted: 0,
+    invoiceLinksRemoved: 0, installmentsUnlinked: 0, movementsDeleted: 0, reprice: [],
   }
 }
+
+/** Why the step-by-step delete refuses a credit-payment row. */
+export const CREDIT_ROW_NEEDS_CASCADE = 'ovo je red otplate kredita, a baza još nema funkciju koja ga briše '
+  + 'zajedno sa onim što je upisao na kreditu'
 
 // ── What the owner is asked before one transaction goes ────────────────────
 
 /**
- * The question asked before a single transaction is deleted.
+ * The question asked before a single transaction is deleted -- a row of NO
+ * linked credit payment. A row of a linked one is removed with its whole
+ * payment and asked `linkedPaymentConfirmText` instead (delivery 2); what
+ * follows is true of a payment posted before its rows were linked to it.
  *
  * A credit payment posted from a bank statement or a bulk import is a bank
  * line (`pl_impact` false) and, beside it, a principal and an interest leg per
@@ -434,9 +459,13 @@ export function toLineMovements(data: any[] | null | undefined): LineMovement[] 
   }))
 }
 
-/** Plan otplate kamate is the one thing a delete cannot put back. */
-const REDO_SCHEDULE = 'Plan otplate kamate to još ne zna — posle brisanja otvorite liniju na stranici '
-  + 'Krediti i pritisnite „Napravi plan otplate“.'
+/**
+ * What follows a deleted movement: the cascade names the line and Glavna
+ * knjiga reprices it (20261209100000, `creditPaymentRemoval.repriceAndSay`).
+ * Said before the delete; what could not be repriced is said after it.
+ */
+export const ROW_SCHEDULE_REPRICED = 'Plan otplate kamate linije ponovo se obračunava od meseca tog kretanja. '
+  + 'Ako to ne uspe, biće vam rečeno posle brisanja.'
 
 /** The movement(s) of one row could not be read. */
 export const ROW_MOVEMENTS_UNKNOWN = 'Nije bilo moguće proveriti da li je ova stavka upisala povlačenje '
@@ -474,7 +503,7 @@ export function rowMovementText(movements: LineMovement[] | null | undefined, is
     : `Ova stavka je upisala povlačenje od ${lineAmount(m.amount, m.currency)} sa linije „${m.name}“. `
       + `Brisanje uklanja i to kretanje, pa dug linije pada za ${lineAmount(m.amount, m.currency)} — `
       + 'linija više ne duguje taj iznos.')
-  return [...said, REDO_SCHEDULE]
+  return [...said, ROW_SCHEDULE_REPRICED]
 }
 
 /**
@@ -500,12 +529,75 @@ async function rowMovements(
   }
 }
 
-/** What the owner is told after a delete that removed movements. */
-export function deletedMovementsNotice(movementsDeleted: number): string | null {
-  if (!(movementsDeleted > 0)) return null
-  return 'Transakcija je obrisana. Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: '
-    + `${movementsDeleted}. Dug tih linija vraćen je na iznos pre te stavke, ali njihov plan otplate `
-    + 'kamate to još ne zna — otvorite svaku na stranici Krediti i pritisnite „Napravi plan otplate“.'
+/**
+ * What the owner is told after a delete that removed movements.
+ *
+ * `reprice` is what the cascade named to reprice (20261209100000) and
+ * `repriceNotes` what `repriceAndSay` said of it: one sentence per line
+ * that could not be repriced, or was repriced only in part. A cascade that
+ * named no line (a database before that migration) repriced nothing, and the
+ * owner is sent to do it.
+ */
+export function deletedMovementsNotice(
+  movementsDeleted: number,
+  reprice: { creditId: string; fromMonth: string }[] = [],
+  repriceNotes: string[] = [],
+): string | null {
+  if (!(movementsDeleted > 0)) return repriceNotes.length > 0 ? repriceNotes.join('\n\n') : null
+  const head = 'Transakcija je obrisana. Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: '
+    + `${movementsDeleted}. Dug tih linija vraćen je na iznos pre te stavke`
+  if (reprice.length === 0) {
+    return `${head}, ali njihov plan otplate kamate to još ne zna — otvorite svaku na stranici Krediti i `
+      + 'pritisnite „Napravi plan otplate“.'
+  }
+  if (repriceNotes.length === 0) return `${head}, a plan otplate kamate ponovo je obračunat od meseca tog kretanja.`
+  return [`${head}.`, ...repriceNotes].join('\n\n')
+}
+
+// ── A row of a linked credit payment ───────────────────────────────────────
+
+/**
+ * What the question names about a linked credit payment, read by Glavna
+ * knjiga (`creditPaymentRemoval.summarizeForDelete`) and handed in: whether
+ * it has a bank line, its rows other than the bank line, the distinct
+ * instalments its legs name, and the credits' names (none when they could
+ * not be read).
+ */
+export interface LinkedPaymentFacts {
+  bankLine: boolean
+  rows: number
+  instalments: number
+  credits: string[]
+  /** It recorded a repayment on a revolving line, which pays no instalment. */
+  revolvingRepayment?: boolean
+}
+
+/**
+ * The question before a row of a LINKED credit payment is deleted. Deleting
+ * any of its rows removes the whole payment (`remove_credit_payment`): its
+ * bank line, its principal and interest rows, its own amount off each
+ * instalment it paid. An instalment's hand corrections stay, because only
+ * this payment's own amount is taken off. A payment typed without a bank
+ * line has no bank-line clause; one that paid no instalment (a revolving
+ * repayment) has no instalment clause.
+ */
+export function linkedPaymentConfirmText(f: LinkedPaymentFacts): string {
+  const named = f.credits.length > 0 ? f.credits.join(', ') : null
+  // A revolving repayment that paid no instalment posted principal only.
+  const principalOnly = f.revolvingRepayment === true && f.instalments === 0
+  const rows = principalOnly
+    ? (f.rows === 1 ? 'njen red glavnice' : `njeni redovi glavnice (${f.rows})`)
+    : (f.rows === 1 ? 'njen red glavnice ili kamate' : `njeni redovi glavnice i kamate (${f.rows})`)
+  let text = `Obrisati ovu otplatu kredita? Time se zajedno uklanjaju ${f.bankLine ? `njena stavka izvoda i ${rows}` : rows}`
+  text += f.instalments > 0
+    ? `, a iznos ove otplate skida se sa ${countOf(f.instalments, 'rate', 'rate', 'rata')} `
+      + `${named ? `kredita ${named}` : 'njenog kredita'}. Ručne ispravke na tim ratama ostaju.`
+    : '.'
+  if (f.revolvingRepayment) {
+    text += ` Uklanja se i povraćaj koji je upisala ${named ? `na liniji ${named}` : 'na svojoj liniji'}, `
+      + 'pa linija ponovo duguje taj iznos, a plan otplate kamate linije ponovo se obračunava.'
+  }
+  return text
 }
 
 /**
@@ -520,7 +612,11 @@ export function deletedMovementsNotice(movementsDeleted: number): string | null 
 export async function confirmDeleteText(
   client: SupabaseLike,
   row: { id: string; type?: string | null; pl_impact?: boolean | null },
+  linked?: LinkedPaymentFacts | null,
 ): Promise<string> {
+  // A row of a linked credit payment: the whole payment goes, and nothing is
+  // read here -- Glavna knjiga read it already (delivery 2).
+  if (linked) return linkedPaymentConfirmText(linked)
   const movements = await rowMovements(client, row)
   if (!(row.type === 'credit_payment' && row.pl_impact !== true)) return deleteConfirmText(row, 0, null, movements)
   let settled: number | null

@@ -5,7 +5,7 @@ import {
   editedAmounts, amountText, correctLine, isoDate,
 } from '../services/statementLineEdit'
 import {
-  gatherDeletion, deletionWarning, deletionSummary, deleteStatementBatch,
+  gatherDeletion, deletionWarning, deletionSummary, deleteStatementBatch, movedLinesAfterTakeBack,
 } from '../services/statementDelete'
 import { matchesAmount } from '../services/amountSearch'
 import { useCompanies } from '../contexts/CompaniesContext'
@@ -2039,10 +2039,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
      * cover, so no line is left in a batch no statement record names. What
      * could not be taken back, in the database's words.
      */
+    /** What the statement delete answered when it took this post back: which lines it repriced. */
+    let takenBack: any = null
     const giveUp = async (): Promise<string[]> => {
       const problems: string[] = []
       if (bookingsWritten > 0) {
-        try { await deleteStatementBatch(supabase, importBatchId) }
+        try { takenBack = await deleteStatementBatch(supabase, importBatchId) }
         catch (err: any) { problems.push(withStop(err?.message || String(err))) }
       }
       if (target.account) {
@@ -2814,10 +2816,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       //
       // A movement this post recorded goes with its bank line: the statement
       // delete removes it and the trigger puts the line's principal back. Its
-      // interest schedule does NOT go back — it is priced in the application,
-      // not in the database — so the owner is told where to make it again.
-      // Only when everything was taken back: otherwise the movement is still
-      // there and the schedule agrees with it.
+      // interest schedule is priced in the application, not in the database:
+      // since 20261209100000 the delete names the line and
+      // `deleteStatementBatch` reprices it, and the owner is told that, or
+      // what could not be repriced (`movedLinesAfterTakeBack`); before it, he
+      // is told where to make it again. Only when everything was taken back:
+      // otherwise the movement is still there and the schedule agrees with it.
       //
       // When the taking back is refused, the rows whose bank line is in and
       // whose credit work is not are named: posting the file again would
@@ -2825,11 +2829,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       // credit would never be written (Mintflow a21da84). The record written
       // for the batch then says to delete it with „Obriši izvod“ first.
       await failAndRecord(problems => stopped(err?.message || String(err), problems)
-        + (linesMoved.length > 0 && problems.length === 0
-          ? ` Kretanje na ${Array.from(new Set(linesMoved)).map(n => `liniji ${n}`).join(', ')} uklonjeno je sa ostatkom izvoda, `
-            + 'ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, '
-            + 'dugmetom „Napravi plan otplate“.'
-          : '')
+        + (linesMoved.length > 0 && problems.length === 0 ? movedLinesAfterTakeBack(linesMoved, takenBack) : '')
         + (halfPosted.size > 0 && problems.length > 0
           ? ` ${Array.from(halfPosted.values()).join('; ')}: ${halfPosted.size === 1
             ? 'stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije — ponovni uvoz istog fajla '

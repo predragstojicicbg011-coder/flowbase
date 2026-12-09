@@ -1,5 +1,6 @@
 import {
-  deleteConfirmText, confirmDeleteText, deletedMovementsNotice, ROW_MOVEMENTS_UNKNOWN, type SupabaseLike,
+  deleteConfirmText, confirmDeleteText, deletedMovementsNotice, ROW_MOVEMENTS_UNKNOWN, ROW_SCHEDULE_REPRICED,
+  linkedPaymentConfirmText, type SupabaseLike,
 } from './writeOrder'
 
 // ── The question before one transaction is deleted ─────────────────────────
@@ -176,7 +177,8 @@ describe('the question names the revolving line a delete moves', () => {
     expect(t).toContain(`Ova stavka je upisala povraćaj glavnice od 1.500.000,00 RSD na liniji „${LINE_NAME}“.`)
     expect(t).toContain('dug linije raste za 1.500.000,00 RSD — linija ponovo duguje taj iznos.')
     expect(t).toContain('Red glavnice koji je proknjižen uz povraćaj ostaje u P&L-u')
-    expect(t).toContain('„Napravi plan otplate“')
+    expect(t).toContain(ROW_SCHEDULE_REPRICED)
+    expect(t).not.toContain('Napravi plan otplate')
   })
 
   it('a principal leg that carries a repayment typed in fresh: the line owes it again, and nothing else stays', async () => {
@@ -190,7 +192,8 @@ describe('the question names the revolving line a delete moves', () => {
       + 'i povraćaj je upisan uz nju. Brisanje uklanja i to kretanje, pa dug linije raste za 1.500.000,00 RSD '
       + '— linija ponovo duguje taj iznos.')
     expect(t).not.toContain('ostaje u P&L-u')
-    expect(t).toContain('„Napravi plan otplate“')
+    expect(t).toContain(ROW_SCHEDULE_REPRICED)
+    expect(t).not.toContain('Napravi plan otplate')
   })
 
   it('a drawdown on its revenue row: the line no longer owes it', async () => {
@@ -224,8 +227,73 @@ describe('the question names the revolving line a delete moves', () => {
 
   it('says the movements a delete removed afterwards, and nothing when there were none', () => {
     expect(deletedMovementsNotice(0)).toBeNull()
+    // A cascade that named no line to reprice (a database before
+    // 20261209100000) repriced nothing: the owner is sent to do it.
     const n = deletedMovementsNotice(1) as string
     expect(n).toContain('Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: 1.')
+    expect(n).toContain('ali njihov plan otplate kamate to još ne zna')
     expect(n).toContain('„Napravi plan otplate“')
+  })
+
+  it('says the line was repriced when every line it named was, and what was not when one was not', () => {
+    const lines = [{ creditId: 'cr-r', fromMonth: '2027-03' }]
+    expect(deletedMovementsNotice(1, lines)).toBe('Transakcija je obrisana. Uklonjeno povlačenja i povraćaja '
+      + 'glavnice sa revolving linija: 1. Dug tih linija vraćen je na iznos pre te stavke, a plan otplate kamate '
+      + 'ponovo je obračunat od meseca tog kretanja.')
+    expect(deletedMovementsNotice(1, lines, ['Linija Primer: zadržano.'])).toBe('Transakcija je obrisana. '
+      + 'Uklonjeno povlačenja i povraćaja glavnice sa revolving linija: 1. Dug tih linija vraćen je na iznos pre '
+      + 'te stavke.\n\nLinija Primer: zadržano.')
+    // Never "Napravi plan otplate" on its own word when the reprice ran.
+    expect(deletedMovementsNotice(1, lines)).not.toContain('Napravi plan otplate')
+  })
+})
+
+// ─── The question before a linked credit payment goes ───────────────────────
+//
+// Delivery 2: a row of a linked credit payment is removed with its whole
+// payment (`remove_credit_payment`). The question says so before anything is
+// written, with the rows, the instalments and the credit named.
+
+describe('the question before a linked credit payment goes', () => {
+  const facts = { bankLine: true, rows: 2, instalments: 1, credits: ['Kredit Primer'], revolvingRepayment: false }
+  const ASKED = 'Obrisati ovu otplatu kredita? Time se zajedno uklanjaju njena stavka izvoda i njeni redovi '
+    + 'glavnice i kamate (2), a iznos ove otplate skida se sa 1 rate kredita Kredit Primer. Ručne ispravke na '
+    + 'tim ratama ostaju.'
+
+  it('the confirm names the rows and the instalments before anything is written', async () => {
+    expect(linkedPaymentConfirmText(facts)).toBe(ASKED)
+    // Through the page's question too, which then reads nothing itself.
+    const client = { from: () => { throw new Error('the linked question reads nothing') } } as any
+    expect(await confirmDeleteText(client, { id: 'bank-1', type: 'credit_payment', pl_impact: false }, facts))
+      .toBe(ASKED)
+  })
+
+  it('drops the bank-line clause for a payment typed without one', () => {
+    expect(linkedPaymentConfirmText({ ...facts, bankLine: false, rows: 3, instalments: 2 }))
+      .toBe('Obrisati ovu otplatu kredita? Time se zajedno uklanjaju njeni redovi glavnice i kamate (3), a iznos '
+        + 'ove otplate skida se sa 2 rate kredita Kredit Primer. Ručne ispravke na tim ratama ostaju.')
+  })
+
+  it('says one row as one row, and five instalments in the plural', () => {
+    expect(linkedPaymentConfirmText({ ...facts, rows: 1 }))
+      .toContain('uklanjaju njena stavka izvoda i njen red glavnice ili kamate, a iznos')
+    expect(linkedPaymentConfirmText({ ...facts, rows: 10, instalments: 5 })).toContain('skida se sa 5 rata kredita')
+  })
+
+  it('joins the names of several credits', () => {
+    expect(linkedPaymentConfirmText({ ...facts, credits: ['Kredit Primer', 'Kredit Drugi'] }))
+      .toContain('sa 1 rate kredita Kredit Primer, Kredit Drugi.')
+  })
+
+  it('says a credit whose name could not be read as its credit', () => {
+    expect(linkedPaymentConfirmText({ ...facts, credits: [] })).toContain('sa 1 rate njenog kredita.')
+  })
+
+  it('names the repayment of a revolving line, which pays no instalment and posts principal only', () => {
+    expect(linkedPaymentConfirmText({
+      bankLine: true, rows: 1, instalments: 0, credits: ['Linija Primer'], revolvingRepayment: true,
+    })).toBe('Obrisati ovu otplatu kredita? Time se zajedno uklanjaju njena stavka izvoda i njen red glavnice. '
+      + 'Uklanja se i povraćaj koji je upisala na liniji Linija Primer, pa linija ponovo duguje taj iznos, a plan '
+      + 'otplate kamate linije ponovo se obračunava.')
   })
 })

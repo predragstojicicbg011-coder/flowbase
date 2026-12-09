@@ -35,6 +35,9 @@ import {
   type Tab, type FilterState, type DatePreset, type Predicate,
 } from '../services/ledgerFilters'
 import { deleteTransactionSafely, confirmDeleteText, deletedMovementsNotice } from '../services/writeOrder'
+import {
+  readCreditPayment, summarizeForDelete, removeCreditPayment, repriceAndSay,
+} from '../services/creditPaymentRemoval'
 import { countOf, plural } from '../utils/plural'
 
 // Which table each tab reads, and with which embeds. The filter itself is not
@@ -357,19 +360,50 @@ export default function Transactions() {
   // sa tacnom porukom za svaki korak koji moze da padne.
   const deleteTransaction = async (t: { id: string; type?: string | null; pl_impact?: boolean | null }) => {
     const id = t.id
-    // Stavka izvoda kojom je placen kredit ponovo otvara ratu, a njeni redovi
-    // glavnice i kamate ostaju u P&L-u; pitanje to kaze (`deleteConfirmText`).
+    const done = () => {
+      // Signal other pages to refetch
+      invalidate('credits')
+      invalidate('transactions')
+      invalidate('invoices')
+      refresh(); setShowMenu(null)
+    }
+    // Red POVEZANE otplate kredita -- njena stavka izvoda ili bilo koji njen
+    // red glavnice i kamate -- odlazi sa celom otplatom, kroz
+    // `removeCreditPayment`, nikad kroz brisanje jednog reda: izgubljen
+    // odgovor kaze se kao nepoznat, a pomerena revolving linija ponovo se
+    // obracunava (Mintflow delivery 2). Cita se pre nego sto se ista pita ili
+    // upise. Red otplate kredita koji ne moze da se procita kaze se i nista se
+    // ne desava; svaki drugi red ciji citanje ne uspe brise se kao i ranije.
+    const payment = await readCreditPayment(supabase, id)
+    if (payment.ok && payment.linked) {
+      const facts = await summarizeForDelete(supabase, payment)
+      if (!window.confirm(await confirmDeleteText(supabase, t, facts))) return
+      const removed = await removeCreditPayment(supabase, id)
+      if (!removed.ok) {
+        // Ne zna se da li je upisano: lista se cita ponovo, pa je na ekranu
+        // ono sto baza drzi, a recenica to kaze.
+        if (removed.notKnown) done()
+        window.alert(removed.message)
+        return
+      }
+      done()
+      if (removed.repriceNotes.length > 0) window.alert(removed.repriceNotes.join('\n\n'))
+      return
+    }
+    if (!payment.ok && t.type === 'credit_payment') { window.alert(payment.message); return }
+
+    // Stavka izvoda NEPOVEZANE otplate (proknjizene pre veza) ponovo otvara
+    // ratu, a njeni redovi glavnice i kamate ostaju u P&L-u; pitanje to kaze
+    // (`deleteConfirmText`).
     if (!window.confirm(await confirmDeleteText(supabase, t))) return
     const outcome = await deleteTransactionSafely(supabase, { transactionId: id, deletedBy: user?.id ?? null })
     if (!outcome.ok) { window.alert(outcome.message); return }
-    // Signal other pages to refetch
-    invalidate('credits')
-    invalidate('transactions')
-    invalidate('invoices')
-    refresh(); setShowMenu(null)
-    // Kretanje na revolving liniji je obrisano sa stavkom i pomerilo je dug
-    // linije; plan otplate kamate to ne zna, pa se kaze (Mintflow 3122e03).
-    const moved = deletedMovementsNotice(outcome.movementsDeleted)
+    // Kaskada imenuje revolving linije cije je kretanje obrisala
+    // (20261209100000); ovde se ponovo obracunavaju, kao posle uklanjanja
+    // otplate, a sta nije moglo kaze se istim recima.
+    const notes = outcome.reprice.length > 0 ? await repriceAndSay(supabase, outcome.reprice, 'row') : []
+    done()
+    const moved = deletedMovementsNotice(outcome.movementsDeleted, outcome.reprice, notes)
     if (moved) window.alert(moved)
   }
 
