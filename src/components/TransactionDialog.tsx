@@ -2848,7 +2848,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                 </div>
                 {lockAccount && (
                   <div data-testid="account-locked" style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
-                    Stavka pripada izvodu: firma i banka{lockAccount.currency ? ', kao i valuta računa,' : ''} ovde se ne menjaju.
+                    Stavka pripada izvodu: firma, banka i broj izvoda{lockAccount.currency ? ', kao i valuta računa,' : ''} ovde se ne menjaju.
                   </div>
                 )}
                 <div style={s.row2}>
@@ -2873,7 +2873,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   </div>
                   <div style={s.field}>
                     <label style={s.lbl}>Broj izvoda</label>
-                    <input style={s.input} value={statement} onChange={e => setStatement(e.target.value)} placeholder="npr. 2026-001" />
+                    {/* A row of a statement carries that statement's number: it is
+                        changed on the statement, for all its rows at once. */}
+                    <input style={s.input} value={statement} onChange={e => setStatement(e.target.value)} placeholder="npr. 2026-001"
+                      disabled={!!lockAccount} />
                   </div>
                 </div>
               </div>

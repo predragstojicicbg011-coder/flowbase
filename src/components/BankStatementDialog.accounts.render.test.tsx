@@ -887,6 +887,17 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
     expect(lineWrites()[0].payload).toEqual({ statement_date: '2026-11-05' })
   })
 
+  it('a row changed elsewhere after the statement was opened: a note-only confirm writes no line (final review, Minor 1)', async () => {
+    await reopen()
+    // Transakcije changes the figure after the grid was read; the dialog
+    // opens on the row as it is now.
+    mockState.tables.transactions = mockState.tables.transactions.map((t: any) => (t.id === 'tx-1' ? { ...t, amount: 1600, amount_rsd: 1600 } : t))
+    await dialogSaves('tx-1', { note: 'Placanje robe, ispravljeno' })
+    await waitFor(() => expect(warning()).not.toBe(''))
+    expect(lineWrites()).toEqual([])
+    expect(warning()).toBe('Stavka je sačuvana. Iznos reda izvoda (-1.500,00 RSD) se razlikuje od iznosa stavke (-1.600,00 RSD) i nije menjan.')
+  })
+
   it('a classification-only confirm with the line unreadable does not ask for another confirm (round 4)', async () => {
     await reopen()
     const g = globalThis as any

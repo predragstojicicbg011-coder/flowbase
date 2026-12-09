@@ -86,6 +86,12 @@ export const PRE_BOOKS_PICK_TEXT = {
    */
   linkFailedTakenBack: (c: Pick<PreBooksCandidate, 'documentNumber'>, booksStart: string, reason: string) =>
     `Faktura ${numberOf(c)} iz perioda pre ${srDate(booksStart)} je dodata u početno stanje kao otvorena faktura, ali plaćanje nije povezano sa njom: ${closed(reason)} Faktura ostaje u početnom stanju i ne dodaje se ponovo; kada se izvod ponovo proknjiži, plaćanje povežite sa njom kao sa svakom otvorenom fakturom.`,
+  /**
+   * The opened statement's Save, when a payment added to it is booked and
+   * its link refused: the payment stays booked, and the next Save links it.
+   */
+  linkOwed: (c: Pick<PreBooksCandidate, 'documentNumber'>, booksStart: string, reason: string) =>
+    `Faktura ${numberOf(c)} iz perioda pre ${srDate(booksStart)} je dodata u početno stanje kao otvorena faktura, a plaćanje je proknjiženo, ali nije povezano sa njom: ${closed(reason)} Ponovo sačuvajte izvod i plaćanje će biti povezano; ni faktura ni plaćanje se ne dodaju ponovo.`,
 } as const
 
 /** The numbers of the candidates, each once, for a sentence. */

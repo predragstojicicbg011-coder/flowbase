@@ -433,6 +433,85 @@ describe('a posted statement, reopened', () => {
     // The saved row is not written by this Save.
     expect(mockState.log.filter(l => l.kind === 'update' && l.table === 'transactions')).toEqual([])
   })
+
+  // ── An added row booked, its link refused (final review, Important 1) ──
+  const reopenAndAddPayment = async () => {
+    const BATCH = 'batch-reopened'
+    mockState.tables.invoices = [{
+      id: 'f1', invoice_number: 'F-1', type: 'expense', amount: 5000, amount_rsd: 5000, amount_eur: 42.66,
+      currency: 'RSD', exchange_rate: 1, eur_rate: 117.2, is_indexed: false, project_id: null, advance_deducted: 0,
+    }]
+    mockState.tables.transactions = [{
+      id: 'tx-1', import_batch_id: BATCH, transaction_date: '2026-11-12', partner_id: 'p1', statement_number: '7',
+      type: 'direct', tx_subtype: 'expense', pl_impact: true, is_advance: false, note: 'KANCELARIJA',
+      currency: 'RSD', amount: 300, amount_rsd: 300, amount_eur: 2.56, exchange_rate: 1, eur_rate: 117.2,
+      status: 'posted', reference_number: null, model: null, account_number: null,
+    }]
+    const log = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1',
+      file_name: 'Izvod #7', import_type: 'manual_statement', note: '', default_currency: 'RSD',
+    }
+    mockState.tables.import_logs = [log]
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={log} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('KANCELARIJA'))
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    fireEvent.change(header(1).querySelector('input[type="date"]')!, { target: { value: '2026-11-12' } })
+    fireEvent.change(cell('Opis', 1), { target: { value: 'PLACANJE' } })
+    fireEvent.change(cell('Isplata', 1), { target: { value: '1200' } })
+    fireEvent.change(cell('Naziv partnera', 1), { target: { value: 'Primer' } })
+    fireEvent.mouseDown(screen.getByText('Primer Dobavljač doo'))
+    fireEvent.click(header(1))
+    fireEvent.click(screen.getByText('Plaćanje fakture'))
+    await screen.findByText(TITLE)
+  }
+  const saveEdit = async () => {
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(warning() || screen.queryByText(/Izvod je sačuvan/)?.textContent || '').not.toBe(''))
+  }
+  const linkInserts = () => mockState.log.filter(l => l.table === 'invoice_transaction_links' && l.kind.startsWith('insert'))
+
+  it('a link refused after the row is booked is owed: Save again writes only the link, and the invoice’s status', async () => {
+    await reopenAndAddPayment()
+    fireEvent.click(screen.getByText('F-1'))
+    mockState.linkError = { message: 'veza nije upisana' }
+    await saveEdit()
+    expect(warning()).toBe('Greška: Stavka 2026-11-12 je proknjižena, ali nije povezana sa fakturom: veza nije upisana. '
+      + 'Ponovo sačuvajte izvod i stavka će biti povezana; neće biti proknjižena dva puta.')
+    expect(inserts('transactions')).toHaveLength(1)
+    expect(inserts('invoice_transaction_links')).toEqual([])
+
+    mockState.linkError = null
+    await saveEdit()
+    expect(warning()).toBe('')
+    expect(screen.getByText('Izvod je sačuvan — povezano sa fakturom: 1.')).toBeInTheDocument()
+    const tx = inserts('transactions')
+    expect(tx).toHaveLength(1)
+    expect(inserts('invoice_transaction_links')).toEqual([
+      expect.objectContaining({ invoice_id: 'f1', transaction_id: tx[0].id, allocated_amount: 1200 }),
+    ])
+    expect(linkInserts()).toHaveLength(2)
+    expect(mockState.log.filter(l => l.kind === 'update' && l.table === 'invoices' && (l as any).filters?.some((f: any) => f[1] === 'f1')).length)
+      .toBeGreaterThan(0)
+  })
+
+  it('a pre-books link refused after the row is booked is owed too: neither the invoice nor the payment is added again', async () => {
+    await reopenAndAddPayment()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    mockState.linkError = { message: 'veza nije upisana' }
+    await saveEdit()
+    expect(warning()).toBe('Greška: Stavka 2026-11-12: Faktura UF-77/2026 iz perioda pre 01.11.2026 je dodata u početno stanje kao otvorena faktura, '
+      + 'a plaćanje je proknjiženo, ali nije povezano sa njom: veza nije upisana. Ponovo sačuvajte izvod i plaćanje će biti povezano; ni faktura ni plaćanje se ne dodaju ponovo.')
+
+    mockState.linkError = null
+    await saveEdit()
+    expect(screen.getByText('Izvod je sačuvan — povezano sa fakturom: 1.')).toBeInTheDocument()
+    expect(rpcs('book_pre_books_invoice')).toHaveLength(1)
+    const tx = inserts('transactions')
+    expect(tx).toHaveLength(1)
+    expect(inserts('invoice_transaction_links')).toEqual([
+      expect.objectContaining({ invoice_id: 'pre-inv-1', transaction_id: tx[0].id, allocated_amount: 1200 }),
+    ])
+  })
 })
 
 describe('a posted statement, reopened: a saved row (I4, restored)', () => {

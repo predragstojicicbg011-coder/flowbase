@@ -5,6 +5,7 @@ import { PAYABLE_TYPES } from '../services/documentType'
 import { matchesAmount } from '../services/amountSearch'
 import { brand } from '../config/brand'
 import { useCompanies } from '../contexts/CompaniesContext'
+import { useDataRefresh } from '../contexts/DataRefreshContext'
 import InlineCategoryAdd from './InlineCategoryAdd'
 
 import { importRowHash } from '../utils/importHash'
@@ -124,6 +125,21 @@ const SAVED_PICK_FIELDS = [
   'expense_description', 'revenue_stream', 'project_id', 'cf_type', 'cf_frequency', 'cf_next_month_est',
 ] as const
 
+/**
+ * The invoice link a booked added row still owes: the invoice, and the
+ * payment as the row was booked (its currency, its own figure, its dinars).
+ * The link's amounts are worked out from the invoice when it is written.
+ * `preBooks`: the invoice is one from before books start, booked by this
+ * editor, so a failure is said in those words.
+ */
+interface OwedLink {
+  invoice_id: string
+  currency: string
+  own: number
+  rsd: number
+  preBooks: PreBooksCandidate | null
+}
+
 interface StatementRow {
   id: string
   // Set only when the row is a stored row being edited. Its absence is what
@@ -188,6 +204,20 @@ interface StatementRow {
    * statement is closed.
    */
   line_retry?: { amount: boolean; date: boolean }
+  /**
+   * What a saved row's statement line is measured against on the next
+   * confirm, when an earlier confirm's read-back failed: the row as THAT
+   * dialog opened it. Without it the next confirm would measure against the
+   * row as it opens then -- already changed -- and see nothing to correct.
+   */
+  line_base?: RowSeed
+  /**
+   * A row added here whose booking is written but whose invoice link was not
+   * (refused, or the invoice could not be read): the link it still owes, as
+   * the payment's figures. The grid holds the row as booked, so the next Save
+   * writes only this link, never a second booking, and then drops it.
+   */
+  link_owed?: OwedLink
   /**
    * The costs this one line is made of, where it is more than one.
    *
@@ -301,6 +331,7 @@ function makeRow(defaultCurrency = 'RSD', date = ''): StatementRow {
 
 export default function BankStatementDialog({ onClose, onImported, editLog }: Props) {
   const { companies, defaultCompany, showPicker } = useCompanies()
+  const { invalidate } = useDataRefresh()
   /** Where a credit instalment's two legs post — see services/systemCategories. */
   const systemCategories = useSystemCategories()
   const [company, setCompany] = useState('')
@@ -1008,12 +1039,19 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    * row was corrected in the dialog: a FILE statement's line takes only a new
    * amount, a typed one's the date too).
    */
-  const replaceSavedRow = async (gridId: string, saved: SavedRow) => {
+  const replaceSavedRow = async (gridId: string, saved: SavedRow, opened: { table: RowSource; row: any }) => {
     if (!editing) return
-    // What the row was before the dialog saved it (its line, should the
-    // stored row not name one).
+    // What the grid held of the row (its line, should the stored row not
+    // name one).
     const before = rowsRef.current.find(r => r.id === gridId)?.seed ?? null
     const lineRetry = rowsRef.current.find(r => r.id === gridId)?.line_retry ?? null
+    // What the figure and date are measured against: the row as the dialog
+    // opened it, read fresh then -- not the grid's memory of it, which a
+    // change made elsewhere since the statement was opened would leave
+    // stale. After an earlier confirm whose read-back failed, the row as
+    // THAT dialog opened it (`line_base`), so its change is still seen.
+    const base: RowSeed = rowsRef.current.find(r => r.id === gridId)?.line_base
+      ?? storedRowSeed(opened.table, opened.row, { partnerName: '', linkedInvoiceId: '', isSplit: false })
     // A pre-books invoice chosen for this row in the grid is dropped: the
     // dialog has just saved the row as it saw it, and the statement's Save
     // must not convert and link it from what the grid remembered.
@@ -1089,8 +1127,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       // The row's statement line, brought to the row's figure and (on a typed
       // statement) its date, measured against the line as it is stored and
       // never turning its sign (see `lineCorrection`) -- field by field, and
-      // only the fields THIS save changed (against the row as it was before
-      // the dialog opened) or an earlier save still owes (`line_retry`). A
+      // only the fields THIS save changed (against the row as the dialog
+      // opened it, `base`) or an earlier save still owes (`line_retry`). A
       // field that differs otherwise was left so on purpose or by
       // Transakcije, which never touches lines: it is said, not overwritten
       // -- on a file statement the figure is the bank's printed one. The line
@@ -1100,8 +1138,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const cents = (n: number) => Math.round(n * 100)
       const figureOf = (r: { debit: string; credit: string }) => cents(Math.abs(signedBankAmount(rowLine(r).debit, rowLine(r).credit)))
       const want = {
-        amount: (!!before && figureOf(next) !== figureOf(before)) || !!lineRetry?.amount,
-        date: !editing.fromFile && ((!!before && next.date !== before.date) || !!lineRetry?.date),
+        amount: figureOf(next) !== figureOf(base) || !!lineRetry?.amount,
+        date: !editing.fromFile && (next.date !== base.date || !!lineRetry?.date),
       }
       const owes = want.amount || want.date
       let owed: { amount: boolean; date: boolean } | null = null
@@ -1176,8 +1214,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     } catch (err: any) {
       // Nothing after the read was written: with a statement line, that line
       // and the statement's dates may still say what they said before. The
-      // grid row kept its old figure and date (its pre-dialog seed), so
+      // grid row keeps what this dialog opened on (`line_base`), so
       // confirming it again in the dialog sees the change and corrects them.
+      setRows(prev => prev.map(r => (r.id === gridId ? { ...r, line_base: base } : r)))
       setError(before?.statement_line_id
         ? `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Red izvoda i datumi izvoda možda nisu ispravljeni — otvorite stavku ponovo i potvrdite je pre zatvaranja izvoda.`
         : `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
@@ -2702,6 +2741,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     if (!editing) return
     // The rows added here. Every other row is saved already.
     const editable = rows.filter(r => !r.tx_id && !r.locked)
+    // Rows an earlier try booked and could not link to their invoice: only
+    // the link is written for them now.
+    const owedRows = rows.filter(r => r.tx_id && r.link_owed)
     const incomplete = editable.filter(r => !(r.date && (parseFloat(r.debit) > 0 || parseFloat(r.credit) > 0)))
     if (incomplete.length > 0) {
       setError(`Stavke bez datuma ili iznosa: ${incomplete.length}. Popunite ih ili uklonite.`)
@@ -2775,7 +2817,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         // A read that fails still leaves the rows' months to check.
         if (!lineDatesErr) for (const l of lineDates || []) lineRows.push({ date: String(l.statement_date || '') })
       }
-      const months = monthsTouchedBySave([...editable, ...numbered, ...lineRows, ...savedPickRows], removedRows)
+      const months = monthsTouchedBySave([...editable, ...numbered, ...lineRows, ...savedPickRows, ...owedRows], removedRows)
       const { data: flag } = await supabase.from('feature_flags').select('enabled').eq('name', 'period_lock').single()
       if (flag?.enabled !== false && months.length > 0) {
         const { data: closed } = await supabase.from('closed_periods')
@@ -2843,7 +2885,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     /**
      * A row added in this save, once its booking is written: the grid holds
      * it as a stored row from now on, so a save tried again after a later
-     * failure updates it instead of booking it a second time.
+     * failure leaves it alone instead of booking it a second time. What is
+     * still owed of it is held on the row and written by that save: its
+     * invoice link (`link_owed`, set by `linkOwedError`). Nothing else is
+     * written for an added row after its booking.
      */
     const markBooked = (original: StatementRow, txId: string, source: RowSource, lineId: string | null) => {
       const seed: RowSeed = {
@@ -2860,6 +2905,41 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         statement_line_id: lineId,
       }
       setRows(prev => prev.map(r => r.id === original.id ? { ...r, tx_id: txId, source, seed, subtype_chosen: true } : r))
+    }
+    /**
+     * Link a booked row to its invoice. The amounts are in the INVOICE's
+     * currency, worked out from the invoice as it is now: a EUR payment
+     * against a dinar invoice once recorded 6,074 against a bill of 712,957,
+     * and `linkAmountsFromOwn` fills all three columns from one
+     * invoice-currency figure at the invoice's rates. Settled in the bill's
+     * own currency where the row is in it, so re-saving a statement does not
+     * shave a dinar off what the row already closed (services/settleInvoice.ts).
+     * Throws with the reason, nothing written, when the invoice cannot be
+     * read or the link is refused.
+     */
+    const writeLink = async (txId: string, owed: OwedLink) => {
+      const { data: inv, error: invErr } = await supabase.from('invoices')
+        .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
+        .eq('id', owed.invoice_id).single()
+      if (invErr || !inv) throw new Error(invErr?.message || 'faktura nije pronađena')
+      const edited = settlementFor({
+        invoice: inv, paymentCurrency: owed.currency, paymentOwn: owed.own, paymentRsd: owed.rsd,
+      })
+      const { error: linkErr } = await supabase.from('invoice_transaction_links').insert({
+        invoice_id: owed.invoice_id, transaction_id: txId, ...linkAmountsFromOwn(edited.own, inv),
+      })
+      if (linkErr) throw linkErr
+    }
+    /**
+     * A booked row whose link could not be written: the link is held on the
+     * grid row, so Save tried again writes only it, and the error says so.
+     */
+    const linkOwedError = (row: StatementRow, owed: OwedLink, err: any): Error => {
+      setRows(prev => prev.map(r => (r.id === row.id ? { ...r, link_owed: owed } : r)))
+      const reason = err?.message || String(err)
+      return owed.preBooks
+        ? preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkOwed(owed.preBooks, booksStart as string, reason)}`)
+        : new Error(`Stavka ${row.date} je proknjižena, ali nije povezana sa fakturom: ${withStop(reason)} Ponovo sačuvajte izvod i stavka će biti povezana; neće biti proknjižena dva puta.`)
     }
     /**
      * Lines of removed rows the delete did not reach -- counted from the
@@ -2894,6 +2974,18 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           if (kept) linesKept++
           setRemovedRows(prev => prev.map(r => r.id === removed.id ? { ...r, statement_line_id: null, line_kept: kept || r.line_kept } : r))
         }
+      }
+
+      // ── Links owed by rows an earlier try booked ──────────────────────────
+      for (const row of owedRows) {
+        const owed = row.link_owed as OwedLink
+        try {
+          await writeLink(row.tx_id as string, owed)
+        } catch (err) {
+          throw linkOwedError(row, owed, err)
+        }
+        touchedInvoices.add(owed.invoice_id)
+        setRows(prev => prev.map(r => (r.id === row.id ? { ...r, link_owed: undefined } : r)))
       }
 
       // ── Rows added to the statement here ──────────────────────────────────
@@ -2981,35 +3073,18 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (!txId) throw new Error('Stavka dodata u izvod nije vratila ID — možda nije sačuvana.')
         markBooked(original, txId, 'transactions', lineId)
 
+        // Linked after the booking: a link that cannot be written leaves the
+        // row booked and owing it (see `linkOwedError`).
         if (row.tx_type === 'invoice_payment' && row.linked_invoice_id) {
-          const { data: inv } = await supabase.from('invoices')
-            .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
-            .eq('id', row.linked_invoice_id).single()
-          if (inv) {
-            // The same unit fault as the posting path above: `allocated_amount`
-            // is in the INVOICE's currency, and this once wrote the ROW's. A
-            // EUR payment against a dinar invoice recorded 6,074 against a bill
-            // of 712,957. `linkAmountsFromOwn` fills all three columns from one
-            // invoice-currency figure at the invoice's rates.
-            // Settled in the bill's own currency where the row is in it,
-            // so re-saving a statement does not shave a dinar off what the
-            // row already closed. See services/settleInvoice.ts.
-            const edited = settlementFor({
-              invoice: inv,
-              paymentCurrency: row.currency || defaultCurrency,
-              paymentOwn: amount,
-              paymentRsd: rowBook.amount_rsd,
-            })
-            const { error: linkErr } = await supabase.from('invoice_transaction_links').insert({
-              invoice_id: row.linked_invoice_id, transaction_id: txId,
-              ...linkAmountsFromOwn(edited.own, inv),
-            })
-            if (linkErr) {
-              if (rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(rowPreBooks, booksStart as string, linkErr.message)}`)
-              throw linkErr
-            }
-            touchedInvoices.add(row.linked_invoice_id)
+          const owed: OwedLink = {
+            invoice_id: row.linked_invoice_id, currency: cur, own: amount, rsd: rowBook.amount_rsd, preBooks: rowPreBooks,
           }
+          try {
+            await writeLink(txId, owed)
+          } catch (err) {
+            throw linkOwedError(original, owed, err)
+          }
+          touchedInvoices.add(row.linked_invoice_id)
         }
       }
 
@@ -3110,12 +3185,17 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }).eq('id', editing.logId)
       if (logErr) throw logErr
 
-      setNotice(savedStatementNotice(editable.length, removedRows.length, savedPickRows.length))
+      setNotice(savedStatementNotice(editable.length, removedRows.length, savedPickRows.length + owedRows.length))
       exitEdit()
       if (linesKept > 0) setError(linesKeptText(linesKept))
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
+      // The links this try wrote or took away stand, and a Save tried again
+      // does not reach those rows: their invoices' status follows them now.
+      for (const invoiceId of Array.from(touchedInvoices)) {
+        try { await refreshInvoiceStatus(invoiceId) } catch { /* the status stays as it was; the error below is said */ }
+      }
       // A line this try wrote for an added row whose booking was not written
       // is taken back, so it does not move the balance with no booking. If
       // it cannot be (deleting a line is the administrator's and the
@@ -4644,7 +4724,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         sourceTable={dialogRow.table}
         lockAccount={{ currency: editing?.accountId ? (companyAccounts.find(a => a.id === editing.accountId)?.currency ?? null) : null }}
         onClose={() => setDialogRow(null)}
-        onSaved={saved => { replaceSavedRow(dialogRow.gridId, saved) }} />
+        onSaved={saved => {
+          // A credit payment written or undone moves its credit's
+          // instalments: Krediti reads them again, as after the Transactions
+          // page's dialog.
+          if (saved.creditPayment || dialogRow.row?.type === 'credit_payment') invalidate('credits')
+          replaceSavedRow(dialogRow.gridId, saved, dialogRow)
+        }} />
     )}
     </>
   )

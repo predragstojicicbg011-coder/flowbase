@@ -1,6 +1,7 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import BankStatementDialog from './BankStatementDialog'
+import { DataRefreshProvider, useDataRefresh } from '../contexts/DataRefreshContext'
 
 /**
  * ─── A saved statement row is corrected in the entry dialog ────────────────
@@ -388,6 +389,33 @@ describe('a saved statement row opens in the entry dialog', () => {
     fireEvent.click(screen.getByText('Sačuvaj izmene'))
     await screen.findByText(/^Izvod je sačuvan/)
     expect(softDeleted()).toEqual([])
+  })
+
+  it('a row converted to a credit payment has Krediti read again, as the Transactions page does (final review, Minor 2)', async () => {
+    const Probe = () => <span data-testid="credits-version">{String(useDataRefresh().versions.credits)}</span>
+    render(
+      <DataRefreshProvider>
+        <BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={LOG} />
+        <Probe />
+      </DataRefreshProvider>,
+    )
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Sacuvana stavka'))
+    await screen.findByText(CREDIT_BADGE)
+
+    // A plain correction leaves Krediti alone.
+    clickRowSummary(0)
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-1' }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.queryByTestId('transaction-dialog')).toBeNull())
+    await waitFor(() => expect(wrote('import_logs', 'update')).toHaveLength(1))
+    expect(screen.getByTestId('credits-version').textContent).toBe('0')
+
+    clickRowSummary(0)
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-1', creditPayment: true }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.getByTestId('credits-version').textContent).toBe('1'))
   })
 
   it('a partner that cannot be read back is said, not shown as a blank partner', async () => {

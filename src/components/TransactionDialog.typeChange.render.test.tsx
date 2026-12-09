@@ -1096,13 +1096,14 @@ describe('a pass-through period, and a row opened from a statement', () => {
     expect(wrote('passthrough', 'update')).toEqual([])
   })
 
-  it('opened from the statement editor, the company, bank and account currency are locked', async () => {
+  it('opened from the statement editor, the company, bank, statement number and account currency are locked', async () => {
     const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
     db().rows.transactions = [row]
     render(<TransactionDialog onClose={jest.fn()} transaction={row} lockAccount={{ currency: 'RSD' }} />)
     await screen.findByTestId('account-locked')
     expect(screen.getByTestId('account-locked').textContent)
-      .toBe('Stavka pripada izvodu: firma i banka, kao i valuta računa, ovde se ne menjaju.')
+      .toBe('Stavka pripada izvodu: firma, banka i broj izvoda, kao i valuta računa, ovde se ne menjaju.')
+    expect((screen.getByPlaceholderText('npr. 2026-001') as HTMLInputElement).disabled).toBe(true)
     const selects = Array.from(document.querySelectorAll('select')) as HTMLSelectElement[]
     const bank = selects.find(sel => Array.from(sel.options).some(o => o.text === 'Izaberite banku…'))!
     const currency = selects.find(sel => sel.value === 'RSD')!
@@ -1137,5 +1138,7 @@ describe('a pass-through period, and a row opened from a statement', () => {
     db().rows.transactions = [row]
     await openSaved(row)
     expect(screen.queryByTestId('account-locked')).toBeNull()
+    goTo('Osnovni podaci')
+    expect((screen.getByPlaceholderText('npr. 2026-001') as HTMLInputElement).disabled).toBe(false)
   })
 })
