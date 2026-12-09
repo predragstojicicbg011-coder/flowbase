@@ -8,10 +8,11 @@ import BankStatementDialog from './BankStatementDialog'
 // the bank: every row is written as a line on that account (record_statement)
 // before any booking, and each bank-line booking points at its line. A bank
 // with no account in Settings posts as before. Reopened, the statement keeps
-// its lines in step: a reclassified row leaves its line alone, a new figure,
-// box or date rewrites it, a removed row of a typed statement takes its line,
-// and a row added to it gets a line on the statement's account.
-// Every account, name and figure here is invented.
+// its lines in step: a saved row is corrected in the entry dialog (stubbed
+// here), and when it is saved there a reclassified row leaves its line alone
+// while a new figure, box or date rewrites it; a removed row of a typed
+// statement takes its line, and a row added to it gets a line on the
+// statement's account. Every account, name and figure here is invented.
 
 type Write = { table: string; op: string; payload: any; filters: [string, any][] }
 const mockState = {
@@ -29,7 +30,8 @@ const mockState = {
 jest.mock('../supabase', () => {
   const builder = (table: string): any => {
     const st: any = { op: 'select', payload: null, filters: [] as [string, any][], single: false }
-    const matches = (r: any) => st.filters.every(([c, v]: [string, any]) => r[c] === v)
+    // An `.in` filter is stored with a third element, and matches any of its values.
+    const matches = (r: any) => st.filters.every(([c, v, k]: [string, any, string?]) => (k === 'in' ? v.includes(r[c]) : r[c] === v))
     const settle = () => {
       const all = mockState.tables[table] || []
       if (st.op === 'insert') {
@@ -42,7 +44,8 @@ jest.mock('../supabase', () => {
       }
       if (st.op === 'update') {
         mockState.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
-        return { data: null, error: null }
+        mockState.tables[table] = all.map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
+        return { data: mockState.tables[table].filter(matches), error: null }
       }
       if (st.op === 'delete') {
         mockState.writes.push({ table, op: 'delete', payload: null, filters: st.filters })
@@ -54,7 +57,8 @@ jest.mock('../supabase', () => {
       return { data: rows, count: rows.length, error: null }
     }
     const b: any = {}
-    for (const m of ['select', 'neq', 'in', 'is', 'gt', 'gte', 'lt', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
+    b.in = (col: string, vals: any[]) => { st.filters.push([col, vals, 'in']); return b }
+    for (const m of ['select', 'neq', 'is', 'gt', 'gte', 'lt', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
     b.eq = (col: string, v: any) => { st.filters.push([col, v]); return b }
     b.insert = (payload: any) => { st.op = 'insert'; st.payload = payload; return b }
     b.update = (payload: any) => { st.op = 'update'; st.payload = payload; return b }
@@ -96,6 +100,29 @@ jest.mock('./SplitEditor', () => () => null)
 jest.mock('./ProjectSelect', () => () => null)
 jest.mock('./CreditInstallmentSelector', () => () => null)
 
+/**
+ * The entry dialog, reduced to what it reports. `stub-save` runs what the
+ * test put in `__dialogSaves` (the dialog's own writes, done to the mocked
+ * tables), reports `__nextSave`, and closes, as the real dialog does.
+ */
+jest.mock('./TransactionDialog', () => {
+  const R = require('react')
+  return {
+    __esModule: true,
+    default: function TransactionDialogStub(p: any) {
+      return R.createElement('div', { 'data-testid': 'transaction-dialog' },
+        R.createElement('button', {
+          onClick: () => {
+            const g = globalThis as any
+            if (g.__dialogSaves) g.__dialogSaves()
+            p.onSaved(g.__nextSave)
+            p.onClose()
+          },
+        }, 'stub-save'))
+    },
+  }
+})
+
 const account = (o: Record<string, any> = {}) => ({
   id: 'a1', company_id: 'co', bank_id: 'b1', bank_name: 'Banka Primer', account_number: '105-0000000000001-11',
   currency: 'RSD', is_primary: true, opening_balance: 0, opening_balance_set: false, ...o,
@@ -131,6 +158,22 @@ const cell = (placeholder: string, index = 0) =>
   screen.getAllByPlaceholderText(placeholder)[index] as HTMLInputElement
 const header = (index = 0) => cell('Opis', index).parentElement as HTMLElement
 const accountSelect = () => screen.getByLabelText(/Račun firme/) as HTMLSelectElement
+
+/**
+ * Open the index-th saved row in the entry dialog (stubbed), let the dialog
+ * save `patch` onto the stored row, and report it saved where it was.
+ */
+const dialogSaves = async (id: string, patch: Record<string, unknown>, index = 0) => {
+  fireEvent.click(header(index))
+  await screen.findByTestId('transaction-dialog')
+  const g = globalThis as any
+  g.__dialogSaves = () => {
+    mockState.tables.transactions = mockState.tables.transactions.map((t: any) => (t.id === id ? { ...t, ...patch } : t))
+  }
+  g.__nextSave = { table: 'transactions', id }
+  fireEvent.click(screen.getByText('stub-save'))
+  await waitFor(() => expect(screen.queryByTestId('transaction-dialog')).toBeNull())
+}
 
 const warning = () => {
   const box = Array.from(document.querySelectorAll('div'))
@@ -351,6 +394,7 @@ describe('a reopened statement keeps its lines', () => {
 
   const reopen = async (log: Record<string, unknown> = {}) => {
     mockState.tables.transactions = [COST, INCOME]
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }, { id: 'l2', import_batch_id: BATCH }]
     const editLog = {
       id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1',
       file_name: 'Izvod #7', import_type: 'manual_statement', note: '', default_currency: 'RSD',
@@ -377,32 +421,35 @@ describe('a reopened statement keeps its lines', () => {
     expect(accountSelect()).toBeDisabled()
   })
 
-  it('reclassifying a row does not touch its line', async () => {
+  it('a row reclassified in the entry dialog does not touch its line', async () => {
     await reopen()
-    fireEvent.click(header(0))
-    fireEvent.click(within(screen.getByText('Podtip').nextElementSibling as HTMLElement).getByText('📥 Prihod'))
-    await save()
-    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
-    expect(writesOf('transactions', 'update').find(w => w.filters.some(([c, v]) => c === 'id' && v === 'tx-1'))!.payload.tx_subtype).toBe('revenue')
+    await dialogSaves('tx-1', { pl_category: 'Reprezentacija' })
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
     expect(lineWrites()).toEqual([])
+    expect(warning()).toBe('')
   })
 
-  it('a new figure rewrites the line', async () => {
+  it('a figure corrected in the entry dialog rewrites the line', async () => {
     await reopen()
-    fireEvent.change(cell('Isplata', 0), { target: { value: '1600' } })
-    await save()
-    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
     expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] }])
-    // Right after the row's own write.
-    const o = order()
-    expect(o.indexOf('update:statement_lines')).toBe(o.indexOf('update:transactions') + 1)
+    expect(cell('Isplata', 0).value).toBe('1600')
+    expect(warning()).toBe('')
   })
 
-  it('a moved date moves the line', async () => {
+  it('a date corrected in the entry dialog moves the line', async () => {
     await reopen()
-    fireEvent.change(header(1).querySelector('input[type="date"]')!, { target: { value: '2026-11-06' } })
-    await save()
+    await dialogSaves('tx-2', { transaction_date: '2026-11-06' }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
     expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-06', amount: 9000 }, filters: [['id', 'l2']] }])
+  })
+
+  it('a line the correction matches nothing on is said', async () => {
+    await reopen()
+    mockState.tables.statement_lines = []
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen).'))
   })
 
   it('a row added to the statement gets its line on the statement\'s account', async () => {
@@ -486,8 +533,8 @@ describe('a reopened statement keeps its lines', () => {
 
   it('a file statement\'s line keeps its own date when only the figure changed', async () => {
     await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
-    fireEvent.change(cell('Isplata', 0), { target: { value: '1600' } })
-    await save()
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
     expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] }])
   })
 
@@ -587,6 +634,7 @@ describe('fix round 1: the editor', () => {
   })
   const reopen = async (log: Record<string, unknown> = {}) => {
     mockState.tables.transactions = [COST]
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }]
     const editLog = {
       id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
       import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,
@@ -628,28 +676,27 @@ describe('fix round 1: the editor', () => {
     refuse = false
     await save()
     expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
-    // One booking per row: the first added row is now updated, not inserted again.
+    // One booking per row: the first added row is saved now, so the Save
+    // neither inserts it again nor rewrites it.
     expect(inserts('transactions').filter(t => t.note === 'Kamata')).toHaveLength(1)
     expect(inserts('transactions').filter(t => t.note === 'Druga')).toHaveLength(2) // the refused try and the one that went in
     const kamataId = mockState.tables.transactions.find((t: any) => t.note === 'Kamata').id
-    expect(writesOf('transactions', 'update').some(w => w.filters.some(([c, v]) => c === 'id' && v === kamataId))).toBe(true)
+    expect(writesOf('transactions', 'update').some(w => w.filters.some(([c, v]) => c === 'id' && v === kamataId))).toBe(false)
     // Its line was written once, by the first try.
     expect(rpcs('record_statement').filter(r => r.p_lines[0].amount === 250)).toHaveLength(1)
   })
 
   it('a file statement\'s line never moves with the booking\'s date', async () => {
     await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
-    fireEvent.change(header(0).querySelector('input[type="date"]')!, { target: { value: '2026-11-07' } })
-    await save()
-    expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
+    await dialogSaves('tx-1', { transaction_date: '2026-11-07' })
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
     expect(lineWrites()).toEqual([])
   })
 
   it('a file statement\'s line takes a new figure and keeps its date when both changed', async () => {
     await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
-    fireEvent.change(header(0).querySelector('input[type="date"]')!, { target: { value: '2026-11-07' } })
-    fireEvent.change(cell('Isplata', 0), { target: { value: '1600' } })
-    await save()
+    await dialogSaves('tx-1', { transaction_date: '2026-11-07', amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
     expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] }])
   })
 

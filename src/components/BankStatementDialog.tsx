@@ -48,10 +48,12 @@ import {
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fmtDate } from './RevolvingCredits'
 import {
-  txToSeed, passthroughToSeed, allowedTypes, statementSpan, statementLabel, statementLines,
-  editedStatementName, editedStatementNote,
+  storedRowSeed, allowedTypes, statementSpan, statementLabel, statementLines,
+  editedStatementName, editedStatementNote, savedStatementNotice, monthsTouchedBySave,
   invoiceStatus, rowAmount, rowLine, lineCorrection, type RowSeed, type RowSource,
 } from '../services/statementEdit'
+import TransactionDialog, { type SavedRow } from './TransactionDialog'
+import { readRowForEdit } from '../services/editRow'
 import { loadCompanyAccounts, type CompanyAccount } from '../services/companyAccounts'
 import {
   accountsOfBank, chooseStatementAccount, preselectAccount, rowCurrencyProblem, STATEMENT_ACCOUNT_TEXT,
@@ -177,15 +179,16 @@ interface StatementRow {
   pl_splits: SplitLine[]
   /**
    * A posted row, reopened for editing, that already has split lines stored.
-   * This dialog does not load or rewrite them, so the row must not gain a
-   * project of its own on top: its projects are on those lines, and a second
-   * one would count the cost twice.
+   * Shown as a mark on the row. A saved row is read-only in this grid and
+   * corrected in the entry dialog, which loads and saves its split lines
+   * with it.
    */
   stored_split: boolean
   /**
    * What a reopened row was loaded with, as the grid held it then; null for a
-   * row typed in now. A split row's figure, side and subtype are compared
-   * against it on save (see handleSaveEdit).
+   * row typed in now. Its statement line is what x removes with it, and what
+   * a figure or date corrected in the entry dialog is compared against (see
+   * `replaceSavedRow`).
    */
   seed: RowSeed | null
   /** The stored receipt was saved as an old project advance (is_advance): only then is that flag offered. */
@@ -422,14 +425,17 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      *  the file's name on save, and is not relabelled as a manual entry. */
     fromFile: boolean
     fileName: string | null
-    lockedCount: number
     /**
      * The company account the statement was posted on
      * (`import_logs.company_account_id`), or null: posted on none, so its
      * edits and added rows move no balance.
      */
     accountId: string | null
-    /** The statement number as the editor showed it when the statement was opened. */
+    /**
+     * The statement number as the editor showed it when the statement was
+     * opened. The Save writes it onto the saved rows only when it has changed
+     * since.
+     */
     statementNumber: string
     /**
      * The bank's statement number a FILE statement's lines carry (its
@@ -437,15 +443,6 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      * of a row added to it; null when no booking carries one.
      */
     fileNumber: string | null
-    /**
-     * The months the editable rows sat in when the statement was opened.
-     *
-     * Needed because the period-lock trigger checks the date a row is moving
-     * FROM as well as the one it is moving to, and once the grid has been
-     * edited the old date is gone. Locked rows are excluded — they are never
-     * written, so a closed month of theirs must not block the rest.
-     */
-    originalMonths: string[]
   }
   const [editing, setEditing] = useState<EditTarget | null>(null)
   const [editDescription, setEditDescription] = useState('')
@@ -459,7 +456,15 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   // statement's row keeps its line, because the bank did move that money.
   // `soft_deleted`: a save that failed afterwards already soft-deleted it, so
   // the next save does not try again (it would be refused as already gone).
-  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; statement_line_id: string | null; soft_deleted?: boolean; line_kept?: boolean }[]>([])
+  // The date is what the closed-period check reads: removing a row writes
+  // into its month.
+  const [removedRows, setRemovedRows] = useState<{ id: string; source: RowSource; date: string; statement_line_id: string | null; soft_deleted?: boolean; line_kept?: boolean }[]>([])
+  /**
+   * The saved row open in the entry dialog: its grid row, the table it was
+   * read from, and the row as read. The dialog saves it on confirm; see
+   * `replaceSavedRow`.
+   */
+  const [dialogRow, setDialogRow] = useState<{ gridId: string; table: RowSource; row: any } | null>(null)
 
   const applyQuickFillRow = (rowId: string, scriptId: string) => {
     const script = quickFillScripts.find(sc => sc.id === scriptId)
@@ -879,7 +884,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const txId = row.tx_id
       const src = row.source || 'transactions'
       const lineId = row.seed?.statement_line_id ?? null
-      setRemovedRows(prev => [...prev, { id: txId, source: src, statement_line_id: lineId }])
+      setRemovedRows(prev => [...prev, { id: txId, source: src, date: row.date, statement_line_id: lineId }])
     }
     setRows(prev => prev.filter(r => r.id !== id))
   }
@@ -909,9 +914,152 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     setEditDescription('')
     setRemovedRows([])
     setExpandedRow(null)
+    setDialogRow(null)
     setRows([makeRow(defaultCurrency), makeRow(defaultCurrency), makeRow(defaultCurrency)])
     setStatementNumber('')
     setError('')
+  }
+
+  const nameOf = (pid: string | null) => partners.find(p => p.id === pid)?.name || ''
+
+  /**
+   * A stored row's seed as a grid row, the seed kept beside it. What it is
+   * was decided when it was posted; typing a new figure into it must not
+   * reclassify it.
+   */
+  const gridRowOf = (seed: RowSeed & { stored_split: boolean; stored_advance?: boolean }, id: string): StatementRow => ({
+    ...makeRow(seed.currency),
+    ...seed,
+    seed,
+    ...resolveLookupIds(seed),
+    subtype_chosen: true,
+    id,
+  })
+
+  /**
+   * Open a saved row — either table, a credit payment too — in the entry
+   * dialog, read fresh from the table it lives in now. A row gone since the
+   * grid was read is said, not opened empty. (Mintflow also masks staff
+   * names here; FlowBase has no such masking.)
+   */
+  const openSavedRow = async (row: StatementRow) => {
+    if (!row.tx_id) return
+    const table: RowSource = row.source || 'transactions'
+    const res = await readRowForEdit(supabase as any, table, row.tx_id)
+    if (!res.ok) { setError(res.message); return }
+    setDialogRow({ gridId: row.id, table, row: res.row })
+  }
+
+  /** The grid as it is now, for work that finishes after an await. */
+  const rowsRef = React.useRef(rows)
+  useEffect(() => { rowsRef.current = rows }, [rows])
+
+  /**
+   * The entry dialog saved a row: replace that one grid row with the row as
+   * it is stored now, read from wherever it lives — a move changes its table
+   * and its id, so the next click opens the new one. Added rows and pending
+   * removals are not touched. The statement's date span follows, because the
+   * row's date may have changed, and so does its statement line when the
+   * figure, side or date was corrected (as this editor's Save did before the
+   * row was corrected in the dialog: a FILE statement's line takes only a new
+   * amount, a typed one's the date too).
+   */
+  const replaceSavedRow = async (gridId: string, saved: SavedRow) => {
+    if (!editing) return
+    // What the row was before the dialog saved it: its line, and the figure
+    // and date the line was written with.
+    const before = rowsRef.current.find(r => r.id === gridId)?.seed ?? null
+    // Where the row lives now, at once and before any read: × and a second
+    // click must name the new table and id, never the soft-deleted old row —
+    // even if the read below fails.
+    //
+    // A credit payment's bank line is LOCKED at once too, for the same
+    // reason: unlocked it would offer ×, and × is a plain soft delete that
+    // leaves its legs and the instalments it settled behind. Such a row is
+    // removed by the Krediti cascade, never here.
+    setRows(prev => prev.map(r => (r.id === gridId
+      ? { ...r, tx_id: saved.id, source: saved.table, ...(saved.creditPayment ? { locked: true } : {}) }
+      : r)))
+    try {
+      const { data: stored, error: readErr } = await supabase.from(saved.table).select('*')
+        .eq('id', saved.id).maybeSingle()
+      if (readErr || !stored) {
+        throw new Error(readErr?.message || `stavka ${saved.id} nije mogla ponovo da se pročita`)
+      }
+      let linkedInvoiceId = ''
+      let isSplit = false
+      if (saved.table === 'transactions') {
+        const [{ data: links, error: linkErr }, { data: splits, error: splitErr }] = await Promise.all([
+          supabase.from('invoice_transaction_links').select('invoice_id').eq('transaction_id', saved.id),
+          supabase.from('pl_splits').select('source_id').eq('source', 'transaction').eq('source_id', saved.id),
+        ])
+        if (linkErr) throw new Error(linkErr.message)
+        if (splitErr) throw new Error(splitErr.message)
+        linkedInvoiceId = links?.[0]?.invoice_id || ''
+        isSplit = (splits || []).length > 0
+        // An invoice the row settled is no longer open, so the picker would
+        // not list it. Add it back or the summary reads blank.
+        if (linkedInvoiceId && !openInvoices.some(i => i.id === linkedInvoiceId)) {
+          // A read that fails is said, not shown as a blank invoice.
+          const { data: linked, error: linkedErr } = await supabase.from('v_invoice_status').select('*').eq('id', linkedInvoiceId)
+          if (linkedErr) throw new Error(linkedErr.message)
+          if (linked && linked.length > 0) {
+            setOpenInvoices(prev => (prev.some(i => i.id === linkedInvoiceId) ? prev : [...prev, ...linked]))
+          }
+        }
+      }
+      // A partner the dialog has just created is not in this editor's list
+      // yet: its name is read by id.
+      const partnerId: string | null = stored.partner_id ?? null
+      let partnerName = nameOf(partnerId)
+      if (partnerId && !partnerName) {
+        const { data: partner, error: partnerErr } = await supabase.from('partners')
+          .select('id, name').eq('id', partnerId).maybeSingle()
+        // Said, not shown as a row with no partner.
+        if (partnerErr) throw new Error(partnerErr.message)
+        partnerName = partner?.name || ''
+      }
+      const next = gridRowOf({
+        ...storedRowSeed(saved.table, stored, { partnerName, linkedInvoiceId, isSplit }),
+        stored_advance: saved.table === 'transactions' && showsLegacyAdvance(stored),
+      }, gridId)
+      // From the grid as it is now, not as it was when the save began.
+      const after = rowsRef.current.map(r => (r.id === gridId ? next : r))
+      setRows(prev => prev.map(r => (r.id === gridId ? next : r)))
+
+      const problems: string[] = []
+      // The row's statement line, when the dialog changed its figure, side or
+      // date. `.select` so a write that matched no line is said.
+      const lineId = before?.statement_line_id ?? null
+      const correction = lineId && before ? lineCorrection(next, before) : null
+      if (lineId && before && correction) {
+        const cents = (n: number) => Math.round(n * 100)
+        const wasAmount = signedBankAmount(rowLine(before).debit, rowLine(before).credit)
+        const patch = editing.fromFile ? { amount: correction.amount } : correction
+        if (!editing.fromFile || cents(correction.amount) !== cents(wasAmount)) {
+          const { data: lines, error: lineErr } = await supabase.from('statement_lines')
+            .update(patch).eq('id', lineId).select('id')
+          if (lineErr || !lines || lines.length === 0) {
+            problems.push(`red izvoda nije ispravljen (${lineErr?.message || 'nijedan red izvoda nije izmenjen'})`)
+          }
+        }
+      }
+
+      // The header's date span, from the rows that are saved. `.select` so a
+      // write that matched no log is an error, not a silent success.
+      const span = statementSpan(after.filter(r => r.tx_id))
+      const { data: logs, error: logErr } = await supabase.from('import_logs')
+        .update({ date_from: span.date_from, date_to: span.date_to })
+        .eq('id', editing.logId).select('id')
+      if (logErr || !logs || logs.length === 0) {
+        problems.push(`datumi izvoda nisu ažurirani (${logErr?.message || 'nijedan unos izvoda nije izmenjen'})`)
+      }
+      if (problems.length > 0) setError(`Stavka je sačuvana, ali ${problems.join('; ')}.`)
+      setHistoryVersion(v => v + 1)
+      onImported()
+    } catch (err: any) {
+      setError(`Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
+    }
   }
 
   /** Reopen a posted statement: load its rows back into the grid. */
@@ -977,27 +1125,17 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         }
       }
 
-      const nameOf = (pid: string | null) => partners.find(p => p.id === pid)?.name || ''
-      const seeds: RowSeed[] = [
-        ...txRows.map(t => ({
-          ...txToSeed(t, nameOf(t.partner_id)),
-          linked_invoice_id: linkByTx[t.id] || '',
-          stored_split: splitTx.has(t.id),
+      const loaded = [
+        ...txRows.map(t => gridRowOf({
+          ...storedRowSeed('transactions', t, {
+            partnerName: nameOf(t.partner_id), linkedInvoiceId: linkByTx[t.id] || '', isSplit: splitTx.has(t.id),
+          }),
           stored_advance: showsLegacyAdvance(t),
-        })),
-        ...ptRows.map(p => passthroughToSeed(p, nameOf(p.partner_id))),
+        }, `row_${++rowCounter}`)),
+        ...ptRows.map(p => gridRowOf(storedRowSeed('passthrough', p, {
+          partnerName: nameOf(p.partner_id), linkedInvoiceId: '', isSplit: false,
+        }), `row_${++rowCounter}`)),
       ]
-
-      const loaded = seeds.map(seed => ({
-        ...makeRow(seed.currency),
-        ...seed,
-        seed,
-        ...resolveLookupIds(seed),
-        // What it is was decided when it was posted; typing a new figure
-        // into it must not reclassify it.
-        subtype_chosen: true,
-        id: `row_${++rowCounter}`,
-      }))
 
       setRows(loaded)
       setRemovedRows([])
@@ -1022,10 +1160,6 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         statementNumber: openedNumber,
         fileNumber: txRows.map(t => t.statement_number).find(n => !!n) ?? null,
         label: log.file_name || 'Ručni unos',
-        lockedCount: loaded.filter(r => r.locked).length,
-        originalMonths: Array.from(new Set(
-          loaded.filter(r => !r.locked && r.date).map(r => r.date.slice(0, 7))
-        )),
       })
       setPartnerSearch({})
     } catch (err: any) {
@@ -1052,7 +1186,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   }, [pendingEdit, company, bank, refsLoaded])
 
   const validRows = rows.filter(r => r.date && (parseFloat(r.debit) > 0 || parseFloat(r.credit) > 0))
-  const editableRows = rows.filter(r => !r.locked)
+  /** The rows added to a statement being edited: what its Save inserts. */
+  const addedRows = rows.filter(r => !r.tx_id && !r.locked)
   const totalDebit = rows.reduce((s, r) => s + (parseFloat(r.debit) || 0), 0)
   const totalCredit = rows.reduce((s, r) => s + (parseFloat(r.credit) || 0), 0)
 
@@ -2427,13 +2562,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   /**
    * Save changes to a statement that was already posted.
    *
-   * Every row it holds is updated in place, so the corrections reach the
-   * transactions this statement produced rather than creating a second set
-   * beside them. Rows dropped from the grid are soft-deleted, rows typed into
-   * it are inserted under the same batch id, and the log entry is rewritten to
-   * match what the statement now holds.
-   *
-   * Credit-payment rows are skipped entirely — see `statementEdit.ts` for why.
+   * A saved row is not written here: it was corrected in the entry dialog and
+   * saved when that was confirmed (see `replaceSavedRow`). This writes the
+   * rest of the work. Rows typed into the grid are inserted under the
+   * statement's batch id, rows marked × are soft-deleted, a changed statement
+   * number is carried onto the saved rows, and the log entry is rewritten to
+   * match what the statement now holds. See `statementEdit.ts`.
    */
   const handleSaveEdit = async () => {
     if (busy.current) return
@@ -2443,7 +2577,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
   const saveEdit = async () => {
     if (!editing) return
-    const editable = rows.filter(r => !r.locked)
+    // The rows added here. Every other row is saved already.
+    const editable = rows.filter(r => !r.tx_id && !r.locked)
     const incomplete = editable.filter(r => !(r.date && (parseFloat(r.debit) > 0 || parseFloat(r.credit) > 0)))
     if (incomplete.length > 0) {
       setError(`Stavke bez datuma ili iznosa: ${incomplete.length}. Popunite ih ili uklonite.`)
@@ -2467,41 +2602,20 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         : null
       if (why) { setError(`${why} Ništa nije promenjeno.`); return }
     }
-    // The type cards already refuse this, but the check is repeated here
-    // because getting it wrong writes a row into the wrong table and leaves
-    // the original behind.
+    // The type cards already refuse this, but the check is repeated here: a
+    // row added to a posted statement may be anything except a credit
+    // payment, which has to be posted so its instalments follow.
     const misplaced = editable.filter(r => !allowedTypes(r).includes(r.tx_type))
     if (misplaced.length > 0) {
-      setError('Proknjižena stavka ne može da se promeni u taj tip transakcije. Uklonite je i unesite novu.')
+      setError('Stavka dodata u proknjižen izvod ne može biti otplata kredita. Proknjižite je kao nov izvod ili je unesite iz Transakcija.')
       return
     }
-    // A split row's lines are neither loaded nor written here, and the P&L
-    // reads those lines, not the row. Its amount, side, subtype, currency or
-    // date changed here would leave the lines saying something else than the
-    // row (a new date re-books the row at that day's rate; the lines keep
-    // theirs; the database checks the balance only when the lines are
-    // written), so the whole save is refused: that change is made in the
-    // transaction, which rewrites the lines. Compared with what was loaded, in
-    // the row's own currency, to the cent. Its note or partner may still change.
-    {
-      const cents = (n: number) => Math.round(n * 100)
-      const changed = (r: StatementRow): boolean => {
-        if (!r.stored_split || !r.seed) return false
-        const now = rowAmount(r)
-        const then = rowAmount(r.seed)
-        return cents(now.amount) !== cents(then.amount)
-          || now.isExpense !== then.isExpense
-          || (r.currency || defaultCurrency) !== (r.seed.currency || defaultCurrency)
-          || r.tx_subtype !== r.seed.tx_subtype
-          || r.date !== r.seed.date
-      }
-      const idx = rows.findIndex(r => !r.locked && changed(r))
-      if (idx >= 0) {
-        setError(`Stavka ${idx + 1} je podeljena na više troškova, pa se njen iznos, valuta i datum ovde ne menjaju. Otvorite tu transakciju iz Glavne knjige i izmenite je tamo.`)
-        return
-      }
-    }
-
+    // The saved rows that carry the statement number, and whether it changed
+    // since the statement was opened. Only then are they written at all.
+    const numberChanged = statementNumber !== editing.statementNumber
+    const numbered = numberChanged
+      ? rows.filter(r => r.tx_id && !r.locked && (r.source || 'transactions') === 'transactions')
+      : []
     setPosting(true); setError(''); setNotice('')
 
     const bookRow = makeBooker()
@@ -2519,16 +2633,16 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // A save is many writes and not one transaction, so anything certain to be
     // refused is checked before the first one. A closed month is the likeliest:
     // the trigger would reject it partway through and leave half the statement
-    // corrected. Both the months rows are moving TO and the months they are
-    // moving FROM count, which is what the trigger itself checks.
+    // written. The months are those of every row this save writes: the rows
+    // added, the rows removed, and the saved rows when the statement number
+    // is carried onto them.
     try {
-      const months = new Set<string>(editing.originalMonths)
-      for (const row of editable) if (row.date) months.add(row.date.slice(0, 7))
+      const months = monthsTouchedBySave([...editable, ...numbered], removedRows)
       const { data: flag } = await supabase.from('feature_flags').select('enabled').eq('name', 'period_lock').single()
-      if (flag?.enabled !== false && months.size > 0) {
+      if (flag?.enabled !== false && months.length > 0) {
         const { data: closed } = await supabase.from('closed_periods')
           .select('period').eq('company_id', company)
-          .in('period', Array.from(months).map(m => `${m}-01`))
+          .in('period', months.map(m => `${m}-01`))
         if (closed && closed.length > 0) {
           const list = closed.map((c: any) => String(c.period).slice(0, 7)).sort().join(', ')
           setError(`Period ${list} je zaključan za ovu firmu — ništa nije promenjeno. Otključajte ga u Podešavanjima i pokušajte ponovo.`)
@@ -2589,27 +2703,6 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       return { statement_line_id: lineId }
     }
     /**
-     * A stored row's line rewritten when its figure, box or date changed --
-     * not when only what the row IS changed (Review Focus 3). A FILE
-     * statement's line stays on the bank's date whatever the booking's date
-     * becomes (a Halcom line carries its cover's date): only its amount is
-     * ever rewritten (controller's ruling). A typed statement's line follows
-     * the row's date.
-     */
-    const correctLine = async (row: StatementRow) => {
-      const lineId = row.seed?.statement_line_id
-      if (!row.tx_id || !lineId) return
-      const correction = lineCorrection(row, row.seed)
-      if (!correction) return
-      let patch: { statement_date?: string; amount: number } = correction
-      if (editing.fromFile) {
-        if (Math.round(correction.amount * 100) === Math.round(bankAmountOf(row.seed!) * 100)) return
-        patch = { amount: correction.amount }
-      }
-      const { error: lineErr } = await supabase.from('statement_lines').update(patch).eq('id', lineId)
-      if (lineErr) throw lineErr
-    }
-    /**
      * A row added in this save, once its booking is written: the grid holds
      * it as a stored row from now on, so a save tried again after a later
      * failure updates it instead of booking it a second time.
@@ -2665,7 +2758,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         }
       }
 
-      // ── Rows the statement still holds ────────────────────────────────────
+      // ── Rows added to the statement here ──────────────────────────────────
       for (const original of editable) {
         const rowPreBooks = preBooksPickOf(original)
         const row = rowPreBooks && preBooksIds[original.id]
@@ -2685,21 +2778,16 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             account_number: row.account_number || null,
             model: row.model || null, reference_number: row.reference_number || null,
           }
-          if (row.tx_id) {
-            const { error: ptErr } = await supabase.from('passthrough').update(payload).eq('id', row.tx_id)
-            if (ptErr) throw ptErr
-            await correctLine(row)
-          } else {
-            // No import_hash: a row typed into an existing statement has no
-            // source file line to be idempotent against.
-            const line = await lineForNewRow(row)
-            const { data: createdPt, error: ptErr } = await supabase.from('passthrough')
-              .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired', ...line }).select('id').single()
-            if (ptErr) throw ptErr
-            const lineId = 'statement_line_id' in line ? line.statement_line_id : null
-            if (lineId) pendingLines.delete(lineId)
-            if (createdPt?.id) markBooked(original, createdPt.id, 'passthrough', lineId)
-          }
+          // No import_hash: a row typed into an existing statement has no
+          // source file line to be idempotent against.
+          const line = await lineForNewRow(row)
+          const { data: createdPt, error: ptErr } = await supabase.from('passthrough')
+            .insert({ ...payload, import_batch_id: editing.batchId, status: 'unpaired', ...line }).select('id').single()
+          if (ptErr) throw ptErr
+          const lineId = 'statement_line_id' in line ? line.statement_line_id : null
+          if (lineId) pendingLines.delete(lineId)
+          if (!createdPt?.id) throw new Error('Stavka dodata u izvod nije vratila ID — možda nije sačuvana.')
+          markBooked(original, createdPt.id, 'passthrough', lineId)
           continue
         }
 
@@ -2709,9 +2797,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         const rowProjectId = isDirectWithPL && row.pl_splits.length === 0 && !row.stored_split
           ? projectIdFromInput(row.project_id) : null
 
-        // A refund — a stored one reopened, a payroll storno, or an uplata
-        // filed as an expense here — is written back with its minus, as
-        // posting writes it. `amount` and `rowBook` stay magnitudes: the
+        // A refund — an uplata filed as an expense here — is written with its
+        // minus, as posting writes it. `amount` and `rowBook` stay magnitudes: the
         // invoice link below settles with them.
         const shape = shapeOf(row)
         const sign = shape.is_advance ? 1 : bookedSign(rowLine(row), row.tx_type, row.tx_subtype)
@@ -2746,29 +2833,15 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           note: row.note || row.description || null, status: 'posted',
         }
 
-        let txId = row.tx_id
-        if (txId) {
-          const { error: txErr } = await supabase.from('transactions').update(payload).eq('id', txId)
-          if (txErr) throw txErr
-          await correctLine(row)
-        } else {
-          const line = await lineForNewRow(row)
-          const { data: created, error: txErr } = await supabase.from('transactions')
-            .insert({ ...payload, import_batch_id: editing.batchId, ...line }).select().single()
-          if (txErr) throw txErr
-          const lineId = 'statement_line_id' in line ? line.statement_line_id : null
-          if (lineId) pendingLines.delete(lineId)
-          txId = created?.id
-          if (txId) markBooked(original, txId, 'transactions', lineId)
-        }
-        if (!txId) continue
-
-        // The link is rebuilt rather than patched: the row may have been
-        // pointed at a different invoice, or stopped being a payment at all.
-        const { data: oldLinks } = await supabase.from('invoice_transaction_links')
-          .select('invoice_id').eq('transaction_id', txId)
-        for (const l of oldLinks || []) touchedInvoices.add(l.invoice_id)
-        await supabase.from('invoice_transaction_links').delete().eq('transaction_id', txId)
+        const line = await lineForNewRow(row)
+        const { data: created, error: txErr } = await supabase.from('transactions')
+          .insert({ ...payload, import_batch_id: editing.batchId, ...line }).select().single()
+        if (txErr) throw txErr
+        const lineId = 'statement_line_id' in line ? line.statement_line_id : null
+        if (lineId) pendingLines.delete(lineId)
+        const txId: string | undefined = created?.id
+        if (!txId) throw new Error('Stavka dodata u izvod nije vratila ID — možda nije sačuvana.')
+        markBooked(original, txId, 'transactions', lineId)
 
         if (row.tx_type === 'invoice_payment' && row.linked_invoice_id) {
           const { data: inv } = await supabase.from('invoices')
@@ -2804,6 +2877,21 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
       for (const invoiceId of Array.from(touchedInvoices)) await refreshInvoiceStatus(invoiceId)
 
+      // ── The statement number, onto the saved rows, only when it changed ───
+      //
+      // Nothing else of a saved row is written here: what the entry dialog
+      // saved stays as it saved it. A pass-through and a credit payment's
+      // bank line are left as they are, as this Save has always left them.
+      if (numbered.length > 0) {
+        const ids = numbered.map(r => r.tx_id as string)
+        const { data: renumbered, error: numErr } = await supabase.from('transactions')
+          .update({ statement_number: statementNumber || null }).in('id', ids).select('id')
+        if (numErr) throw numErr
+        if (!renumbered || renumbered.length !== ids.length) {
+          throw new Error(`Broj izvoda je upisan na ${renumbered?.length ?? 0} od ${ids.length} sačuvanih stavki.`)
+        }
+      }
+
       // A new statement number reaches the statement's lines too, so one
       // statement's lines never carry two numbers (controller's ruling). Not
       // a file statement's: its lines keep the bank's number, the one its
@@ -2826,13 +2914,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }).eq('id', editing.logId)
       if (logErr) throw logErr
 
-      const changed = editable.length
-      const dropped = removedRows.length
-      setNotice(
-        `Izvod je sačuvan — izmenjeno stavki: ${changed}` +
-        (dropped > 0 ? `, uklonjeno: ${dropped}` : '') +
-        (editing.lockedCount > 0 ? `, nedirnutih stavki kredita: ${editing.lockedCount}` : '') + '.'
-      )
+      setNotice(savedStatementNotice(editable.length, removedRows.length))
       exitEdit()
       if (linesKept > 0) setError(linesKeptText(linesKept))
       setHistoryVersion(v => v + 1)
@@ -2927,6 +3009,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   )
 
   return (
+    <>
     <div style={s.overlay}>
       <div style={s.dialog}>
         <div style={s.header}>
@@ -3126,8 +3209,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: '13px', fontWeight: '600', color: DIALOG.blue }}>✎ Izmena: {editing.label}</div>
                     <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '3px' }}>
-                      Izmene se upisuju u transakcije koje je ovaj izvod već proknjižio.
-                      {editing.lockedCount > 0 && ` Zaključane stavke kredita: ${editing.lockedCount} — njih rešite na ekranu Krediti.`}
+                      Sačuvana stavka se ispravlja u dijalogu transakcije i čuva se kada je tamo potvrdite. „Sačuvaj izmene“ upisuje stavke koje ovde dodate i uklanja one označene sa ×.
                     </div>
                     {!editing.accountId && (
                       <div style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>{LEGACY_EDIT}</div>
@@ -3152,7 +3234,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           <div style={s.section}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
               <div style={s.sectionTitle}>
-                {editing ? 'Stavke izvoda — kliknite na red da ga ponovo razvrstate' : 'Transakcije — kliknite na red da ga razvrstate'}
+                {editing ? 'Stavke izvoda — kliknite na sačuvanu stavku da je ispravite' : 'Transakcije — kliknite na red da ga razvrstate'}
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <span style={{ fontSize: '11px', color: DIALOG.dim }}>ispravnih: {validRows.length}</span>
@@ -3162,7 +3244,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
             <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '6px' }}>
               {rows.map((row) => {
-                const isExpanded = expandedRow === row.id
+                // A saved row of the statement being edited — either table, a
+                // credit payment too — opens in the entry dialog, which saves
+                // it on confirm. Its cells here are read-only.
+                const opensDialog = !!editing && !!row.tx_id
+                const isExpanded = expandedRow === row.id && !opensDialog
+                /** A click on a cell of a saved row reaches the row, and opens it. */
+                const keepClick = (e: React.MouseEvent) => { if (!opensDialog) e.stopPropagation() }
                 const hasAmount = parseFloat(row.debit) > 0 || parseFloat(row.credit) > 0
                 const isValid = row.date && hasAmount
                 // Money that came in, filed as an expense: it will be stored
@@ -3174,18 +3262,20 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                 const linkedInvoice = openInvoices.find(i => i.id === row.linked_invoice_id)
                 const rowPartnerAccounts = getPartnerAccounts(row.partner_id)
 
-                // A credit payment is shown so the statement reads complete,
-                // but it settles installments and writes principal and interest
-                // rows of its own that carry no batch id. Editing the row we
-                // can see would leave the rows we cannot see saying otherwise.
+                // A credit payment is shown compact: it settles instalments and
+                // writes principal and interest rows of its own, so it is never
+                // changed in this grid. While a statement is edited it opens
+                // in the entry dialog like any saved row.
                 if (row.locked) {
                   const { amount } = rowAmount(row)
                   return (
-                    <div key={row.id} style={{
+                    <div key={row.id} data-testid="statement-row" style={{
                       border: '1px solid ' + DIALOG.border, borderRadius: '10px',
                       background: DIALOG.panel, padding: '10px 12px',
                       display: 'flex', alignItems: 'center', gap: '12px',
-                    }}>
+                      ...(opensDialog ? { cursor: 'pointer' } : {}),
+                    }}
+                      onClick={opensDialog ? () => { openSavedRow(row) } : undefined}>
                       <span style={{ fontSize: '13px' }}>🏦</span>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontSize: '12px', color: DIALOG.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>
@@ -3195,16 +3285,23 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                           {row.date} · {fmtMoney(amount, row.currency || defaultCurrency)}
                         </div>
                       </div>
-                      <div style={{ fontSize: '10px', padding: '2px 9px', borderRadius: '20px', background: DIALOG.blueFill, color: DIALOG.blue, whiteSpace: 'nowrap' as const }}
-                        title="Otplate kredita zatvaraju rate i knjiže svoje stavke glavnice i kamate. Menjajte ih na ekranu Krediti.">
-                        🔒 Kredit — ne menja se ovde
-                      </div>
+                      {opensDialog ? (
+                        <div style={{ fontSize: '10px', padding: '2px 9px', borderRadius: '20px', background: DIALOG.blueFill, color: DIALOG.blue, whiteSpace: 'nowrap' as const }}
+                          title="Otplate kredita zatvaraju rate i knjiže svoje stavke glavnice i kamate. Kliknite da je otvorite u dijalogu transakcije.">
+                          🏦 Otplata kredita — otvara se u dijalogu transakcije
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '10px', padding: '2px 9px', borderRadius: '20px', background: DIALOG.blueFill, color: DIALOG.blue, whiteSpace: 'nowrap' as const }}
+                          title="Otplate kredita zatvaraju rate i knjiže svoje stavke glavnice i kamate. Menjajte ih na ekranu Krediti.">
+                          🔒 Kredit — ne menja se ovde
+                        </div>
+                      )}
                     </div>
                   )
                 }
 
                 return (
-                  <div key={row.id} style={{
+                  <div key={row.id} data-testid="statement-row" style={{
                     border: isExpanded ? '1.5px solid ' + DIALOG.accent : isValid ? '1px solid ' + DIALOG.accentSoft : '1px solid ' + DIALOG.border,
                     borderRadius: '10px',
                     // NOTE: no overflow:hidden here so dropdowns can overlay other rows
@@ -3212,22 +3309,22 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                   }}>
                     {/* Row header — always visible */}
                     <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr 1fr 100px 100px 70px auto 32px', gap: '6px', alignItems: 'center', padding: '8px 10px', cursor: 'pointer' }}
-                      onClick={() => setExpandedRow(isExpanded ? null : row.id)}>
-                      <input type="date" style={s.cellInput} value={row.date}
+                      onClick={() => { if (opensDialog) openSavedRow(row); else setExpandedRow(isExpanded ? null : row.id) }}>
+                      <input type="date" style={s.cellInput} value={row.date} readOnly={opensDialog}
                         onChange={e => { e.stopPropagation(); updateRow(row.id, { date: e.target.value }) }}
-                        onClick={e => e.stopPropagation()} />
+                        onClick={keepClick} />
 
                       {/* Partner search with dropdown */}
-                      <div style={{ position: 'relative' as const }} onClick={e => e.stopPropagation()}>
-                        <input style={s.cellInput} value={partnerSearch[row.id] ?? row.partner_name}
+                      <div style={{ position: 'relative' as const }} onClick={keepClick}>
+                        <input style={s.cellInput} value={partnerSearch[row.id] ?? row.partner_name} readOnly={opensDialog}
                           onChange={e => {
                             setPartnerSearch(prev => ({ ...prev, [row.id]: e.target.value }))
                             updateRow(row.id, { partner_name: e.target.value, partner_id: null })
                           }}
-                          onFocus={() => setPartnerFieldFocus(row.id)}
+                          onFocus={() => { if (!opensDialog) setPartnerFieldFocus(row.id) }}
                           onBlur={() => setPartnerFieldFocus(f => (f === row.id ? null : f))}
                           placeholder="Naziv partnera" />
-                        {!row.partner_id && (partnerFieldFocus === row.id || (partnerSearch[row.id] ?? '').length > 0) && (
+                        {!opensDialog && !row.partner_id && (partnerFieldFocus === row.id || (partnerSearch[row.id] ?? '').length > 0) && (
                           <div style={{ position: 'absolute' as const, top: '100%', left: 0, right: 0, background: DIALOG.panel, border: '1px solid ' + DIALOG.border, borderRadius: '6px', zIndex: 200, boxShadow: '0 8px 24px var(--shade-a15)', maxHeight: '240px', overflowY: 'auto' as const }}>
                             {partners.filter(p => p.name.toLowerCase().includes((partnerSearch[row.id] ?? row.partner_name).toLowerCase())).slice(0, 8).map(p => (
                               <div key={p.id} style={{ padding: '7px 10px', fontSize: '12px', cursor: 'pointer', borderBottom: '0.5px solid ' + DIALOG.borderSoft, display: 'flex', flexDirection: 'column' as const }}
@@ -3264,11 +3361,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                         )}
                       </div>
 
-                      <input style={s.cellInput} value={row.description}
+                      <input style={s.cellInput} value={row.description} readOnly={opensDialog}
                         onChange={e => { e.stopPropagation(); updateRow(row.id, { description: e.target.value }) }}
-                        onClick={e => e.stopPropagation()} placeholder="Opis" />
+                        onClick={keepClick} placeholder="Opis" />
                       <input type="number" style={{ ...s.cellInput, color: parseFloat(row.debit) > 0 ? DIALOG.red : DIALOG.text }}
-                        value={row.debit} placeholder="Isplata"
+                        value={row.debit} placeholder="Isplata" readOnly={opensDialog}
                         onChange={e => {
                           e.stopPropagation()
                           updateRow(row.id, {
@@ -3277,12 +3374,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                             ...(!row.subtype_chosen && e.target.value ? { tx_subtype: 'expense' as const } : {}),
                           })
                         }}
-                        onClick={e => e.stopPropagation()} />
+                        onClick={keepClick} />
                       {/* A refund is typed here too, as the magnitude that came
                           in; it keeps the green of money in, and the tag beside
                           the summary says in words that it reduces an expense. */}
                       <input type="number" style={{ ...s.cellInput, color: parseFloat(row.credit) > 0 ? DIALOG.accent : DIALOG.text }}
-                        value={row.credit} placeholder="Uplata"
+                        value={row.credit} placeholder="Uplata" readOnly={opensDialog}
                         onChange={e => {
                           e.stopPropagation()
                           updateRow(row.id, {
@@ -3291,10 +3388,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                             ...(!row.subtype_chosen && e.target.value ? { tx_subtype: 'revenue' as const } : {}),
                           })
                         }}
-                        onClick={e => e.stopPropagation()} />
-                      <select style={s.cellInput} value={row.currency}
+                        onClick={keepClick} />
+                      <select style={s.cellInput} value={row.currency} disabled={opensDialog}
                         onChange={e => { e.stopPropagation(); updateRow(row.id, { currency: e.target.value }) }}
-                        onClick={e => e.stopPropagation()}>
+                        onClick={keepClick}>
                         {DOCUMENT_CURRENCIES.map(c => <option key={c}>{c}</option>)}
                       </select>
                       <div style={{ fontSize: '10px', color: DIALOG.dim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>
@@ -3305,6 +3402,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                           <span style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: DIALOG.accentFill, color: DIALOG.accent, marginRight: '4px' }}>{REFUND_TAG}</span>
                         )}
                         {hasAmount ? getRowSummary(row) : <span style={{ color: DIALOG.faint }}>kliknite da razvrstate</span>}
+                        {opensDialog && row.stored_split && <> · <span>podeljeno na više troškova</span></>}
+                        {opensDialog && <span data-testid="opens-dialog"> · ✎ otvara se u dijalogu transakcije</span>}
                       </div>
                       <button style={{ background: 'none', border: 'none', color: DIALOG.faint, fontSize: '15px', cursor: 'pointer', padding: '2px' }}
                         onClick={e => { e.stopPropagation(); removeRow(row.id) }}>×</button>
@@ -4125,7 +4224,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           </div>
 
           {notice && (
-            <div style={{ background: DIALOG.accentFill, border: '0.5px solid ' + DIALOG.accentSoft, borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: DIALOG.accent, marginBottom: '12px' }}>✓ {notice}</div>
+            <div style={{ background: DIALOG.accentFill, border: '0.5px solid ' + DIALOG.accentSoft, borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: DIALOG.accent, marginBottom: '12px' }}>✓ <span>{notice}</span></div>
           )}
           {error && (
             <div style={{ background: DIALOG.redFill, border: '0.5px solid ' + DIALOG.redSoft, borderRadius: '8px', padding: '10px 14px', fontSize: '13px', color: DIALOG.red, marginBottom: '12px' }}>⚠️ {error}</div>
@@ -4135,9 +4234,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         <div style={s.footer}>
           <div style={{ fontSize: '12px', color: DIALOG.dim }}>
             {editing
-              ? `Stavki za izmenu: ${editableRows.length}` +
-                (removedRows.length > 0 ? ` · za uklanjanje: ${removedRows.length}` : '') +
-                (editing.lockedCount > 0 ? ` · zaključanih: ${editing.lockedCount}` : '')
+              ? `Stavki za dodavanje: ${addedRows.length}` +
+                (removedRows.length > 0 ? ` · za uklanjanje: ${removedRows.length}` : '')
               : `Spremno transakcija: ${validRows.length}`}
             {totalDebit > 0 && <span style={{ color: DIALOG.red, marginLeft: '12px' }}>Isplate: {fmtMoney(totalDebit, defaultCurrency)}</span>}
             {totalCredit > 0 && <span style={{ color: DIALOG.accent, marginLeft: '12px' }}>Uplate: {fmtMoney(totalCredit, defaultCurrency)}</span>}
@@ -4309,6 +4407,17 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       )}
     </div>
 
+    {/* A saved row, open in the entry dialog. After the statement's own
+        overlay, so it stacks above it. It saves the row on confirm and says
+        where the row lives now; only that grid row is replaced. */}
+    {dialogRow && (
+      <TransactionDialog
+        transaction={dialogRow.row}
+        sourceTable={dialogRow.table}
+        onClose={() => setDialogRow(null)}
+        onSaved={saved => { replaceSavedRow(dialogRow.gridId, saved) }} />
+    )}
+    </>
   )
 }
 

@@ -90,7 +90,24 @@ interface Props {
    * `passthrough` row to this dialog and you have to say so.
    */
   sourceTable?: TxTable
+  /**
+   * Called once per successful save of a row opened with `transaction`,
+   * saying where the row lives now: an update keeps its table and id, a move
+   * gives the new table and id, a conversion the bank line's id. That
+   * includes a save that held the dialog open with a note — the row itself
+   * was saved. Not called when nothing was saved, and never for a new row.
+   */
+  onSaved?: (saved: SavedRow) => void
 }
+
+/**
+ * Where a saved row lives after the dialog saved it. `creditPayment` when it
+ * is now a credit payment's bank line — a conversion, or a credit payment
+ * corrected: the statement editor keeps such a row locked whatever its
+ * read-back finds, because removing it is Krediti's cascade and never a
+ * plain soft delete.
+ */
+export interface SavedRow { table: TxTable; id: string; creditPayment?: true }
 
 interface LinkedInvoice {
   invoice_id: string
@@ -141,7 +158,7 @@ interface ValidationErrors { [key: string]: string }
 const PAIR_COLUMNS = 'id, company_id, direction, status, pair_id, transaction_date, period_month, '
   + 'currency, amount, amount_rsd, partners(name), banks(name)'
 
-export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions' }: Props) {
+export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions', onSaved }: Props) {
   // The row being edited, and where it lives. Null on both counts for a new
   // transaction, which is an insert and can never be a move.
   const rowId: string | null = transaction?.id ?? null
@@ -1620,12 +1637,13 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     /** Set when a credit payment settled nothing at all — see below. */
     let paidNothing = ''
     /**
-     * Set when the opened row itself is written — moved, converted, updated —
-     * and not later, so a failure after it (a link, a status refresh, a split)
-     * still reports the row as saved: it was. Mintflow 4cc380e carries this as
-     * `savedRow` for its statement editor, which FlowBase does not have yet.
+     * Where the opened row lives once it itself is written — moved, converted,
+     * updated. Set at that write and not later, so a failure after it (a pair,
+     * a link, a status refresh, a split) still reports the row as saved: it
+     * was. Reported through `onSaved` on every way out of this function.
      */
-    let rowWritten = false
+    let savedRow: SavedRow | null = null
+    const reportSaved = () => { if (savedRow && rowId && onSaved) onSaved(savedRow) }
     /** Set when a pass-through was saved but its pair could not be written. */
     let pairNote = ''
 
@@ -1740,13 +1758,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           // bank line of the rows still standing: it WAS changed. Said as
           // saved, and held open below, so a second press cannot post a
           // second set of legs beside them.
-          if (done.bankLineStands) rowWritten = true
+          if (done.bankLineStands && done.bankLineId) {
+            savedRow = { table: 'transactions', id: done.bankLineId, creditPayment: true }
+          }
           // Settled nothing and changed nothing: said bare, as the
           // new-payment path says it, and not as a failure to post.
           if (!done.settledNothing) throw new Error(said)
           paidNothing = said
         } else {
-          rowWritten = true
+          savedRow = { table: 'transactions', id: done.bankLineId, creditPayment: true }
           // From here the payment is posted and stays posted: what fails is
           // said, never undone.
           const refreshErr = await refreshInvoiceStatuses(done.releasedInvoiceIds)
@@ -1797,7 +1817,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             const staleErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
             throw new Error(staleErr ? `${moved.message} ${releasedButStale(staleErr)}` : moved.message)
           }
-          rowWritten = true
+          savedRow = { table: 'passthrough', id: moved.newId }
           const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
           if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
         } else {
@@ -1853,7 +1873,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             if (!made?.id) throw new Error('Prolazna stavka nije vratila ID — možda nije sačuvana.')
             savedId = made.id
           }
-          rowWritten = true
+          savedRow = { table: 'passthrough', id: savedId }
 
           // ── From here the entry is saved, and stays saved ──────────────────
           const sides = await writePairSides(pairPlanFor(savedId), savedId)
@@ -2027,6 +2047,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                 : `${creditName}: kretanje JE upisano, ali transakcija ${rowId} nije izmenjena. `
                   + 'Ne upisujte povraćaj ponovo — ispravite stavku u Glavnoj knjizi.')
             }
+            savedRow = { table: 'transactions', id: rowId as string, creditPayment: true }
           }
 
           // On a posted row the leg follows the movement; typed in fresh it
@@ -2243,7 +2264,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             throw new Error(staleErr ? `${moved.message} ${releasedButStale(staleErr)}` : moved.message)
           }
           txId = moved.newId
-          rowWritten = true
+          savedRow = { table: 'transactions', id: txId }
           const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
           if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
         } else if (plan.kind === 'update') {
@@ -2296,7 +2317,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             throw new Error(why)
           }
           txId = rowId as string
-          rowWritten = true
+          savedRow = { table: 'transactions', id: txId }
 
           if (releasedLinks && releasedLinks.links.length > 0) {
             const refreshErr = await refreshInvoiceStatuses(
@@ -2329,6 +2350,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           if (!outcome.ok) {
             setSaving(false)
             setPostError(outcome.message)
+            reportSaved()
             return
           }
         }
@@ -2545,14 +2567,14 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       }
     } catch (err: any) {
       console.error(err)
-      if (rowWritten) {
+      if (savedRow) {
         // THE ROW ITSELF WAS WRITTEN — moved, converted, updated — and
         // something after it was not (a link, a status refresh, a currency
         // difference). "Nije proknjižena" would be false, and would invite the
         // row being entered again by hand: the same money twice. So it is
         // said as saved, and the button goes off: pressed again it would act
         // on a source that may already be soft-deleted, or post a credit
-        // payment a second time (Mintflow 4cc380e).
+        // payment a second time (Mintflow 4cc380e). `onSaved` reports it below.
         setPostError(`Stavka je sačuvana, ali čuvanje nije završeno: ${err?.message || err}`)
         setHeldOpen(true)
       } else {
@@ -2560,6 +2582,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       }
     }
     setSaving(false)
+    reportSaved()
   }
 
   if (success) return (

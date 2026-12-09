@@ -646,12 +646,6 @@ describe('a statement holding a refund and a storno, reopened and saved', () => 
       expect(Boolean(screen.queryByText(/Izvod je sačuvan/)) || warning() !== '').toBe(true))
   }
 
-  const updateOf = (id: string) => {
-    const w = wrote('transactions', 'update').filter(u => u.filters.some(([c, v]) => c === 'id' && v === id))
-    expect(w).toHaveLength(1)
-    return w[0].payload
-  }
-
   it('shows both in the Uplata column as magnitudes, still expenses, and tagged', async () => {
     await reopen()
     expect([cell('Uplata', 0).value, cell('Isplata', 0).value]).toEqual(['1199.22', ''])
@@ -664,34 +658,27 @@ describe('a statement holding a refund and a storno, reopened and saved', () => 
     expect(screen.getByText('ispravnih: 3')).toBeInTheDocument()
   })
 
-  it('a new figure typed into a reopened refund keeps it an expense', async () => {
+  it('a reopened refund is read-only here: it is corrected in the entry dialog', async () => {
     await reopen()
-    typeUplata('1100', 0)
-    expect(screen.getAllByText(REFUND_TAG)).toHaveLength(2)
-    await save()
-
-    const refund = updateOf('tx-refund')
-    expect(refund.tx_subtype).toBe('expense')
-    expect([refund.amount, refund.amount_rsd, refund.amount_eur]).toEqual([-1100, -1100, -9.39])
+    expect(cell('Uplata', 0).readOnly).toBe(true)
+    expect(cell('Isplata', 0).readOnly).toBe(true)
+    expect(screen.getAllByTestId('opens-dialog')).toHaveLength(3)
   })
 
-  it('on the edit save a refund in euros keeps all three figures negative', async () => {
-    const EUR_REFUND = stored({
-      id: 'tx-refund', note: 'Povracaj za reklamaciju', tx_subtype: 'expense', currency: 'EUR',
-      amount: -1199.22, amount_rsd: -140548.58, amount_eur: -1199.22, exchange_rate: EUR_RATE,
-      pl_category: 'Kancelarija', department: 'Uprava', cf_type: 'one_time',
-    })
-    await reopen([EUR_REFUND])
-    expect([cell('Uplata', 0).value, cell('Isplata', 0).value]).toEqual(['1199.22', ''])
+  it('saved with nothing added or removed, is not refused and writes none of them back', async () => {
+    await reopen()
     await save()
 
-    const refund = updateOf('tx-refund')
-    expect(refund.currency).toBe('EUR')
-    expect([refund.amount, refund.amount_rsd, refund.amount_eur]).toEqual([-1199.22, -140548.58, -1199.22])
-    expect([refund.exchange_rate, refund.eur_rate]).toEqual([EUR_RATE, EUR_RATE])
+    // A stored negative expense used to come back as a negative figure and be
+    // refused as missing an amount. Nothing of a saved row is checked or
+    // written by this Save now (Mintflow 97b1450): the entry dialog writes it.
+    expect(warning()).not.toContain('Stavke bez datuma ili iznosa')
+    expect(screen.getByText('Izvod je sačuvan.')).toBeInTheDocument()
+    expect(wrote('transactions', 'update')).toEqual([])
+    expect(wrote('transactions')).toEqual([])
   })
 
-  it('a stored refund with stored split lines, saved untouched, writes back the same negative amount', async () => {
+  it('a stored refund with stored split lines, saved untouched, writes nothing to it or its lines', async () => {
     mockState.tables.pl_splits = [
       { id: 'sp-1', source: 'transaction', source_id: 'tx-refund', amount: -1000 },
       { id: 'sp-2', source: 'transaction', source_id: 'tx-refund', amount: -199.22 },
@@ -699,68 +686,22 @@ describe('a statement holding a refund and a storno, reopened and saved', () => 
     await reopen([REFUND])
     await save()
 
-    // The stored lines are neither loaded nor rewritten here; they balance
-    // only because the parent goes back exactly as it was.
-    const refund = updateOf('tx-refund')
-    expect(refund.amount).toBe(REFUND.amount)
-    expect(refund.amount_rsd).toBe(REFUND.amount_rsd)
-    expect(refund.amount_eur).toBe(REFUND.amount_eur)
-    expect(refund.project_id).toBeNull()
+    expect(wrote('transactions', 'update')).toEqual([])
     expect(mockState.writes.filter(w => w.table === 'pl_splits')).toHaveLength(0)
-  })
-
-  it('saved with nothing changed, writes each back as it was stored', async () => {
-    await reopen()
-    await save()
-
-    expect(warning()).not.toContain('Stavke bez datuma ili iznosa')
-    expect(screen.getByText(/Izvod je sačuvan — izmenjeno stavki: 3/)).toBeInTheDocument()
-
-    const refund = updateOf('tx-refund')
-    expect(refund).toMatchObject({
-      type: 'direct', tx_subtype: 'expense', is_advance: false, pl_impact: true, currency: 'RSD',
-      amount: -1199.22, amount_rsd: -1199.22, amount_eur: -10.23,
-      exchange_rate: 1, eur_rate: EUR_RATE,
-      pl_category: 'Kancelarija', department: 'Uprava', note: 'Povracaj za reklamaciju',
-      cf_type: 'one_time', cf_frequency: null, cf_next_month_est: null, cf_accrual_from: null,
-    })
-
-    const storno = updateOf('tx-storno')
-    expect(storno).toMatchObject({
-      type: 'direct', tx_subtype: 'expense', pl_impact: true,
-      amount: -50, amount_rsd: -50, amount_eur: -0.43,
-      exchange_rate: 1, eur_rate: EUR_RATE,
-      pl_category: 'Zarade', department: 'Uprava', note: 'Storno: izmišljena obustava',
-    })
-    // A refund is one-time (spec D2). The storno was stored with no cash-flow type; it is one-time now.
-    expect(storno).toMatchObject({ cf_type: 'one_time', cf_frequency: null, cf_next_month_est: null })
-
-    // The ordinary cost beside them is written exactly as before.
-    const cost = updateOf('tx-cost')
-    expect(cost).toMatchObject({
-      tx_subtype: 'expense', amount: 12500, amount_rsd: 12500, amount_eur: 106.66,
-      cf_type: 'recurring', cf_frequency: 'monthly', cf_next_month_est: 12500,
-    })
-    expect(cost).not.toHaveProperty('cf_accrual_from')
-    expect(Object.keys(cost).sort()).toEqual(Object.keys(refund).filter(k => ![
-      'cf_accrual_from', 'cf_accrual_to', 'cf_capex_months', 'cf_reimbursable_date',
-    ].includes(k)).sort())
   })
 
   // ── A row split over P&L lines is changed in the transaction, not here ──
   //
-  // The statement editor never loads or writes a row's split lines, and the
-  // P&L reads those lines. A split row's amount, side or subtype changed here
-  // would leave the lines saying the opposite of the row, so the save is
-  // refused whole and points to the transaction.
+  // The statement grid never loads or writes a row's split lines, and the
+  // P&L reads those lines. A saved row is read-only in the grid now and
+  // corrected in the entry dialog, which saves the row and its lines
+  // together; the statement's Save writes nothing to it.
   describe('a stored split expense', () => {
     const SPLIT = stored({
       id: 'tx-split', note: 'Toneri i papir', tx_subtype: 'expense',
       amount: 1199.22, amount_rsd: 1199.22, amount_eur: 10.23,
       pl_category: null, department: null,
     })
-    const REFUSED = 'Stavka 1 je podeljena na više troškova, pa se njen iznos, valuta i datum ovde ne menjaju. '
-      + 'Otvorite tu transakciju iz Glavne knjige i izmenite je tamo.'
     const reopenSplit = async () => {
       mockState.tables.pl_splits = [
         { id: 'sp-1', source: 'transaction', source_id: 'tx-split', amount: 1000 },
@@ -769,69 +710,22 @@ describe('a statement holding a refund and a storno, reopened and saved', () => 
       await reopen([SPLIT, COST])
     }
 
-    it('saved untouched, is written back unchanged and its lines are not written', async () => {
+    it('its amount, side, currency and date cannot be changed here: the cells are read-only', async () => {
+      await reopenSplit()
+      expect(cell('Isplata', 0).readOnly).toBe(true)
+      expect(cell('Uplata', 0).readOnly).toBe(true)
+      expect((header(0).querySelector('select') as HTMLSelectElement).disabled).toBe(true)
+      expect((header(0).querySelector('input[type="date"]') as HTMLInputElement).readOnly).toBe(true)
+      expect(screen.getByText('podeljeno na više troškova')).toBeInTheDocument()
+    })
+
+    it('saved untouched, writes nothing to it and leaves its lines alone', async () => {
       await reopenSplit()
       await save()
 
-      expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
-      expect(updateOf('tx-split')).toMatchObject({
-        tx_subtype: 'expense', amount: 1199.22, amount_rsd: 1199.22, amount_eur: 10.23, project_id: null,
-      })
+      expect(screen.getByText('Izvod je sačuvan.')).toBeInTheDocument()
+      expect(wrote('transactions', 'update')).toEqual([])
       expect(mockState.writes.filter(w => w.table === 'pl_splits')).toHaveLength(0)
-    })
-
-    it('its figure moved to Uplata is refused whole and nothing is written', async () => {
-      await reopenSplit()
-      typeUplata('1199.22', 0)
-      await save()
-
-      expect(warning()).toBe(REFUSED)
-      expect(screen.queryByText(/Izvod je sačuvan/)).toBeNull()
-      expect(mockState.writes).toHaveLength(0)
-    })
-
-    it('its date changed is refused whole and nothing is written', async () => {
-      // A new date re-books the row at another day rate while its stored
-      // lines keep the old book figures.
-      await reopenSplit()
-      fireEvent.change(header(0).querySelector('input[type="date"]')!, { target: { value: '2026-11-20' } })
-      await save()
-
-      expect(warning()).toBe(REFUSED)
-      expect(mockState.writes).toHaveLength(0)
-    })
-
-    it('its amount changed is refused whole and nothing is written', async () => {
-      await reopenSplit()
-      typeIsplata('1100', 0)
-      await save()
-
-      expect(warning()).toBe(REFUSED)
-      expect(mockState.writes).toHaveLength(0)
-    })
-
-    it('only its note changed still saves', async () => {
-      await reopenSplit()
-      fireEvent.change(cell('Opis', 0), { target: { value: 'Toneri, papir i fascikle' } })
-      await save()
-
-      expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
-      expect(updateOf('tx-split')).toMatchObject({
-        note: 'Toneri, papir i fascikle', amount: 1199.22, amount_rsd: 1199.22, amount_eur: 10.23,
-      })
-      expect(mockState.writes.filter(w => w.table === 'pl_splits')).toHaveLength(0)
-    })
-
-    it('an unsplit row beside it can still be turned into a refund', async () => {
-      await reopenSplit()
-      typeUplata('12500', 1)
-      await save()
-
-      expect(screen.getByText(/Izvod je sačuvan/)).toBeInTheDocument()
-      expect(updateOf('tx-cost')).toMatchObject({
-        tx_subtype: 'expense', amount: -12500, amount_rsd: -12500, amount_eur: -106.66, cf_type: 'one_time',
-      })
-      expect(updateOf('tx-split')).toMatchObject({ amount: 1199.22, amount_rsd: 1199.22 })
     })
   })
 })

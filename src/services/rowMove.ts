@@ -11,6 +11,11 @@ import type { TxTable } from './transactionMove'
 //   (`delete_statement_cascade`) takes a row by. A moved row written without
 //   it outlived its statement.
 //
+//   ITS STATEMENT LINE (FlowBase only). `statement_line_id` names the bank
+//   statement line the row was booked from; account balances are read from
+//   the lines, and the line is the bank's, so a row that changes table stays
+//   booked from the same line. Carried like the batch.
+//
 //   ITS FINGERPRINT. `import_hash` is unique per table and the index still
 //   counts soft-deleted rows, while the importer's duplicate check reads both
 //   tables and cannot see a soft-deleted one. So the destination carries the
@@ -40,6 +45,8 @@ export interface SourceRow {
   id: string
   importHash: string | null
   importBatchId: string | null
+  /** The statement line it was booked from (`statement_lines`), or null. */
+  statementLineId: string | null
   /** Pass-through only; null otherwise. */
   pairId: string | null
 }
@@ -51,19 +58,21 @@ export function sourceRowOf(table: TxTable, row: any): SourceRow {
     id: row?.id,
     importHash: row?.import_hash ?? null,
     importBatchId: row?.import_batch_id ?? null,
+    statementLineId: row?.statement_line_id ?? null,
     pairId: table === 'passthrough' ? (row?.pair_id ?? null) : null,
   }
 }
 
 /**
- * The batch and fingerprint a row written in place of the source carries.
- * Spread, never null: a row typed in by hand has neither, and is written
- * exactly as it always was.
+ * The batch, fingerprint and statement line a row written in place of the
+ * source carries. Spread, never null: a row typed in by hand has none of
+ * them, and is written exactly as it always was.
  */
-export function carriedImport(src: SourceRow): { import_hash?: string; import_batch_id?: string } {
+export function carriedImport(src: SourceRow): { import_hash?: string; import_batch_id?: string; statement_line_id?: string } {
   return {
     ...(src.importHash ? { import_hash: src.importHash } : {}),
     ...(src.importBatchId ? { import_batch_id: src.importBatchId } : {}),
+    ...(src.statementLineId ? { statement_line_id: src.statementLineId } : {}),
   }
 }
 

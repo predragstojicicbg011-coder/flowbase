@@ -298,8 +298,10 @@ const settle = async () => {
 }
 
 /** Open a saved row and land on the classification step. */
-const openSaved = async (row: Record<string, unknown>, sourceTable?: 'transactions' | 'passthrough') => {
-  render(<TransactionDialog onClose={jest.fn()} transaction={row} sourceTable={sourceTable} />)
+const openSaved = async (
+  row: Record<string, unknown>, sourceTable?: 'transactions' | 'passthrough', onSaved?: jest.Mock,
+) => {
+  render(<TransactionDialog onClose={jest.fn()} transaction={row} sourceTable={sourceTable} onSaved={onSaved} />)
   await screen.findByText('Izmena transakcije')
   await settle()
   goTo('Tip i klasifikacija')
@@ -545,12 +547,12 @@ const creditLegs = () => wrote('transactions')
   .filter((r: any) => r.type === 'credit_payment' && r.pl_impact === true)
 
 /** Open the row, make it a credit payment on the annuity, its first instalment ticked. */
-const openAsCreditPayment = async (row: Record<string, unknown>) => {
+const openAsCreditPayment = async (row: Record<string, unknown>, onSaved?: jest.Mock) => {
   const d = db()
   d.rows.transactions = [row]
   d.rows.credits = [annuity]
   d.rows.credit_installments = [firstInstalment]
-  await openSaved(row)
+  await openSaved(row, undefined, onSaved)
   chooseType('Otplata kredita')
   await screen.findByText(/Izaberite kredit i rate/)
   await waitFor(() => expect(creditSelect().querySelectorAll('option').length).toBe(2))
@@ -961,5 +963,120 @@ describe('pairing a pass-through', () => {
     db().failSelect = null
     await save()
     expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: 'pt-2', status: 'balanced' })
+  })
+})
+
+// ── What a save reports to the statement editor (Mintflow 97b1450, 4cc380e) ──
+//
+// The statement editor opens a saved row here and replaces that one grid row
+// with what `onSaved` names: the table and id the row lives at NOW. A move
+// changes both; reporting the old id would reopen a soft-deleted row.
+
+describe('what a save reports through onSaved', () => {
+  it('an update reports the same table and id', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
+    db().rows.transactions = [row]
+    const onSaved = jest.fn()
+    await openSaved(row, undefined, onSaved)
+    await save()
+
+    expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+    expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: 'tx-d' }]])
+  })
+
+  it('a move reports the new table and the new id', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
+    db().rows.transactions = [row]
+    const onSaved = jest.fn()
+    await openSaved(row, undefined, onSaved)
+    chooseType('Prolazna stavka')
+    await save()
+
+    expect(screen.getByText('Transakcija je premeštena.')).toBeTruthy()
+    const newId = wrote('passthrough')[0].rows[0].id
+    expect(newId).not.toBe('tx-d')
+    expect(onSaved.mock.calls).toEqual([[{ table: 'passthrough', id: newId }]])
+  })
+
+  it('a conversion reports the bank line, marked a credit payment', async () => {
+    const onSaved = jest.fn()
+    await openAsCreditPayment(directOf120(), onSaved)
+    await save()
+
+    expect(screen.getByText('Transakcija je pretvorena u otplatu kredita.')).toBeTruthy()
+    expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: 'tx-d', creditPayment: true }]])
+  })
+
+  it('a save held open by a failed pair write still reports the row, once', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    db().failUpdateIf = (table: string, filters: [string, any][]) =>
+      (table === 'passthrough' && filters.some(f => f[0] === 'id' && f[1] === 'pt-2')
+        ? { message: 'Period 2026-11 je zaključan za ovu firmu.' } : undefined)
+    const onSaved = jest.fn()
+    await openSaved(pt1, 'passthrough', onSaved)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali njen par nije mogao da se upiše')
+    expect(onSaved.mock.calls).toEqual([[{ table: 'passthrough', id: 'pt-1' }]])
+  })
+
+  it('a write that fails after the row was saved holds the dialog and reports the row', async () => {
+    const row = savedRow()
+    const d = db()
+    d.rows.transactions = [row]
+    d.rows.invoice_transaction_links = [INVOICE_LINK]
+    d.rows.invoices = [{ id: 'inv-1', invoice_number: 'UF-1/2026', status: 'paid' }]
+    d.rows.v_invoice_status = [{
+      id: 'inv-1', company_id: 'co', document_type: 'invoice', amount: 1000, paid_amount: 1000,
+      calculated_status: 'paid',
+    }]
+    const onSaved = jest.fn()
+    await openSaved(row, undefined, onSaved)
+    await screen.findByText('Fakture koje ovo plaćanje zatvara')
+    d.failUpdate.invoices = { message: 'permission denied' }
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali čuvanje nije završeno: permission denied')
+    expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: 'tx-ip' }]])
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a conversion whose posting cannot be taken back reports the bank line', async () => {
+    const onSaved = jest.fn()
+    await openAsCreditPayment(directOf120(), onSaved)
+    db().failUpdate.credit_installments = { message: 'deadlock' }
+    db().failDelete.transactions = { message: 'permission denied' }
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali čuvanje nije završeno:')
+    expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: 'tx-d', creditPayment: true }]])
+  })
+
+  it('a refused change reports nothing', async () => {
+    const row = savedRow({ id: 'tx-c', type: 'credit_payment', pl_impact: false, pl_category: null })
+    db().rows.transactions = [row]
+    const onSaved = jest.fn()
+    await openSaved(row, undefined, onSaved)
+    chooseType('Direktna transakcija')
+    goTo('Pregled')
+    fireEvent.click(await screen.findByText(SAVE))
+    await waitFor(() => expect(warning()).toContain('Stornirajte je u Kreditima i proknjižite ponovo'))
+
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('a move the database refuses reports nothing', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true, import_hash: 'h-1' })
+    db().rows.transactions = [row]
+    db().failRpc.soft_delete_row = { message: 'Period 2026-11 je zaključan za ovu firmu.' }
+    const onSaved = jest.fn()
+    await openSaved(row, undefined, onSaved)
+    chooseType('Prolazna stavka')
+    await save()
+
+    expect(warning()).toContain('ništa nije promenjeno')
+    expect(onSaved).not.toHaveBeenCalled()
   })
 })

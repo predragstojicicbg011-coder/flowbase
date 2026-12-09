@@ -2,6 +2,7 @@ import {
   txToSeed, passthroughToSeed, allowedTypes, isRowEditable,
   statementSpan, statementLabel, invoiceStatus, rowAmount, rowLine,
   editedStatementName, editedStatementNote, isCreditLeg, statementLines, lineCorrection,
+  storedRowSeed, savedStatementNotice, monthsTouchedBySave,
 } from './statementEdit'
 
 const expenseTx = {
@@ -206,9 +207,9 @@ describe('allowedTypes', () => {
     expect(allowedTypes({})).toEqual(['direct', 'invoice_payment', 'passthrough'])
   })
 
-  it('will not let a saved row cross between the two tables', () => {
-    expect(allowedTypes({ tx_id: 'tx-1', source: 'transactions' })).toEqual(['direct', 'invoice_payment'])
-    expect(allowedTypes({ tx_id: 'pt-1', source: 'passthrough' })).toEqual(['passthrough'])
+  it('reclassifies no saved row in the grid: that is done in the entry dialog', () => {
+    expect(allowedTypes({ tx_id: 'tx-1', source: 'transactions' })).toEqual([])
+    expect(allowedTypes({ tx_id: 'pt-1', source: 'passthrough' })).toEqual([])
   })
 
   it('offers a locked row nothing to change to', () => {
@@ -424,4 +425,41 @@ describe('the statement line a row was booked from', () => {
   it('a row typed in now has nothing to correct', () => expect(lineCorrection(seed, null)).toBeNull())
   it('a cent is a correction', () =>
     expect(lineCorrection({ ...seed, debit: '1500.01' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1500.01 }))
+})
+
+describe('a saved statement row is corrected in the entry dialog', () => {
+  it('savedStatementNotice counts what the Save wrote', () => {
+    expect(savedStatementNotice(0, 0)).toBe('Izvod je sačuvan.')
+    expect(savedStatementNotice(1, 0)).toBe('Izvod je sačuvan — dodato stavki: 1.')
+    expect(savedStatementNotice(2, 1)).toBe('Izvod je sačuvan — dodato stavki: 2, uklonjeno: 1.')
+    expect(savedStatementNotice(0, 3)).toBe('Izvod je sačuvan — uklonjeno: 3.')
+  })
+
+  it('monthsTouchedBySave is the months of added and removed rows only', () => {
+    expect(monthsTouchedBySave([{ date: '2026-11-03' }, { date: '' }], [{ date: '2026-10-30' }, { date: '2026-11-01' }]))
+      .toEqual(['2026-10', '2026-11'])
+  })
+
+  it('storedRowSeed seeds a transactions row with its link, its line and its split mark', () => {
+    const seed = storedRowSeed('transactions', {
+      id: 'tx-1', type: 'direct', tx_subtype: 'expense', amount: 500, currency: 'RSD',
+      transaction_date: '2026-11-03', statement_line_id: 'line-1',
+    }, { partnerName: 'Partner Primer', linkedInvoiceId: 'inv-1', isSplit: true })
+    expect(seed).toMatchObject({
+      tx_id: 'tx-1', source: 'transactions', debit: '500', linked_invoice_id: 'inv-1',
+      partner_name: 'Partner Primer', statement_line_id: 'line-1', stored_split: true,
+    })
+  })
+
+  it('storedRowSeed leaves the split mark off a row that is not split', () => {
+    const seed = storedRowSeed('transactions', { id: 'tx-1', type: 'direct', tx_subtype: 'expense', amount: 500, currency: 'RSD', transaction_date: '2026-11-03' },
+      { partnerName: '', linkedInvoiceId: '', isSplit: false })
+    expect(seed.stored_split).toBe(false)
+  })
+
+  it('storedRowSeed seeds a pass-through row', () => {
+    expect(storedRowSeed('passthrough', { id: 'pt-1', direction: 'in', amount: 70, currency: 'EUR', transaction_date: '2026-11-03' },
+      { partnerName: '', linkedInvoiceId: '', isSplit: false }))
+      .toMatchObject({ tx_id: 'pt-1', source: 'passthrough', credit: '70', tx_type: 'passthrough', stored_split: false })
+  })
 })

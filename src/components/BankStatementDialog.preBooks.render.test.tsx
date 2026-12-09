@@ -356,12 +356,15 @@ describe('closing one from the statement', () => {
 })
 
 describe('a posted statement, reopened', () => {
-  it('a payment saved with no invoice can close one: booked first, then linked to the stored line', async () => {
+  // A saved row is corrected in the entry dialog now (Mintflow 97b1450), so
+  // the statement's Save writes only the rows added to it: a row added to a
+  // reopened statement can still close an invoice from before books start.
+  it('a payment added to it can close one: booked first, then linked to the new line', async () => {
     const BATCH = 'batch-reopened'
     mockState.tables.transactions = [{
       id: 'tx-1', import_batch_id: BATCH, transaction_date: '2026-11-12', partner_id: 'p1', statement_number: '7',
-      type: 'invoice_payment', tx_subtype: 'expense', pl_impact: false, is_advance: false, note: 'PLACANJE UF-77',
-      currency: 'RSD', amount: 1200, amount_rsd: 1200, amount_eur: 10.24, exchange_rate: 1, eur_rate: 117.2,
+      type: 'direct', tx_subtype: 'expense', pl_impact: true, is_advance: false, note: 'KANCELARIJA',
+      currency: 'RSD', amount: 300, amount_rsd: 300, amount_eur: 2.56, exchange_rate: 1, eur_rate: 117.2,
       status: 'posted', reference_number: null, model: null, account_number: null,
     }]
     const log = {
@@ -370,8 +373,15 @@ describe('a posted statement, reopened', () => {
     }
     mockState.tables.import_logs = [log]
     render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={log} />)
-    await waitFor(() => expect(cell('Opis', 0).value).toBe('PLACANJE UF-77'))
-    fireEvent.click(header())
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('KANCELARIJA'))
+    fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
+    fireEvent.change(header(1).querySelector('input[type="date"]')!, { target: { value: '2026-11-12' } })
+    fireEvent.change(cell('Opis', 1), { target: { value: 'PLACANJE UF-77' } })
+    fireEvent.change(cell('Isplata', 1), { target: { value: '1200' } })
+    fireEvent.change(cell('Naziv partnera', 1), { target: { value: 'Primer' } })
+    fireEvent.mouseDown(screen.getByText('Primer Dobavljač doo'))
+    fireEvent.click(header(1))
+    fireEvent.click(screen.getByText('Plaćanje fakture'))
     await screen.findByText(TITLE)
     fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
     fireEvent.click(screen.getByText('Sačuvaj izmene'))
@@ -381,8 +391,13 @@ describe('a posted statement, reopened', () => {
 
     expect(rpcs('book_pre_books_invoice').map(b => b.args.p_source_id)).toEqual(['ar-1'])
     const order = mockState.log.map(l => l.kind === 'rpc' ? l.fn : `${l.kind}:${l.table}`)
-    expect(order.indexOf('book_pre_books_invoice')).toBeLessThan(order.indexOf('update:transactions'))
-    expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'pre-inv-1', transaction_id: 'tx-1', allocated_amount: 1200 })])
+    expect(order.indexOf('book_pre_books_invoice')).toBeLessThan(order.indexOf('insert:transactions'))
+    const added = inserts('transactions')
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ import_batch_id: BATCH, type: 'invoice_payment' })
+    expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'pre-inv-1', allocated_amount: 1200 })])
+    // The saved row is not written by this Save.
+    expect(mockState.log.filter(l => l.kind === 'update' && l.table === 'transactions')).toEqual([])
   })
 })
 

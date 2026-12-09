@@ -23,16 +23,21 @@ const txPayload = { type: 'direct', amount: 1000, currency: 'RSD', status: 'post
 describe('sourceRowOf and carriedImport', () => {
   it('reads the batch, the fingerprint and, for a pass-through only, the pair', () => {
     expect(sourceRowOf('transactions', directRow({ pair_id: 'x' }))).toEqual({
-      table: 'transactions', id: 'tx-1', importHash: 'h-1', importBatchId: 'b-1', pairId: null,
+      table: 'transactions', id: 'tx-1', importHash: 'h-1', importBatchId: 'b-1', statementLineId: null, pairId: null,
     })
     expect(sourceRowOf('passthrough', { id: 'pt-1', pair_id: 'pt-9' })).toEqual({
-      table: 'passthrough', id: 'pt-1', importHash: null, importBatchId: null, pairId: 'pt-9',
+      table: 'passthrough', id: 'pt-1', importHash: null, importBatchId: null, statementLineId: null, pairId: 'pt-9',
     })
   })
 
   it('spreads what the row has and never writes a null', () => {
     expect(carriedImport(sourceRowOf('transactions', directRow()))).toEqual({ import_hash: 'h-1', import_batch_id: 'b-1' })
     expect(carriedImport(sourceRowOf('transactions', { id: 'tx-2' }))).toEqual({})
+  })
+
+  it('carries the statement line the row was booked from (FlowBase)', () => {
+    expect(carriedImport(sourceRowOf('passthrough', { id: 'pt-1', statement_line_id: 'line-1' })))
+      .toEqual({ statement_line_id: 'line-1' })
   })
 })
 

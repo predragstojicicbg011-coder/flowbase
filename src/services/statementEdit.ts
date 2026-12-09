@@ -10,20 +10,25 @@
 // directions, and a field dropped on the way out is a field silently blanked on
 // the way back in.
 //
-// Two kinds of row are deliberately not editable here:
+// The work is split in two (Mintflow 97b1450):
 //
-//   credit payments  post far more than themselves. One row settles
-//                    installments and writes separate principal and interest
-//                    rows. Editing the bank line would leave those legs saying
-//                    something else. Since 20261125090000 the legs carry the
-//                    statement's batch id (so deleting the statement takes
-//                    them) and are left out of the grid by `statementLines`.
+//   a saved row      (one with a `tx_id`, in either table, credit payments
+//                    included) is corrected in the entry dialog,
+//                    `TransactionDialog`, which saves it when it is confirmed
+//                    there — a type change, a move between the two tables and
+//                    a conversion into a credit payment included. The grid
+//                    then reads that one row back (`storedRowSeed`), and its
+//                    statement line follows a corrected figure or date
+//                    (`lineCorrection`); its cells are read-only.
 //
-//   pass-through     lives in its own table. Changing a row's type across
-//                    tables is a delete and an insert, not an update, and the
-//                    row's identity goes with it.
+//   the statement's  writes only the rows added in the grid and removes the
+//   Save             rows marked ×, then rewrites the log entry. It never
+//                    rewrites a saved row (`savedStatementNotice`,
+//                    `monthsTouchedBySave`).
 //
-// Both are shown, marked, and left alone. Everything else round-trips.
+// A credit payment's principal and interest legs carry the statement's batch
+// id since 20261125090000 (so deleting the statement takes them) and are left
+// out of the grid by `statementLines`.
 
 import { settledStatus } from './settleInvoice'
 import { projectIdToInput } from './projects'
@@ -196,17 +201,58 @@ export function passthroughToSeed(pt: any, partnerName = ''): RowSeed {
 }
 
 /**
- * Which transaction types a row may be switched to.
+ * A stored row from either table, as the grid holds it: its invoice link, and
+ * whether it is stored split over several costs.
  *
- * A row already saved cannot cross between the two tables, and a credit
- * payment cannot be turned into anything at all. A row being added for the
- * first time has no such history and may be anything except a credit payment,
- * which has to go through the normal posting flow so its installments follow.
+ * The one place the editor turns a stored row into a grid row, used when the
+ * statement is opened and again when the entry dialog has saved one row and
+ * that row alone is read back.
+ */
+export function storedRowSeed(
+  table: RowSource, stored: any,
+  opts: { partnerName: string; linkedInvoiceId: string; isSplit: boolean },
+): RowSeed & { stored_split: boolean } {
+  if (table === 'passthrough') return { ...passthroughToSeed(stored, opts.partnerName), stored_split: false }
+  return {
+    ...txToSeed(stored, opts.partnerName),
+    linked_invoice_id: opts.linkedInvoiceId,
+    stored_split: opts.isSplit,
+  }
+}
+
+/**
+ * Which transaction types a row may be switched to in the grid.
+ *
+ * A saved row is not reclassified here at all: it is corrected in the entry
+ * dialog, which saves it on confirm and is the one place a type change is
+ * written. A row being added for the first time may be anything except a
+ * credit payment, which has to go through the normal posting flow so its
+ * installments follow.
  */
 export function allowedTypes(row: { tx_id?: string; source?: RowSource; locked?: boolean }): TxType[] {
   if (row.locked) return ['credit_payment']
   if (!row.tx_id) return ['direct', 'invoice_payment', 'passthrough']
-  return row.source === 'passthrough' ? ['passthrough'] : ['direct', 'invoice_payment']
+  return []
+}
+
+/** What the statement's Save says it wrote: the rows it added and removed. */
+export function savedStatementNotice(added: number, removed: number): string {
+  const parts: string[] = []
+  if (added > 0) parts.push(`dodato stavki: ${added}`)
+  if (removed > 0) parts.push(`uklonjeno: ${removed}`)
+  return parts.length === 0 ? 'Izvod je sačuvan.' : `Izvod je sačuvan — ${parts.join(', ')}.`
+}
+
+/**
+ * The months the statement's Save writes into, for the closed-period check:
+ * those of the rows it adds and the rows it removes (and of the saved rows
+ * when it carries a changed statement number onto them). A saved row is not
+ * otherwise written by it, so its month does not count.
+ */
+export function monthsTouchedBySave(added: { date?: string }[], removed: { date?: string }[]): string[] {
+  const months = new Set<string>()
+  for (const r of [...added, ...removed]) if (r.date) months.add(r.date.slice(0, 7))
+  return Array.from(months).sort()
 }
 
 /** Whether any of this row's fields may be changed. */
