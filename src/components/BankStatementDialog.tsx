@@ -134,6 +134,8 @@ const SAVED_PICK_FIELDS = [
  */
 interface OwedLink {
   invoice_id: string
+  /** The invoice's number, as the grid knew it, to name it on leaving. */
+  invoice_number: string
   currency: string
   own: number
   rsd: number
@@ -983,6 +985,26 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
   }
 
+  /**
+   * Leaving the editor (Odbaci izmene, Otkaži izmenu, ×) while a payment
+   * added here is booked and its invoice link still owed: the link lives
+   * only in this grid, so it is asked first, naming the payments. Cancel
+   * keeps the editor open.
+   */
+  const confirmLeave = (leave: () => void) => {
+    const owed = rows.filter(r => r.tx_id && r.link_owed)
+    if (owed.length > 0) {
+      const list = owed.map(r => {
+        const o = r.link_owed as OwedLink
+        return `• ${srDate(r.date)} · ${fmtMoney(o.own, o.currency)} · faktura ${o.invoice_number || 'bez broja'}`
+      }).join('\n')
+      const ok = window.confirm(`Ova plaćanja su proknjižena, a nisu vezana za fakturu:\n${list}\n\n`
+        + 'Ako sada izađete, plaćanje ostaje proknjiženo bez fakture i mora se vezati u Transakcijama. Izaći ipak?')
+      if (!ok) return
+    }
+    leave()
+  }
+
   const exitEdit = () => {
     setEditing(null)
     setEditDescription('')
@@ -1069,7 +1091,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // removed by the Krediti cascade, never here.
     setRows(prev => prev.map(r => (r.id === gridId
       ? {
-        ...r, tx_id: saved.id, source: saved.table, unread: true as const,
+        ...r, tx_id: saved.id, source: saved.table, unread: true as const, link_owed: undefined,
         ...(saved.creditPayment ? { locked: true } : {}),
         ...(r.pre_books ? { pre_books: null, linked_invoice_id: '', tx_type: r.seed?.tx_type ?? r.tx_type } : {}),
       }
@@ -3001,7 +3023,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (row.tx_type === 'passthrough') {
           const payload = {
             company_id: company, bank_id: bank, partner_id: partnerId,
-            transaction_date: row.date, direction: row.pt_direction,
+            transaction_date: row.date, statement_number: statementNumber || null, direction: row.pt_direction,
             period_month: row.pt_period || null,
             currency: cur, amount, ...rowBook,
             note: row.note || row.description || null,
@@ -3077,7 +3099,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         // row booked and owing it (see `linkOwedError`).
         if (row.tx_type === 'invoice_payment' && row.linked_invoice_id) {
           const owed: OwedLink = {
-            invoice_id: row.linked_invoice_id, currency: cur, own: amount, rsd: rowBook.amount_rsd, preBooks: rowPreBooks,
+            invoice_id: row.linked_invoice_id,
+            invoice_number: rowPreBooks?.documentNumber ?? (openInvoices.find(i => i.id === row.linked_invoice_id)?.invoice_number || ''),
+            currency: cur, own: amount, rsd: rowBook.amount_rsd, preBooks: rowPreBooks,
           }
           try {
             await writeLink(txId, owed)
@@ -3362,7 +3386,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div style={s.plBadge}>Utiče na P&amp;L</div>
             <span style={s.logoText}>{brand.appName}</span>
-            <button style={s.closeBtn} onClick={onClose}>×</button>
+            <button style={s.closeBtn} onClick={() => confirmLeave(onClose)}>×</button>
           </div>
         </div>
 
@@ -3557,7 +3581,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                       <div style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>{LEGACY_EDIT}</div>
                     )}
                   </div>
-                  <button style={{ ...s.btnGhost, fontSize: '12px', padding: '6px 14px', whiteSpace: 'nowrap' as const }} onClick={exitEdit}>
+                  <button style={{ ...s.btnGhost, fontSize: '12px', padding: '6px 14px', whiteSpace: 'nowrap' as const }} onClick={() => confirmLeave(exitEdit)}>
                     ✕ Otkaži izmenu
                   </button>
                 </div>
@@ -3746,6 +3770,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                         {hasAmount ? getRowSummary(row) : <span style={{ color: DIALOG.faint }}>kliknite da razvrstate</span>}
                         {opensDialog && row.stored_split && <> · <span>podeljeno na više troškova</span></>}
                         {opensDialog && <span data-testid="opens-dialog"> · ✎ otvara se u dijalogu transakcije</span>}
+                        {row.link_owed && (
+                          <span data-testid="link-owed" style={{ fontSize: '10px', fontWeight: '500', padding: '1px 7px', borderRadius: '20px', background: DIALOG.amberFill, color: DIALOG.amber, marginLeft: '6px' }}>
+                            Proknjiženo — faktura još nije vezana; Sačuvaj ponovo je vezuje
+                          </span>
+                        )}
                       </div>
                       <button style={{ background: 'none', border: 'none', color: DIALOG.faint, fontSize: '15px', cursor: 'pointer', padding: '2px' }}
                         onClick={e => { e.stopPropagation(); removeRow(row.id) }}>×</button>
@@ -4549,7 +4578,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             {totalCredit > 0 && <span style={{ color: DIALOG.accent, marginLeft: '12px' }}>Uplate: {fmtMoney(totalCredit, defaultCurrency)}</span>}
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button style={s.btnGhost} onClick={editing ? exitEdit : onClose}>{editing ? 'Odbaci izmene' : 'Otkaži'}</button>
+            <button style={s.btnGhost} onClick={editing ? () => confirmLeave(exitEdit) : onClose}>{editing ? 'Odbaci izmene' : 'Otkaži'}</button>
             {editing ? (
               <button style={{ ...s.btnPrimary, opacity: posting ? 0.5 : 1 }}
                 onClick={handleSaveEdit} disabled={posting}>

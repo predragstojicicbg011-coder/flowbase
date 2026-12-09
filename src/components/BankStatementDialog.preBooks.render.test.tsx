@@ -1,6 +1,7 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import BankStatementDialog from './BankStatementDialog'
+import { fmtMoney } from '../utils/formatters'
 
 // ── The opened statement closes a SEF invoice from before books start ──────
 //
@@ -435,7 +436,7 @@ describe('a posted statement, reopened', () => {
   })
 
   // ── An added row booked, its link refused (final review, Important 1) ──
-  const reopenAndAddPayment = async () => {
+  const reopenAndAddPayment = async (onClose: () => void = () => {}) => {
     const BATCH = 'batch-reopened'
     mockState.tables.invoices = [{
       id: 'f1', invoice_number: 'F-1', type: 'expense', amount: 5000, amount_rsd: 5000, amount_eur: 42.66,
@@ -452,7 +453,7 @@ describe('a posted statement, reopened', () => {
       file_name: 'Izvod #7', import_type: 'manual_statement', note: '', default_currency: 'RSD',
     }
     mockState.tables.import_logs = [log]
-    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={log} />)
+    render(<BankStatementDialog onClose={onClose} onImported={() => {}} editLog={log} />)
     await waitFor(() => expect(cell('Opis', 0).value).toBe('KANCELARIJA'))
     fireEvent.click(screen.getAllByText('+ Dodaj red')[0])
     fireEvent.change(header(1).querySelector('input[type="date"]')!, { target: { value: '2026-11-12' } })
@@ -492,6 +493,74 @@ describe('a posted statement, reopened', () => {
     expect(linkInserts()).toHaveLength(2)
     expect(mockState.log.filter(l => l.kind === 'update' && l.table === 'invoices' && (l as any).filters?.some((f: any) => f[1] === 'f1')).length)
       .toBeGreaterThan(0)
+  })
+
+  // ── Follow-up round: an owed link is shown, and leaving asks first ──
+  const refusedOnce = async (onClose: () => void = () => {}) => {
+    await reopenAndAddPayment(onClose)
+    fireEvent.click(screen.getByText('F-1'))
+    mockState.linkError = { message: 'veza nije upisana' }
+    await saveEdit()
+    expect(warning()).toMatch(/je proknjižena, ali nije povezana sa fakturom/)
+  }
+
+  it('a row that owes its link carries a badge saying so', async () => {
+    await refusedOnce()
+    expect(screen.getByTestId('link-owed').textContent).toBe('Proknjiženo — faktura još nije vezana; Sačuvaj ponovo je vezuje')
+  })
+
+  it('Odbaci izmene with an owed link asks first, names the payment, and stays open on cancel', async () => {
+    await refusedOnce()
+    const ask = jest.spyOn(window, 'confirm').mockReturnValue(false)
+    fireEvent.click(screen.getByText('Odbaci izmene'))
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ask.mock.calls[0][0]).toBe('Ova plaćanja su proknjižena, a nisu vezana za fakturu:\n'
+      + `• 12.11.2026 · ${fmtMoney(1200, 'RSD')} · faktura F-1\n\n`
+      + 'Ako sada izađete, plaćanje ostaje proknjiženo bez fakture i mora se vezati u Transakcijama. Izaći ipak?')
+    expect(screen.getByText('Sačuvaj izmene')).toBeInTheDocument()
+    expect(screen.getByTestId('link-owed')).toBeInTheDocument()
+
+    ask.mockReturnValue(true)
+    fireEvent.click(screen.getByText('Odbaci izmene'))
+    await waitFor(() => expect(screen.queryByText('Sačuvaj izmene')).toBeNull())
+    ask.mockRestore()
+  })
+
+  it('× with an owed link asks first, stays open on cancel, and closes on confirm', async () => {
+    const onClose = jest.fn()
+    await refusedOnce(onClose)
+    const ask = jest.spyOn(window, 'confirm').mockReturnValue(false)
+    fireEvent.click(screen.getAllByText('×', { selector: 'button' })[0])
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    ask.mockReturnValue(true)
+    fireEvent.click(screen.getAllByText('×', { selector: 'button' })[0])
+    expect(onClose).toHaveBeenCalledTimes(1)
+    ask.mockRestore()
+  })
+
+  it('leaving with nothing owed asks nothing', async () => {
+    const onClose = jest.fn()
+    await reopenAndAddPayment(onClose)
+    const ask = jest.spyOn(window, 'confirm')
+    fireEvent.click(screen.getAllByText('×', { selector: 'button' })[0])
+    expect(ask).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    ask.mockRestore()
+  })
+
+  it('a row the entry dialog saves no longer owes its link: the dialog writes it', async () => {
+    await refusedOnce()
+    const txId = inserts('transactions')[0].id
+    fireEvent.click(header(1))
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: txId }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.queryByTestId('link-owed')).toBeNull())
+    mockState.linkError = null
+    const before = linkInserts().length
+    await saveEdit()
+    expect(linkInserts()).toHaveLength(before)
   })
 
   it('a pre-books link refused after the row is booked is owed too: neither the invoice nor the payment is added again', async () => {

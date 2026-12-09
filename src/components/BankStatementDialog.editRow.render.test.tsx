@@ -391,6 +391,17 @@ describe('a saved statement row opens in the entry dialog', () => {
     expect(softDeleted()).toEqual([])
   })
 
+  it('a pass-through added here carries the statement number, as a transactions row does (follow-up, Minor 2)', async () => {
+    await openEditor()
+    addRow('Prolaz dodat', '200')
+    clickRowSummary(1)
+    fireEvent.click(screen.getByText('Prolazna stavka'))
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await screen.findByText(/^Izvod je sačuvan/)
+    expect(wrote('passthrough')).toHaveLength(1)
+    expect(wrote('passthrough')[0].rows[0]).toMatchObject({ statement_number: '7', note: 'Prolaz dodat' })
+  })
+
   it('a row converted to a credit payment has Krediti read again, as the Transactions page does (final review, Minor 2)', async () => {
     const Probe = () => <span data-testid="credits-version">{String(useDataRefresh().versions.credits)}</span>
     render(
