@@ -1080,3 +1080,40 @@ describe('what a save reports through onSaved', () => {
     expect(onSaved).not.toHaveBeenCalled()
   })
 })
+
+// ── Fix round of the statement editor port ─────────────────────────────────
+
+describe('a pass-through period, and a row opened from a statement', () => {
+  it('an emptied period is refused by name, and nothing is written (Mintflow c3f9d50)', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1]
+    await openPassthrough(pt1)
+    const period = document.querySelector('input[type="month"]') as HTMLInputElement
+    fireEvent.change(period, { target: { value: '' } })
+    goTo('Pregled')
+    fireEvent.click(await screen.findByText(SAVE))
+    expect((await screen.findAllByText(/Period je obavezan/)).length).toBeGreaterThan(0)
+    expect(wrote('passthrough', 'update')).toEqual([])
+  })
+
+  it('opened from the statement editor, the company, bank and account currency are locked', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
+    db().rows.transactions = [row]
+    render(<TransactionDialog onClose={jest.fn()} transaction={row} lockAccount={{ currency: 'RSD' }} />)
+    await screen.findByTestId('account-locked')
+    expect(screen.getByTestId('account-locked').textContent)
+      .toBe('Stavka pripada izvodu: firma i banka, kao i valuta računa, ovde se ne menjaju.')
+    const selects = Array.from(document.querySelectorAll('select')) as HTMLSelectElement[]
+    const bank = selects.find(sel => Array.from(sel.options).some(o => o.text === 'Izaberite banku…'))!
+    const currency = selects.find(sel => Array.from(sel.options).some(o => o.value === 'EUR'))!
+    expect(bank.disabled).toBe(true)
+    expect(currency.disabled).toBe(true)
+  })
+
+  it('opened from Transactions, nothing is locked', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
+    db().rows.transactions = [row]
+    await openSaved(row)
+    expect(screen.queryByTestId('account-locked')).toBeNull()
+  })
+})

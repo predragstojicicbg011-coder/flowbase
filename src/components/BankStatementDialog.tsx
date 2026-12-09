@@ -465,6 +465,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    * `replaceSavedRow`.
    */
   const [dialogRow, setDialogRow] = useState<{ gridId: string; table: RowSource; row: any } | null>(null)
+  /** The saved row whose pre-books picker is open in the grid (see `savedPickable`). */
+  const [preBooksOpenRow, setPreBooksOpenRow] = useState<string | null>(null)
 
   const applyQuickFillRow = (rowId: string, scriptId: string) => {
     const script = quickFillScripts.find(sc => sc.id === scriptId)
@@ -716,18 +718,39 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     return () => { cancelled = true }
   }, [])
 
+  /**
+   * A saved row that may still close a SEF invoice from before books start
+   * here, in the grid (FlowBase; ruled to stay when saved rows moved to the
+   * entry dialog, which has no such picker): a `transactions` row, unlocked,
+   * not split, linked to no invoice, a direct row or an invoice payment, its
+   * money going the way its subtype says (a refund is neither). Only the
+   * picker is shown for it; the statement's Save books the invoice and links
+   * the row. Read from the row as it was loaded, so choosing an invoice does
+   * not change whether it is offered.
+   */
+  const savedPickable = (row: StatementRow): boolean => {
+    const seed = row.seed
+    if (!editing || !row.tx_id || row.locked || !seed || row.stored_split) return false
+    if ((row.source || 'transactions') !== 'transactions' || seed.linked_invoice_id) return false
+    if (seed.tx_type !== 'direct' && seed.tx_type !== 'invoice_payment') return false
+    const out = parseFloat(seed.debit) > 0
+    const inn = parseFloat(seed.credit) > 0
+    return (out && seed.tx_subtype === 'expense') || (inn && seed.tx_subtype === 'revenue')
+  }
+
   /** The list of SEF invoices from before books start a row may close, or null where none is offered. */
   const preBooksListFor = (row: StatementRow): string | null => {
-    if (!booksStart || !company || !row.partner_id || row.locked || row.tx_type !== 'invoice_payment') return null
+    if (!booksStart || !company || !row.partner_id || row.locked) return null
+    if (row.tx_type !== 'invoice_payment' && !savedPickable(row)) return null
     const isExpense = parseFloat(row.debit) > 0 ? true : parseFloat(row.credit) > 0 ? false : null
     if (isExpense === null) return null
     return preBooksListKey(company, row.partner_id, isExpense)
   }
 
   useEffect(() => {
-    if (!booksStart || !company || !expandedRow) return
-    // Only the open row shows the picker.
-    for (const row of rows.filter(r => r.id === expandedRow)) {
+    if (!booksStart || !company || (!expandedRow && !preBooksOpenRow)) return
+    // Only the open row shows the picker (a saved row: only its picker).
+    for (const row of rows.filter(r => r.id === expandedRow || r.id === preBooksOpenRow)) {
       const key = preBooksListFor(row)
       if (!key || key in preBooksLists || preBooksLoading.current.has(key)) continue
       preBooksLoading.current.add(key)
@@ -738,7 +761,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     }
     // preBooksListFor reads only booksStart, company and the row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, expandedRow, booksStart, company, preBooksLists])
+  }, [rows, expandedRow, preBooksOpenRow, booksStart, company, preBooksLists])
 
   useEffect(() => {
     for (const row of rows) {
@@ -915,6 +938,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     setRemovedRows([])
     setExpandedRow(null)
     setDialogRow(null)
+    setPreBooksOpenRow(null)
     setRows([makeRow(defaultCurrency), makeRow(defaultCurrency), makeRow(defaultCurrency)])
     setStatementNumber('')
     setError('')
@@ -1019,31 +1043,46 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (partnerErr) throw new Error(partnerErr.message)
         partnerName = partner?.name || ''
       }
-      const next = gridRowOf({
+      let next = gridRowOf({
         ...storedRowSeed(saved.table, stored, { partnerName, linkedInvoiceId, isSplit }),
         stored_advance: saved.table === 'transactions' && showsLegacyAdvance(stored),
       }, gridId)
-      // From the grid as it is now, not as it was when the save began.
-      const after = rowsRef.current.map(r => (r.id === gridId ? next : r))
-      setRows(prev => prev.map(r => (r.id === gridId ? next : r)))
 
       const problems: string[] = []
-      // The row's statement line, when the dialog changed its figure, side or
-      // date. `.select` so a write that matched no line is said.
+      // The row's statement line, when the dialog changed its figure or (on a
+      // typed statement) its date; never its sign (see `lineCorrection`).
+      // `.select` so a write that matched no line is said. The line is kept
+      // in the account's currency, so a row in another currency does not
+      // rewrite it. A correction not written leaves the row's seed at the
+      // figure and date the line still has, so the next confirm in the
+      // dialog tries it again.
       const lineId = before?.statement_line_id ?? null
-      const correction = lineId && before ? lineCorrection(next, before) : null
+      const correction = lineId && before ? lineCorrection(next, before, { fromFile: editing.fromFile }) : null
       if (lineId && before && correction) {
-        const cents = (n: number) => Math.round(n * 100)
-        const wasAmount = signedBankAmount(rowLine(before).debit, rowLine(before).credit)
-        const patch = editing.fromFile ? { amount: correction.amount } : correction
-        if (!editing.fromFile || cents(correction.amount) !== cents(wasAmount)) {
+        const accountCurrency = companyAccounts.find(a => a.id === editing.accountId)?.currency ?? null
+        const rowCurrency = next.currency || defaultCurrency
+        let written = false
+        if (!accountCurrency) {
+          problems.push('račun izvoda nije učitan, pa red izvoda nije ispravljen')
+        } else if (rowCurrency !== accountCurrency) {
+          problems.push(`valuta stavke (${rowCurrency}) nije valuta računa (${accountCurrency}), pa red izvoda nije ispravljen`)
+        } else {
           const { data: lines, error: lineErr } = await supabase.from('statement_lines')
-            .update(patch).eq('id', lineId).select('id')
+            .update(correction).eq('id', lineId).select('id')
           if (lineErr || !lines || lines.length === 0) {
             problems.push(`red izvoda nije ispravljen (${lineErr?.message || 'nijedan red izvoda nije izmenjen'})`)
+          } else {
+            written = true
           }
         }
+        if (!written && next.seed) {
+          next = { ...next, seed: { ...next.seed, date: before.date, debit: before.debit, credit: before.credit } }
+        }
       }
+      // From the grid as it is now, not as it was when the save began.
+      const shown = next
+      const after = rowsRef.current.map(r => (r.id === gridId ? shown : r))
+      setRows(prev => prev.map(r => (r.id === gridId ? shown : r)))
 
       // The header's date span, from the rows that are saved. `.select` so a
       // write that matched no log is an error, not a silent success.
@@ -1058,7 +1097,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
-      setError(`Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
+      // Nothing after the read was written: with a statement line, that line
+      // and the statement's dates may still say what they said before. The
+      // grid row kept its old figure and date, so confirming it again in the
+      // dialog corrects them.
+      setError(before?.statement_line_id
+        ? `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Red izvoda i datumi izvoda možda nisu ispravljeni — otvorite stavku ponovo i potvrdite je.`
+        : `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
     }
   }
 
@@ -2588,7 +2633,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       const why = advanceProblem(editable)
       if (why) { setError(`${why} Ništa nije promenjeno.`); return }
     }
-    const preBooks = preBooksPicksOf(editable)
+    // Saved rows that close a SEF invoice from before books start: booked
+    // with the added rows' picks, before the first write.
+    const savedPickRows = rows.filter(r => savedPickable(r) && preBooksPickOf(r))
+    const preBooks = preBooksPicksOf([...editable, ...savedPickRows])
     if (preBooks.why) { setError(preBooks.why); return }
     // A statement posted on an account: every row stays in that account's
     // currency, a row added to it included.
@@ -2620,7 +2668,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
 
     const bookRow = makeBooker()
     try {
-      for (const row of editable) await bookRow(rowAmount(row).amount, row.currency || defaultCurrency, row.date)
+      for (const row of [...editable, ...savedPickRows]) await bookRow(rowAmount(row).amount, row.currency || defaultCurrency, row.date)
       for (const { candidate } of preBooks.picks) {
         if (candidate.issueDate) await bookRow(candidate.amount, candidate.currency, candidate.issueDate)
       }
@@ -2637,7 +2685,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // added, the rows removed, and the saved rows when the statement number
     // is carried onto them.
     try {
-      const months = monthsTouchedBySave([...editable, ...numbered], removedRows)
+      // A new number on a typed statement reaches every line of the batch
+      // (below), so the month of every row of it counts: pass-through and
+      // credit rows too.
+      const lineRows = numberChanged && !editing.fromFile ? rows.filter(r => r.tx_id) : []
+      const months = monthsTouchedBySave([...editable, ...numbered, ...lineRows, ...savedPickRows], removedRows)
       const { data: flag } = await supabase.from('feature_flags').select('enabled').eq('name', 'period_lock').single()
       if (flag?.enabled !== false && months.length > 0) {
         const { data: closed } = await supabase.from('closed_periods')
@@ -2875,6 +2927,48 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         }
       }
 
+      // ── Saved rows that close a SEF invoice from before books start ────────
+      //
+      // The invoice is booked above. The row becomes its payment (no P&L of
+      // its own, as an invoice payment is posted) and is linked to it, as an
+      // added row is. `.select` so a row gone since it was loaded is said.
+      for (const row of savedPickRows) {
+        const pick = preBooksPickOf(row) as PreBooksCandidate
+        const invoiceId = preBooksIds[row.id]
+        if (!invoiceId) throw new Error(`Stavka ${row.date}: faktura iz perioda pre početka knjiga nije proknjižena.`)
+        const { amount } = rowAmount(row)
+        const cur = row.currency || defaultCurrency
+        const rowBook = await bookRow(amount, cur, row.date)
+        const { data: changed, error: updErr } = await supabase.from('transactions').update({
+          type: 'invoice_payment', pl_impact: false, is_advance: false,
+          pl_category: null, pl_subcategory: null, department: null, dept_subcategory: null,
+          expense_description: null, revenue_stream: null, project_id: null,
+          cf_type: null, cf_frequency: null, cf_next_month_est: null,
+        }).eq('id', row.tx_id as string).select('id')
+        if (updErr) throw updErr
+        if (!changed || changed.length !== 1) {
+          throw new Error(`Stavka ${row.date}: nije mogla da se izmeni — možda je u međuvremenu obrisana.`)
+        }
+        const { data: inv, error: invErr } = await supabase.from('invoices')
+          .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
+          .eq('id', invoiceId).single()
+        if (invErr || !inv) {
+          throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, invErr?.message || 'faktura nije pronađena')}`)
+        }
+        const settled = settlementFor({ invoice: inv, paymentCurrency: cur, paymentOwn: amount, paymentRsd: rowBook.amount_rsd })
+        const { error: linkErr } = await supabase.from('invoice_transaction_links').insert({
+          invoice_id: invoiceId, transaction_id: row.tx_id, ...linkAmountsFromOwn(settled.own, inv),
+        })
+        if (linkErr) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, linkErr.message)}`)
+        touchedInvoices.add(invoiceId)
+        // Linked now: no longer offered, so a save tried again after a later
+        // failure does not link it a second time.
+        setRows(prev => prev.map(r => (r.id === row.id ? {
+          ...r, linked_invoice_id: invoiceId, pre_books: null,
+          seed: r.seed ? { ...r.seed, tx_type: 'invoice_payment' as const, linked_invoice_id: invoiceId } : r.seed,
+        } : r)))
+      }
+
       for (const invoiceId of Array.from(touchedInvoices)) await refreshInvoiceStatus(invoiceId)
 
       // ── The statement number, onto the saved rows, only when it changed ───
@@ -2914,7 +3008,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }).eq('id', editing.logId)
       if (logErr) throw logErr
 
-      setNotice(savedStatementNotice(editable.length, removedRows.length))
+      setNotice(savedStatementNotice(editable.length, removedRows.length, savedPickRows.length))
       exitEdit()
       if (linesKept > 0) setError(linesKeptText(linesKept))
       setHistoryVersion(v => v + 1)
@@ -2937,6 +3031,72 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         + (linesKept > 0 ? ` ${linesKeptText(linesKept)}` : ''))
     }
     setPosting(false)
+  }
+
+  /**
+   * After the regular open invoices, in amber and apart from them: the
+   * partner's SEF invoices from before books start, in the row's direction.
+   * Never in the regular list or its order. A saved row (`savedPickable`)
+   * shows this alone; choosing one makes it an invoice payment on Save.
+   */
+  const preBooksPicker = (row: StatementRow) => {
+    const key = preBooksListFor(row)
+    const entry = key ? preBooksLists[key] : undefined
+    if (!booksStart || !entry) return null
+    const shown = filterPreBooks(entry.items, invoiceSearch[row.id] || '', row.partner_name)
+    if (!entry.error && shown.length === 0) return null
+    return (
+      <div data-testid={`pre-books-${row.id}`} style={{ marginTop: '10px' }}>
+        <div style={{ fontSize: '11px', color: DIALOG.amber, marginBottom: '6px' }}>
+          {PRE_BOOKS_PICK_TEXT.groupTitle(booksStart)}
+        </div>
+        {entry.error && <div style={{ fontSize: '11px', color: DIALOG.dim, marginBottom: '6px' }}>{entry.error}</div>}
+        <div style={{ maxHeight: '180px', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: '4px' }}>
+          {shown.map(c => {
+            const selected = row.linked_invoice_id === preBooksPickId(c)
+            return (
+              <div key={preBooksKey(c)} data-testid="pre-books-option"
+                style={{ padding: '8px 10px', borderRadius: '7px', border: selected ? '1.5px solid ' + DIALOG.amber : '0.5px solid ' + DIALOG.border, background: selected ? DIALOG.amberFill : DIALOG.raised, cursor: 'pointer' }}
+                onClick={e => {
+                  e.stopPropagation()
+                  updateRow(row.id, { linked_invoice_id: preBooksPickId(c), pre_books: c, ...(row.tx_id ? { tx_type: 'invoice_payment' as const } : {}) })
+                }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' as const }}>
+                      <span style={{ fontSize: '12px', fontWeight: '600', color: DIALOG.text, fontFamily: 'monospace' }}>{c.documentNumber || 'bez broja'}</span>
+                      <span style={{ fontSize: '10px', color: DIALOG.amber, background: DIALOG.amberFill, padding: '1px 6px', borderRadius: '4px' }}>{PRE_BOOKS_PICK_TEXT.label(booksStart)}</span>
+                    </div>
+                    <div style={{ fontSize: '10px', color: DIALOG.dim, marginTop: '2px' }}>
+                      {c.issueDate ? srDate(c.issueDate) : '—'} · {PRE_BOOKS_PICK_TEXT.source(c)}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '12px', fontWeight: '600', color: DIALOG.text, flexShrink: 0 }}>{fmtMoney(c.amount, c.currency)}</div>
+                </div>
+                {c.hasProposal && (
+                  <div style={{ fontSize: '10px', color: DIALOG.amber, marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  /** The pre-books invoice a row will close, said under the picker. */
+  const preBooksPickNote = (row: StatementRow) => {
+    const pick = preBooksPickOf(row)
+    if (!pick || !booksStart) return null
+    return (
+      <div style={{ marginTop: '8px', background: DIALOG.amberFill, border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: DIALOG.amber }}>
+        💳 {PRE_BOOKS_PICK_TEXT.proposal(pick, booksStart)} <strong>{fmtMoney(pick.amount, pick.currency)}</strong>
+        {pick.hasProposal && <div style={{ marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>}
+        {preBooksBooks[preBooksKey(pick)] === null && pick.currency !== (row.currency || defaultCurrency) && (
+          <div style={{ marginTop: '4px' }}>{PRE_BOOKS_PICK_TEXT.fxUnavailable(pick)}</div>
+        )}
+      </div>
+    )
   }
 
   const bankAccounts = accountsOfBank(companyAccounts.filter(a => a.company_id === company), bank)
@@ -3409,6 +3569,28 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                         onClick={e => { e.stopPropagation(); removeRow(row.id) }}>×</button>
                     </div>
 
+                    {/* A saved row may still close a SEF invoice from before
+                        books start: only that picker, never the whole panel. */}
+                    {opensDialog && savedPickable(row) && booksStart && row.partner_id && (
+                      <div data-testid="saved-pre-books" style={{ padding: '0 10px 8px' }}>
+                        <button style={{ ...s.addRowBtn, fontSize: '11px', padding: '4px 10px', borderColor: DIALOG.amber, color: DIALOG.amber }}
+                          onClick={e => { e.stopPropagation(); setPreBooksOpenRow(preBooksOpenRow === row.id ? null : row.id) }}>
+                          💳 Zatvori fakturu sa SEF-a {PRE_BOOKS_PICK_TEXT.label(booksStart)}
+                        </button>
+                        {preBooksOpenRow === row.id && preBooksPicker(row)}
+                        {preBooksPickNote(row)}
+                        {preBooksPickOf(row) && (
+                          <button style={{ ...s.btnGhost, fontSize: '11px', padding: '4px 10px', marginTop: '6px' }}
+                            onClick={e => {
+                              e.stopPropagation()
+                              updateRow(row.id, { linked_invoice_id: '', pre_books: null, tx_type: row.seed?.tx_type || row.tx_type })
+                            }}>
+                            Poništi izbor
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {/* Expanded classification panel */}
                     {isExpanded && (
                       <div style={{ padding: '14px 16px', borderTop: '0.5px solid ' + DIALOG.border, background: DIALOG.panel, borderRadius: '0 0 9px 9px' }}>
@@ -3605,64 +3787,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                   </div>
                                 </>
                               )}
-                              {(() => {
-                                // After the regular open invoices, in amber and
-                                // apart from them: the partner's SEF invoices
-                                // from before books start, in the row's
-                                // direction. Never in the list above or its order.
-                                const key = preBooksListFor(row)
-                                const entry = key ? preBooksLists[key] : undefined
-                                if (!booksStart || !entry) return null
-                                const shown = filterPreBooks(entry.items, invoiceSearch[row.id] || '', row.partner_name)
-                                if (!entry.error && shown.length === 0) return null
-                                return (
-                                  <div data-testid={`pre-books-${row.id}`} style={{ marginTop: '10px' }}>
-                                    <div style={{ fontSize: '11px', color: DIALOG.amber, marginBottom: '6px' }}>
-                                      {PRE_BOOKS_PICK_TEXT.groupTitle(booksStart)}
-                                    </div>
-                                    {entry.error && <div style={{ fontSize: '11px', color: DIALOG.dim, marginBottom: '6px' }}>{entry.error}</div>}
-                                    <div style={{ maxHeight: '180px', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: '4px' }}>
-                                      {shown.map(c => {
-                                        const selected = row.linked_invoice_id === preBooksPickId(c)
-                                        return (
-                                          <div key={preBooksKey(c)} data-testid="pre-books-option"
-                                            style={{ padding: '8px 10px', borderRadius: '7px', border: selected ? '1.5px solid ' + DIALOG.amber : '0.5px solid ' + DIALOG.border, background: selected ? DIALOG.amberFill : DIALOG.raised, cursor: 'pointer' }}
-                                            onClick={e => { e.stopPropagation(); updateRow(row.id, { linked_invoice_id: preBooksPickId(c), pre_books: c }) }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                                              <div style={{ minWidth: 0, flex: 1 }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' as const }}>
-                                                  <span style={{ fontSize: '12px', fontWeight: '600', color: DIALOG.text, fontFamily: 'monospace' }}>{c.documentNumber || 'bez broja'}</span>
-                                                  <span style={{ fontSize: '10px', color: DIALOG.amber, background: DIALOG.amberFill, padding: '1px 6px', borderRadius: '4px' }}>{PRE_BOOKS_PICK_TEXT.label(booksStart)}</span>
-                                                </div>
-                                                <div style={{ fontSize: '10px', color: DIALOG.dim, marginTop: '2px' }}>
-                                                  {c.issueDate ? srDate(c.issueDate) : '—'} · {PRE_BOOKS_PICK_TEXT.source(c)}
-                                                </div>
-                                              </div>
-                                              <div style={{ fontSize: '12px', fontWeight: '600', color: DIALOG.text, flexShrink: 0 }}>{fmtMoney(c.amount, c.currency)}</div>
-                                            </div>
-                                            {c.hasProposal && (
-                                              <div style={{ fontSize: '10px', color: DIALOG.amber, marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>
-                                            )}
-                                          </div>
-                                        )
-                                      })}
-                                    </div>
-                                  </div>
-                                )
-                              })()}
-                              {(() => {
-                                const pick = preBooksPickOf(row)
-                                if (!pick || !booksStart) return null
-                                return (
-                                  <div style={{ marginTop: '8px', background: DIALOG.amberFill, border: '0.5px solid ' + DIALOG.amber, borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: DIALOG.amber }}>
-                                    💳 {PRE_BOOKS_PICK_TEXT.proposal(pick, booksStart)} <strong>{fmtMoney(pick.amount, pick.currency)}</strong>
-                                    {pick.hasProposal && <div style={{ marginTop: '4px' }}>{PRE_BOOKS_TEXT.proposalWarning}</div>}
-                                    {preBooksBooks[preBooksKey(pick)] === null && pick.currency !== (row.currency || defaultCurrency) && (
-                                      <div style={{ marginTop: '4px' }}>{PRE_BOOKS_PICK_TEXT.fxUnavailable(pick)}</div>
-                                    )}
-                                  </div>
-                                )
-                              })()}
+                              {preBooksPicker(row)}
+                              {preBooksPickNote(row)}
                               {linkedInvoice && (
                                 <div style={{ marginTop: '8px', background: DIALOG.blueFill, border: '0.5px solid ' + DIALOG.blue, borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: DIALOG.blue }}>
                                   💳 Zatvara: <strong>{linkedInvoice.partner_name}</strong>
@@ -4414,6 +4540,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       <TransactionDialog
         transaction={dialogRow.row}
         sourceTable={dialogRow.table}
+        lockAccount={{ currency: editing?.accountId ? (companyAccounts.find(a => a.id === editing.accountId)?.currency ?? null) : null }}
         onClose={() => setDialogRow(null)}
         onSaved={saved => { replaceSavedRow(dialogRow.gridId, saved) }} />
     )}

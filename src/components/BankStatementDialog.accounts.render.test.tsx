@@ -110,7 +110,7 @@ jest.mock('./TransactionDialog', () => {
   return {
     __esModule: true,
     default: function TransactionDialogStub(p: any) {
-      return R.createElement('div', { 'data-testid': 'transaction-dialog' },
+      return R.createElement('div', { 'data-testid': 'transaction-dialog', 'data-lock': JSON.stringify(p.lockAccount ?? null) },
         R.createElement('button', {
           onClick: () => {
             const g = globalThis as any
@@ -551,6 +551,162 @@ describe('a reopened statement keeps its lines', () => {
 })
 
 // ── Fix round 1 ─────────────────────────────────────────────────────────────
+
+// ── Fix round of the statement editor port (controller's rulings) ──────────
+
+describe('a saved row corrected in the entry dialog, and its line', () => {
+  const BATCH = 'batch-old'
+  const stored = (over: Record<string, unknown>): any => ({
+    import_batch_id: BATCH, partner_id: null, statement_number: '7',
+    currency: 'RSD', exchange_rate: 1, eur_rate: 117.2, type: 'direct', status: 'posted',
+    is_advance: false, pl_impact: true, reference_number: null, model: null, account_number: null,
+    revenue_stream: null, pl_subcategory: null, dept_subcategory: null, expense_description: null, project_id: null,
+    cf_type: null, cf_frequency: null, cf_next_month_est: null, ...over,
+  })
+  const COST = stored({
+    id: 'tx-1', note: 'Placanje robe', transaction_date: '2026-11-03', tx_subtype: 'expense',
+    amount: 1500, amount_rsd: 1500, amount_eur: 12.8, pl_category: 'Kancelarija', department: 'Uprava', statement_line_id: 'l1',
+  })
+  const INCOME = stored({
+    id: 'tx-2', note: 'Uplata kupca', transaction_date: '2026-11-04', tx_subtype: 'revenue',
+    amount: 9000, amount_rsd: 9000, amount_eur: 76.79, statement_line_id: 'l2',
+  })
+  const PT_IN = {
+    id: 'pt-1', import_batch_id: BATCH, company_id: 'co', bank_id: 'b1', partner_id: null, direction: 'in',
+    status: 'unpaired', transaction_date: '2026-11-05', period_month: '2026-11', currency: 'RSD',
+    amount: 700, amount_rsd: 700, amount_eur: 5.97, note: 'Prolaz', statement_line_id: 'l3',
+  }
+  const reopen = async (log: Record<string, unknown> = {}, passthrough: any[] = [PT_IN]) => {
+    mockState.tables.transactions = [COST, INCOME]
+    mockState.tables.passthrough = passthrough
+    mockState.tables.statement_lines = [
+      { id: 'l1', import_batch_id: BATCH }, { id: 'l2', import_batch_id: BATCH }, { id: 'l3', import_batch_id: BATCH },
+    ]
+    const editLog = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
+      import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,
+    }
+    mockState.tables.import_logs = [editLog]
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={editLog} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Placanje robe'))
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+  }
+  const lineWrites = () => mockState.writes.filter(w => w.table === 'statement_lines')
+  /** Let the dialog save onto a table of its choosing and report it. */
+  const dialogSavesIn = async (index: number, table: 'transactions' | 'passthrough', id: string, write: () => void) => {
+    fireEvent.click(header(index))
+    await screen.findByTestId('transaction-dialog')
+    const g = globalThis as any
+    g.__dialogSaves = write
+    g.__nextSave = { table, id }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.queryByTestId('transaction-dialog')).toBeNull())
+  }
+
+  it('opens the dialog with the company, bank and the account\'s currency locked', async () => {
+    await reopen()
+    fireEvent.click(header(0))
+    const d = await screen.findByTestId('transaction-dialog')
+    expect(JSON.parse(d.getAttribute('data-lock') as string)).toEqual({ currency: 'RSD' })
+  })
+
+  it('a row in another currency than the account does not rewrite the line, and says so (I1)', async () => {
+    await reopen()
+    await dialogSaves('tx-1', { currency: 'EUR', amount: 20, amount_rsd: 2344, amount_eur: 20 })
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali valuta stavke (EUR) nije valuta računa (RSD), pa red izvoda nije ispravljen.'))
+    expect(lineWrites()).toEqual([])
+  })
+
+  it('an uplata reclassified as an expense keeps its line on a typed statement (I2)', async () => {
+    await reopen()
+    await dialogSaves('tx-2', { tx_subtype: 'expense' }, 1)
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
+    expect(lineWrites()).toEqual([])
+  })
+
+  it('an uplata reclassified with a new figure keeps the bank\'s plus on a file statement (I2)', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    await dialogSaves('tx-2', { tx_subtype: 'expense', amount: 9500, amount_rsd: 9500, amount_eur: 81.06 }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: 9500 }, filters: [['id', 'l2']] }])
+  })
+
+  it('a pass-through turned from UPLATA to ISPLATA keeps its line (I2)', async () => {
+    await reopen()
+    await dialogSavesIn(2, 'passthrough', 'pt-1', () => {
+      mockState.tables.passthrough = mockState.tables.passthrough.map((r: any) => ({ ...r, direction: 'out' }))
+    })
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
+    expect(lineWrites()).toEqual([])
+    expect(cell('Isplata', 2).value).toBe('700')
+  })
+
+  it('a row moved to pass-through keeps its line, the line is corrected, and × then takes it (7)', async () => {
+    await reopen()
+    await dialogSavesIn(0, 'passthrough', 'pt-m', () => {
+      mockState.tables.passthrough = [...mockState.tables.passthrough, {
+        ...PT_IN, id: 'pt-m', direction: 'out', transaction_date: '2026-11-03', amount: 1600, amount_rsd: 1600,
+        amount_eur: 13.65, note: 'Placanje robe', statement_line_id: 'l1',
+      }]
+    })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] }])
+    fireEvent.click(within(header(0)).getByText('×'))
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await screen.findByText(/Izvod je sačuvan/)
+    expect(rpcs('soft_delete_row')).toEqual([{ p_table: 'passthrough', p_id: 'pt-m', p_deleted_by: null }])
+    expect(writesOf('statement_lines', 'delete').map(w => w.filters)).toEqual([[['id', 'l1']]])
+  })
+
+  it('a read-back that fails says the line and dates may be uncorrected and how to fix it (I3)', async () => {
+    await reopen()
+    const g = globalThis as any
+    fireEvent.click(header(0))
+    await screen.findByTestId('transaction-dialog')
+    g.__dialogSaves = () => { mockState.tables.transactions = mockState.tables.transactions.filter((t: any) => t.id !== 'tx-1') }
+    g.__nextSave = { table: 'transactions', id: 'tx-1' }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: stavka tx-1 nije mogla ponovo da se pročita. '
+      + 'Red izvoda i datumi izvoda možda nisu ispravljeni — otvorite stavku ponovo i potvrdite je.'))
+    expect(lineWrites()).toEqual([])
+  })
+
+  it('a line write that fails is tried again on the next confirm (I3)', async () => {
+    await reopen()
+    mockState.tables.statement_lines = []
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen).'))
+    // The grid shows the saved figure, and still remembers the line's.
+    expect(cell('Isplata', 0).value).toBe('1600')
+
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }]
+    await dialogSaves('tx-1', {})
+    await waitFor(() => expect(lineWrites()).toHaveLength(2))
+    expect(lineWrites()[1]).toEqual({ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] })
+  })
+
+  it('a new number on a typed statement weighs the month of every row its lines reach (5)', async () => {
+    mockState.tables.feature_flags = [{ name: 'period_lock', enabled: true }]
+    // Only the pass-through sits in the closed month: no transactions row does.
+    await reopen({}, [{ ...PT_IN, transaction_date: '2026-10-30', period_month: '2026-10' }])
+    mockState.tables.closed_periods = [{ company_id: 'co', period: '2026-10-01' }]
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(warning()).toContain('Period 2026-10 je zaključan za ovu firmu'))
+    expect(lineWrites()).toEqual([])
+    expect(writesOf('transactions', 'update')).toEqual([])
+  })
+
+  it('a file statement: a new number does not weigh the pass-through month, its lines keep their number (5)', async () => {
+    mockState.tables.feature_flags = [{ name: 'period_lock', enabled: true }]
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' }, [{ ...PT_IN, transaction_date: '2026-10-30', period_month: '2026-10' }])
+    mockState.tables.closed_periods = [{ company_id: 'co', period: '2026-10-01' }]
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await screen.findByText(/Izvod je sačuvan/)
+    expect(lineWrites()).toEqual([])
+  })
+})
 
 describe('fix round 1: the post', () => {
   it('a refused statement record is said, and the post is not called finished', async () => {

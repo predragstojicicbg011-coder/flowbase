@@ -72,8 +72,9 @@ jest.mock('../supabase', () => {
         return { data: st.single ? made[0] : made, error: null }
       }
       if (st.op === 'update') {
-        mockState.log.push({ kind: 'update', table, payload: st.payload })
-        return { data: null, error: null }
+        mockState.log.push({ kind: 'update', table, payload: st.payload, filters: [...st.filters] } as any)
+        // The rows it matched, as `.select` returns them.
+        return { data: all.filter(matches).map(r => ({ id: r.id })), error: null }
       }
       if (st.op === 'delete') return { data: null, error: null }
       const rows = all.filter(matches)
@@ -398,6 +399,97 @@ describe('a posted statement, reopened', () => {
     expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'pre-inv-1', allocated_amount: 1200 })])
     // The saved row is not written by this Save.
     expect(mockState.log.filter(l => l.kind === 'update' && l.table === 'transactions')).toEqual([])
+  })
+})
+
+describe('a posted statement, reopened: a saved row (I4, restored)', () => {
+  const BATCH = 'batch-reopened'
+  const reopenWith = async (over: Record<string, unknown>) => {
+    mockState.tables.transactions = [{
+      id: 'tx-1', import_batch_id: BATCH, transaction_date: '2026-11-12', partner_id: 'p1', statement_number: '7',
+      type: 'invoice_payment', tx_subtype: 'expense', pl_impact: false, is_advance: false, note: 'PLACANJE UF-77',
+      currency: 'RSD', amount: 1200, amount_rsd: 1200, amount_eur: 10.24, exchange_rate: 1, eur_rate: 117.2,
+      status: 'posted', reference_number: null, model: null, account_number: null, ...over,
+    }]
+    const log = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1',
+      file_name: 'Izvod #7', import_type: 'manual_statement', note: '', default_currency: 'RSD',
+    }
+    mockState.tables.import_logs = [log]
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={log} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe(String(over.note ?? 'PLACANJE UF-77')))
+  }
+  const savedPicker = async () => {
+    fireEvent.click(await screen.findByText(`💳 Zatvori fakturu sa SEF-a ${LABEL}`))
+    await screen.findByText(TITLE)
+  }
+  const saveIt = async () => {
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(warning() || screen.queryByText(/Izvod je sačuvan/)?.textContent || '').not.toBe(''))
+  }
+  const txUpdates = () => mockState.log.filter(l => l.kind === 'update' && l.table === 'transactions')
+
+  it('a payment saved with no invoice can close one: booked first, then linked to the stored line', async () => {
+    await reopenWith({})
+    // Only the picker: the row's whole panel is not opened.
+    expect(screen.queryByText('Plaćanje fakture')).toBeNull()
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    await saveIt()
+    expect(warning()).toBe('')
+    expect(screen.getByText('Izvod je sačuvan — povezano sa fakturom: 1.')).toBeInTheDocument()
+
+    expect(rpcs('book_pre_books_invoice').map(b => b.args.p_source_id)).toEqual(['ar-1'])
+    const order = mockState.log.map(l => l.kind === 'rpc' ? l.fn : `${l.kind}:${l.table}`)
+    expect(order.indexOf('book_pre_books_invoice')).toBeLessThan(order.indexOf('update:transactions'))
+    expect(txUpdates()).toHaveLength(1)
+    expect(txUpdates()[0]).toMatchObject({ payload: { type: 'invoice_payment', pl_impact: false, pl_category: null }, filters: [['id', 'tx-1']] })
+    expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'pre-inv-1', transaction_id: 'tx-1', allocated_amount: 1200 })])
+    expect(inserts('transactions')).toEqual([])
+  })
+
+  it('a direct cost becomes the invoice\u2019s payment, its P&L cleared', async () => {
+    await reopenWith({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija', department: 'Uprava', note: 'ROBA' })
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    await saveIt()
+    expect(warning()).toBe('')
+    expect(txUpdates()[0]).toMatchObject({
+      payload: { type: 'invoice_payment', pl_impact: false, pl_category: null, department: null, is_advance: false },
+    })
+    expect(inserts('invoice_transaction_links')).toEqual([expect.objectContaining({ transaction_id: 'tx-1' })])
+  })
+
+  it('a choice taken back writes nothing', async () => {
+    await reopenWith({})
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    fireEvent.click(screen.getByText('Poništi izbor'))
+    await saveIt()
+    expect(rpcs('book_pre_books_invoice')).toEqual([])
+    expect(txUpdates()).toEqual([])
+    expect(inserts('invoice_transaction_links')).toEqual([])
+  })
+
+  it('a row already linked, or a refund, is not offered one', async () => {
+    mockState.tables.invoice_transaction_links = [{ invoice_id: 'f1', transaction_id: 'tx-1', allocated_amount: 1200 }]
+    await reopenWith({})
+    expect(screen.queryByText(`💳 Zatvori fakturu sa SEF-a ${LABEL}`)).toBeNull()
+  })
+
+  it('a refund (money in on an expense) is not offered one', async () => {
+    await reopenWith({ type: 'direct', pl_impact: true, amount: -1200, amount_rsd: -1200, amount_eur: -10.24, note: 'POVRACAJ' })
+    expect(screen.queryByText(`💳 Zatvori fakturu sa SEF-a ${LABEL}`)).toBeNull()
+  })
+
+  it('a row gone since it was opened is said, and nothing is linked', async () => {
+    await reopenWith({})
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    mockState.tables.transactions = []
+    await saveIt()
+    expect(warning()).toContain('Stavka 2026-11-12: nije mogla da se izmeni — možda je u međuvremenu obrisana.')
+    expect(inserts('invoice_transaction_links')).toEqual([])
   })
 })
 

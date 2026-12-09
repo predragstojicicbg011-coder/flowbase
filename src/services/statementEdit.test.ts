@@ -418,8 +418,17 @@ describe('the statement line a row was booked from', () => {
   it('treats 1500 and 1500.00 as the same figure', () => expect(lineCorrection({ ...seed, debit: '1500.00' }, seed)).toBeNull())
   it('rewrites the amount when the figure changed', () =>
     expect(lineCorrection({ ...seed, debit: '1600' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1600 }))
-  it('turns the sign when the figure moved to the other box', () =>
-    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed)).toEqual({ statement_date: '2026-11-03', amount: 1500 }))
+  it('keeps the bank\'s sign when a reclassification moved the figure to the other box', () =>
+    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed)).toBeNull())
+  it('a new figure in the other box keeps the bank\'s sign too', () =>
+    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1600' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1600 }))
+  it('an incoming line keeps its plus when the row is made an expense', () =>
+    expect(lineCorrection({ date: '2026-11-03', debit: '900', credit: '' }, { date: '2026-11-03', debit: '', credit: '900' })).toBeNull())
+  it('a file statement\'s line takes only a new amount, never a new date', () => {
+    expect(lineCorrection({ ...seed, date: '2026-11-07' }, seed, { fromFile: true })).toBeNull()
+    expect(lineCorrection({ ...seed, date: '2026-11-07', debit: '1600' }, seed, { fromFile: true })).toEqual({ amount: -1600 })
+    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed, { fromFile: true })).toBeNull()
+  })
   it('moves the line with the date', () =>
     expect(lineCorrection({ ...seed, date: '2026-11-04' }, seed)).toEqual({ statement_date: '2026-11-04', amount: -1500 }))
   it('a row typed in now has nothing to correct', () => expect(lineCorrection(seed, null)).toBeNull())
@@ -433,6 +442,7 @@ describe('a saved statement row is corrected in the entry dialog', () => {
     expect(savedStatementNotice(1, 0)).toBe('Izvod je sačuvan — dodato stavki: 1.')
     expect(savedStatementNotice(2, 1)).toBe('Izvod je sačuvan — dodato stavki: 2, uklonjeno: 1.')
     expect(savedStatementNotice(0, 3)).toBe('Izvod je sačuvan — uklonjeno: 3.')
+    expect(savedStatementNotice(0, 0, 1)).toBe('Izvod je sačuvan — povezano sa fakturom: 1.')
   })
 
   it('monthsTouchedBySave is the months of added and removed rows only', () => {

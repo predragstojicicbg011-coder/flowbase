@@ -98,6 +98,13 @@ interface Props {
    * was saved. Not called when nothing was saved, and never for a new row.
    */
   onSaved?: (saved: SavedRow) => void
+  /**
+   * Opened from the statement editor: the row belongs to that statement, so
+   * its company and bank are not changed here. `currency`, when the
+   * statement is on a company account: the account's currency, which the
+   * row keeps too (the statement line is kept in it).
+   */
+  lockAccount?: { currency: string | null }
 }
 
 /**
@@ -158,7 +165,7 @@ interface ValidationErrors { [key: string]: string }
 const PAIR_COLUMNS = 'id, company_id, direction, status, pair_id, transaction_date, period_month, '
   + 'currency, amount, amount_rsd, partners(name), banks(name)'
 
-export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions', onSaved }: Props) {
+export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions', onSaved, lockAccount }: Props) {
   // The row being edited, and where it lives. Null on both counts for a new
   // transaction, which is an insert and can never be a move.
   const rowId: string | null = transaction?.id ?? null
@@ -680,12 +687,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       })
       if (whyAdvance) e.advance = whyAdvance
     }
+    // The period is NOT NULL on a pass-through entry; an empty field would
+    // otherwise come back as the database's own refusal (Mintflow c3f9d50).
+    if (txType === 'passthrough' && !ptPeriodMonth) e.ptPeriod = 'Period je obavezan'
     return e
   }
 
   useEffect(() => {
     setErrors(runValidation())
-  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, selectedInstallmentIds, selectedCreditId, creditLeg, credits, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines]) // eslint-disable-line
+  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, selectedInstallmentIds, selectedCreditId, creditLeg, credits, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines, ptPeriodMonth]) // eslint-disable-line
 
   useEffect(() => {
     const load = async () => {
@@ -1356,7 +1366,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       return
     }
 
-    setTouched({ companyId: true, bankId: true, currency: true, txDate: true, linkedInvoices: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true })
+    setTouched({ companyId: true, bankId: true, currency: true, txDate: true, linkedInvoices: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true, ptPeriod: true })
     const e = runValidation()
     if (Object.keys(e).length > 0) { setShowValidationSummary(true); return }
     setPostError('')
@@ -2817,6 +2827,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     <div style={s.field}>
                       <label style={s.lbl}>Firma <span style={s.req}>*</span></label>
                       <select style={{ ...s.select, ...(fieldErr('companyId') ? s.inputError : {}) }} value={companyId}
+                        disabled={!!lockAccount}
                         onChange={e => { setCompanyId(e.target.value); touch('companyId') }} onBlur={() => touch('companyId')}>
                         <option value="">Izaberite firmu…</option>
                         {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -2827,6 +2838,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   <div style={s.field}>
                     <label style={s.lbl}>Banka / račun <span style={s.req}>*</span></label>
                     <select style={{ ...s.select, ...(fieldErr('bankId') ? s.inputError : {}) }} value={bankId}
+                      disabled={!!lockAccount}
                       onChange={e => { setBankId(e.target.value); touch('bankId') }} onBlur={() => touch('bankId')}>
                       <option value="">Izaberite banku…</option>
                       {banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -2834,10 +2846,16 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     {fieldErr('bankId') && <span style={s.errorMsg}>{fieldErr('bankId')}</span>}
                   </div>
                 </div>
+                {lockAccount && (
+                  <div data-testid="account-locked" style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
+                    Stavka pripada izvodu: firma i banka{lockAccount.currency ? ', kao i valuta računa,' : ''} ovde se ne menjaju.
+                  </div>
+                )}
                 <div style={s.row2}>
                   <div style={s.field}>
                     <label style={s.lbl}>Valuta <span style={s.req}>*</span></label>
                     <select style={{ ...s.select, ...(fieldErr('currency') ? s.inputError : {}) }} value={currency}
+                      disabled={!!lockAccount?.currency}
                       onChange={e => { setCurrency(e.target.value); touch('currency') }} onBlur={() => touch('currency')}>
                       <option value="">Izaberite…</option>
                       {(companies.find(c => c.id === companyId)?.currencies || DOCUMENT_CURRENCIES).map((cur: string) => (
@@ -2845,6 +2863,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                       ))}
                     </select>
                     {fieldErr('currency') && <span style={s.errorMsg}>{fieldErr('currency')}</span>}
+                    {lockAccount?.currency && currency && currency !== lockAccount.currency && (
+                      <span style={s.errorMsg}>Valuta stavke ({currency}) nije valuta računa ({lockAccount.currency}) — red izvoda se ne ispravlja.</span>
+                    )}
                   </div>
                   <div style={s.field}>
                     <label style={s.lbl}>Broj izvoda</label>
@@ -3043,8 +3064,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                       </div>
                     </div>
                     <div style={s.field}>
-                      <label style={s.lbl}>Period</label>
-                      <input type="month" style={s.input} value={ptPeriodMonth} onChange={e => setPtPeriodMonth(e.target.value)} />
+                      <label style={s.lbl}>Period <span style={s.req}>*</span></label>
+                      <input type="month" style={{ ...s.input, ...(fieldErr('ptPeriod') ? s.inputError : {}) }} value={ptPeriodMonth}
+                        onChange={e => { setPtPeriodMonth(e.target.value); touch('ptPeriod') }} onBlur={() => touch('ptPeriod')} />
+                      {fieldErr('ptPeriod') && <span style={s.errorMsg}>{fieldErr('ptPeriod')}</span>}
                     </div>
                   </div>
                   <div style={s.field}>

@@ -235,11 +235,15 @@ export function allowedTypes(row: { tx_id?: string; source?: RowSource; locked?:
   return []
 }
 
-/** What the statement's Save says it wrote: the rows it added and removed. */
-export function savedStatementNotice(added: number, removed: number): string {
+/**
+ * What the statement's Save says it wrote: the rows it added and removed, and
+ * (FlowBase) the saved rows it linked to an invoice from before books start.
+ */
+export function savedStatementNotice(added: number, removed: number, linked = 0): string {
   const parts: string[] = []
   if (added > 0) parts.push(`dodato stavki: ${added}`)
   if (removed > 0) parts.push(`uklonjeno: ${removed}`)
+  if (linked > 0) parts.push(`povezano sa fakturom: ${linked}`)
   return parts.length === 0 ? 'Izvod je sačuvan.' : `Izvod je sačuvan — ${parts.join(', ')}.`
 }
 
@@ -345,23 +349,35 @@ export function rowLine(row: { debit?: string; credit?: string }): BankLine {
 }
 
 /**
- * What a reopened row's statement line has to be rewritten to, or null when
- * nothing the bank wrote changed.
+ * What a saved row's statement line has to be rewritten to, once the entry
+ * dialog has saved the row, or null when nothing the bank wrote changed.
  *
- * The line is the bank's: changing what the row IS -- its type, subtype,
- * pass-through direction, category or partner -- is reclassifying, and leaves
- * it alone. Changing the figure, moving it to the other box, or changing the
- * date is correcting what the bank wrote, and rewrites it (Review Focus 3).
- * Compared to the cent, so 1500 and 1500.00 are one figure. A row typed in
- * now (no seed) has no line to correct.
+ * The line is the bank's, and its SIGN is what the bank printed: changing
+ * what the row IS -- its type, subtype, pass-through direction, category or
+ * partner -- is reclassifying, and leaves it alone, even when the figure
+ * lands in the other box (a revenue made an expense, an UPLATA made an
+ * ISPLATA). So the line keeps its sign whatever box the row is in now; only
+ * a new figure (compared to the cent, so 1500 and 1500.00 are one figure)
+ * or, on a typed statement, a new date rewrites it. A FILE statement's line
+ * stays on the bank's date (a Halcom line carries its cover's date), so only
+ * its amount is ever rewritten. A row typed in now (no seed) has no line to
+ * correct.
  */
 export function lineCorrection(
   row: { date: string; debit: string; credit: string },
   seed: { date: string; debit: string; credit: string } | null,
-): { statement_date: string; amount: number } | null {
+  opts: { fromFile?: boolean } = {},
+): { statement_date?: string; amount: number } | null {
   if (!seed) return null
-  const cents = (s: string): number => Math.round((parseFloat(s || '') || 0) * 100)
-  if (row.date === seed.date && cents(row.debit) === cents(seed.debit) && cents(row.credit) === cents(seed.credit)) return null
-  const line = rowLine(row)
-  return { statement_date: row.date, amount: signedBankAmount(line.debit, line.credit) }
+  const cents = (n: number): number => Math.round(n * 100)
+  const signed = (r: { debit: string; credit: string }): number => {
+    const line = rowLine(r)
+    return signedBankAmount(line.debit, line.credit)
+  }
+  const was = signed(seed)
+  const amount = (was < 0 ? -1 : 1) * Math.abs(signed(row))
+  const amountChanged = cents(amount) !== cents(was)
+  if (opts.fromFile) return amountChanged ? { amount } : null
+  if (!amountChanged && row.date === seed.date) return null
+  return { statement_date: row.date, amount }
 }
