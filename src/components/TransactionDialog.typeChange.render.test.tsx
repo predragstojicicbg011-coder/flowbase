@@ -488,3 +488,109 @@ describe('a write that fails after the row was saved', () => {
     expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+// ── A saved row converted into a credit payment ───────────────────────────
+
+const ANNUITY = 'cr-anuitet'
+
+const annuity = {
+  id: ANNUITY, name: 'Kredit Primer', bank: 'Banka Primer',
+  rate_description: '5% fiksno', currency: 'RSD', kind: 'annuity',
+  status: 'active', disbursement_date: '2025-01-01', maturity_date: '2030-01-01',
+  rate_margin: null, principal_amount: 1000, day_count: 365, credit_limit: null,
+}
+
+const firstInstalment = {
+  id: 'inst-1', credit_id: ANNUITY, installment_no: 1, due_date: '2026-11-30',
+  principal_amount: 100, interest_amount: 20, total_amount: 120,
+  status: 'outstanding', paid_amount: 0, paid_date: null, transaction_id: null,
+}
+
+/** A direct expense of 120 RSD, the size of the first instalment. */
+const directOf120 = (over: Record<string, unknown> = {}) => savedRow({
+  id: 'tx-d', type: 'direct', pl_impact: true, amount: 120, amount_rsd: 120, amount_eur: 1.02, ...over,
+})
+
+/** The credit picker, which is the only `<select>` the selector renders. */
+const creditSelect = () =>
+  (screen.getByText(/Izaberite (kredit i rate|liniju kojoj se vraća glavnica)/)
+    .parentElement as HTMLElement).querySelector('select') as HTMLSelectElement
+
+const creditLegs = () => wrote('transactions')
+  .flatMap((w: any) => w.rows)
+  .filter((r: any) => r.type === 'credit_payment' && r.pl_impact === true)
+
+/** Open the row, make it a credit payment on the annuity, its first instalment ticked. */
+const openAsCreditPayment = async (row: Record<string, unknown>) => {
+  const d = db()
+  d.rows.transactions = [row]
+  d.rows.credits = [annuity]
+  d.rows.credit_installments = [firstInstalment]
+  await openSaved(row)
+  chooseType('Otplata kredita')
+  await screen.findByText(/Izaberite kredit i rate/)
+  await waitFor(() => expect(creditSelect().querySelectorAll('option').length).toBe(2))
+  fireEvent.change(creditSelect(), { target: { value: ANNUITY } })
+  await screen.findByText(/Rata #1/)
+  await settle()
+}
+
+describe('a saved row converted into a credit payment', () => {
+  it('the row becomes the bank line, and its legs and instalment are written beside it', async () => {
+    await openAsCreditPayment(directOf120({ import_batch_id: 'b-1', import_hash: 'h-1' }))
+    await save()
+
+    expect(wrote('transactions', 'update')[0]).toMatchObject({
+      payload: expect.objectContaining({ type: 'credit_payment', pl_impact: false }),
+    })
+    expect(creditLegs()).toHaveLength(2)
+    expect(wrote('credit_installments', 'update')[0].payload).toMatchObject({ transaction_id: 'tx-d' })
+    expect(screen.getByText('Transakcija je pretvorena u otplatu kredita.')).toBeTruthy()
+    // in place: the same row, its fingerprint kept, its classification gone
+    expect(db().rows.transactions.find((r: any) => r.id === 'tx-d')).toMatchObject({
+      type: 'credit_payment', pl_impact: false, pl_category: null, import_hash: 'h-1', import_batch_id: 'b-1',
+    })
+    // the legs stay in the statement
+    expect(creditLegs().map((l: any) => l.import_batch_id)).toEqual(['b-1', 'b-1'])
+  })
+
+  it('a credit payment row refuses a change of type and says the way round it', async () => {
+    const row = savedRow({ id: 'tx-c', type: 'credit_payment', pl_impact: false, pl_category: null })
+    db().rows.transactions = [row]
+    await openSaved(row)
+    chooseType('Direktna transakcija')
+    goTo('Pregled')
+    fireEvent.click(await screen.findByText(SAVE))
+    await waitFor(() => expect(warning()).toContain('Stornirajte je u Kreditima i proknjižite ponovo'))
+
+    expect(db().writes).toHaveLength(0)
+  })
+
+  it('a conversion that settles nothing says so bare, and leaves the row as it was', async () => {
+    await openAsCreditPayment(directOf120())
+    // Paid in full in another tab while this dialog held its list.
+    db().rows.credit_installments = [{ ...firstInstalment, status: 'paid', paid_amount: 120 }]
+    await save()
+
+    expect(warning()).toContain('ništa nije promenjeno — svaka rata koju ovo plaćanje navodi već je bila plaćena')
+    expect(warning()).not.toContain('Transakcija nije proknjižena')
+    expect(screen.queryByText('Transakcija je pretvorena u otplatu kredita.')).toBeNull()
+    expect(db().rows.transactions[0]).toMatchObject({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija' })
+    expect(creditLegs()).toHaveLength(0)
+  })
+
+  it('a conversion whose posting cannot be taken back says the row was saved, and holds the dialog', async () => {
+    await openAsCreditPayment(directOf120())
+    // The instalment refuses its mark, and the legs then cannot be deleted.
+    db().failUpdate.credit_installments = { message: 'deadlock' }
+    db().failDelete.transactions = { message: 'permission denied' }
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali čuvanje nije završeno:')
+    expect(warning()).toContain('transakcija tx-d ostaje stavka izvoda ove otplate kredita')
+    expect(warning()).not.toContain('Transakcija nije proknjižena')
+    expect(db().rows.transactions.find((r: any) => r.id === 'tx-d')).toMatchObject({ type: 'credit_payment', pl_impact: false })
+    // Pressed again it would post a second set of legs beside these.
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+})

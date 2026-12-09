@@ -175,6 +175,14 @@ describe('the bank statement', () => {
   })
 })
 
+describe('the conversion of a saved row', () => {
+  it('writes no credit leg itself: the statement service posts them', () => {
+    const src = read('src/services/convertToCreditPayment.ts')
+    expect(insertPayloads(src).filter(isLeg)).toEqual([])
+    expect(src).toContain('postCreditPayment(')
+  })
+})
+
 describe('a movement on a revolving line', () => {
   it('is priced in the line’s currency by the same rule an instalment is paid by', () => {
     // Review Focus 2: a drawdown or a repayment from an account in another

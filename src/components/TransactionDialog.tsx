@@ -53,6 +53,7 @@ import { deleteTransactionSafely } from '../services/writeOrder'
 import {
   moveRow, releaseSource, restoreSource, sourceRowOf, type Released,
 } from '../services/rowMove'
+import { convertToCreditPayment } from '../services/convertToCreditPayment'
 import { fetchAllPartners } from '../services/allPartners'
 import {
   DOCUMENT_CURRENCIES, bookAmountsAtRate, getBookRates, partBookAmounts, partFromRsd, rateFor,
@@ -162,10 +163,11 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
    * than the bank line it came from? (Mintflow d521bb0.)
    *
    * Every row in that family carries `type = 'credit_payment'`, so the type
-   * cannot tell them apart. `pl_impact` can, and not by accident: all three
-   * dialogs that post a credit payment write the bank line with
-   * `pl_impact: false` and each principal/interest leg with `pl_impact: true`,
-   * because the leg is the row the P&L reads. See `planSave`, which refuses a
+   * cannot tell them apart. `pl_impact` can, and not by accident: the bank
+   * line is written with `pl_impact: false` wherever it comes from — the bank
+   * statement and Bulk import write it, and this dialog makes one when it
+   * converts a saved row into a credit payment — and each principal/interest
+   * leg with `pl_impact: true`, because the leg is the row the P&L reads. See `planSave`, which refuses a
    * leg: a leg is what a repayment PRODUCES, and recording a repayment from a
    * principal leg writes a second movement for money already off the balance.
    */
@@ -199,6 +201,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   // Set only when the save moved the row between tables, so the confirmation
   // says what actually happened rather than "updated".
   const [movedTo, setMovedTo] = useState<TxTable | null>(null)
+  // Set when the save turned a saved row into a credit payment's bank line.
+  const [converted, setConverted] = useState(false)
   const [errors, setErrors] = useState<ValidationErrors>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [showValidationSummary, setShowValidationSummary] = useState(false)
@@ -1297,7 +1301,6 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
     })
     if (plan.kind === 'refuse') { setPostError(plan.reason); return }
-    if (plan.kind === 'convert') { setPostError('Promena sačuvane stavke u otplatu kredita još nije dostupna.'); return }
 
     // The book columns of the payment, checked BEFORE anything is written. A
     // credit's instalments are in the credit's own currency (RSD or EUR), and
@@ -1553,7 +1556,84 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         tags: tags.length > 0 ? tags : null, status: 'posted',
       }
 
-      if (txType === 'passthrough') {
+      if (plan.kind === 'convert') {
+        // ── A saved row that becomes a credit payment ─────────────────────────
+        //
+        // The row itself becomes the bank line, in the statement's shape:
+        // `payload` is already typed `credit_payment`, with `pl_impact: false`
+        // and its classification cleared, because the type is not `direct`.
+        // The legs, the instalments and any movement are posted beside it by
+        // the statement's own code, and all of it is taken back if any step
+        // fails. See services/convertToCreditPayment.ts.
+        //
+        // Weighed above like any credit payment: the credit's currency, the
+        // headings of its legs, and on a revolving line the repayment against
+        // the ledger.
+        if (!creditLegs || !creditHeads) throw new Error('Otplata kredita nije pripremljena — ništa nije proknjiženo.')
+        const theCredit = credits.find(c => c.id === selectedCreditId)
+        const creditName = theCredit?.name || 'Kredit'
+        // Oldest first, as the new-payment path walks them. Only these: what
+        // is left after them goes nowhere, as on the statement.
+        const sortedInstIds = [...selectedInstallmentIds].sort((a, b) => {
+          const ia = creditInstallments.find(i => i.id === a)
+          const ib = creditInstallments.find(i => i.id === b)
+          return (ia?.due_date || '').localeCompare(ib?.due_date || '')
+        })
+        const done = await convertToCreditPayment(supabase, {
+          source: sourceRowOf(plan.from, transaction),
+          bankLine: payload,
+          posting: {
+            companyId: companyId || null,
+            bankId: bankId || null,
+            partnerId: finalPartnerId || null,
+            date: txDate,
+            statementNumber: statement || null,
+            payment: booked,
+            credit: { id: selectedCreditId, name: creditName, currency: theCredit?.currency },
+            creditHeads,
+            installmentIds: sortedInstIds,
+            repayment,
+            noteText: note || null,
+            label: creditName,
+          },
+        })
+        if (!done.ok) {
+          // Invoices whose links were left released; their stored status has
+          // to follow, and a refresh that fails is said with the rest.
+          const staleErr = await refreshInvoiceStatuses(done.releasedInvoiceIds)
+          const said = staleErr ? `${done.message} ${releasedButStale(staleErr)}` : done.message
+          // The posting could not all be taken back, so the row was left the
+          // bank line of the rows still standing: it WAS changed. Said as
+          // saved, and held open below, so a second press cannot post a
+          // second set of legs beside them.
+          if (done.bankLineStands) rowWritten = true
+          // Settled nothing and changed nothing: said bare, as the
+          // new-payment path says it, and not as a failure to post.
+          if (!done.settledNothing) throw new Error(said)
+          paidNothing = said
+        } else {
+          rowWritten = true
+          // From here the payment is posted and stays posted: what fails is
+          // said, never undone.
+          const refreshErr = await refreshInvoiceStatuses(done.releasedInvoiceIds)
+          if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
+          // A revolving line is never closed by a balance; see
+          // `closeCreditIfSettled`. Only the instalment path can finish a credit.
+          if (!repayment) {
+            const { error: closeErr } = await closeCreditIfSettled(selectedCreditId)
+            if (closeErr) {
+              creditNotes.push(
+                `${creditName}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${closeErr.message}`)
+            }
+          }
+          // Two channels, as on every credit payment: a note holds this dialog
+          // open, and what the schedule wrote rides the success screen.
+          creditNotes.push(...done.notes)
+          scheduleWrote.push(...done.scheduleWrote)
+          setConverted(true)
+        }
+
+      } else if (txType === 'passthrough') {
         // ── Pass-through ──────────────────────────────────────────────────────
         const ptPayload = {
           company_id: companyId || null, bank_id: bankId || null,
@@ -2283,7 +2363,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{movedTo ? 'Transakcija je premeštena.' : transaction ? 'Transakcija je izmenjena.' : 'Transakcija je proknjižena.'}</div>
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{converted ? 'Transakcija je pretvorena u otplatu kredita.' : movedTo ? 'Transakcija je premeštena.' : transaction ? 'Transakcija je izmenjena.' : 'Transakcija je proknjižena.'}</div>
         {settlementWarning && (
           <div style={{
             fontSize: '12px', lineHeight: 1.5, color: DIALOG.amber, background: DIALOG.amberFill,
