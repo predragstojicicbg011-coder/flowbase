@@ -27,6 +27,8 @@ const mockState = {
   deleteRemovesNothing: (_table: string): boolean => false,
   /** An update of this table matches no row (as RLS or a vanished row would). */
   updateMatchesNothing: (_table: string): boolean => false,
+  /** A read of this table is refused. */
+  readError: {} as Record<string, { message: string }>,
 }
 
 jest.mock('../supabase', () => {
@@ -55,6 +57,7 @@ jest.mock('../supabase', () => {
         const id = st.filters.find(([c]: [string, any]) => c === 'id')?.[1]
         return { data: mockState.deleteRemovesNothing(table) ? [] : [{ id }], error: null }
       }
+      if (mockState.readError[table]) return { data: null, error: mockState.readError[table] }
       const rows = all.filter(matches)
       if (st.single) return { data: rows[0] ?? null, error: null }
       return { data: rows, count: rows.length, error: null }
@@ -138,6 +141,7 @@ beforeEach(() => {
   mockState.insertError = () => null
   mockState.deleteRemovesNothing = () => false
   mockState.updateMatchesNothing = () => false
+  mockState.readError = {}
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   mockState.tables = {
@@ -762,6 +766,84 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
     await dialogSaves('tx-2', { amount: 9500, amount_rsd: 9500, amount_eur: 81.06, transaction_date: '2026-11-06' }, 1)
     await waitFor(() => expect(lineWrites()).toHaveLength(1))
     expect(lineWrites()[0].payload).toEqual({ amount: 9500 })
+  })
+
+  // ── Round 3: only what this dialog changed reaches the line ──
+  const SAID_TYPED = 'Stavka je sačuvana. Red izvoda (-1.400,00 RSD, 03.11.2026) se razlikuje od stavke (-1.500,00 RSD, 03.11.2026) i nije menjan.'
+  const SAID_FILE = 'Stavka je sačuvana. Red izvoda (-1.400,00 RSD) se razlikuje od stavke (-1.500,00 RSD) i nije menjan.'
+  const differingLine = () => {
+    // The booking was corrected to 1500 from Transakcije; the line still says 1400.
+    mockState.tables.statement_lines = mockState.tables.statement_lines.map((l: any) => (l.id === 'l1' ? { ...l, amount: -1400 } : l))
+  }
+
+  it('a classification-only confirm leaves a differing line as it is, and says so (typed)', async () => {
+    await reopen()
+    differingLine()
+    await dialogSaves('tx-1', { pl_category: 'Reprezentacija' })
+    await waitFor(() => expect(warning()).not.toBe(''))
+    expect(lineWrites()).toEqual([])
+    expect(warning()).toBe(SAID_TYPED)
+  })
+
+  it('a classification-only confirm leaves a file statement\'s printed figure as it is', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    differingLine()
+    await dialogSaves('tx-1', { pl_category: 'Reprezentacija' })
+    await waitFor(() => expect(warning()).not.toBe(''))
+    expect(lineWrites()).toEqual([])
+    expect(warning()).toBe(SAID_FILE)
+  })
+
+  it('a figure changed in this dialog is written, whatever the line said', async () => {
+    await reopen()
+    differingLine()
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: -1600 })
+    expect(warning()).toBe('')
+  })
+
+  it('a correction owed since a read-back failed is written by a classification-only confirm', async () => {
+    await reopen()
+    const g = globalThis as any
+    fireEvent.click(header(0))
+    await screen.findByTestId('transaction-dialog')
+    g.__dialogSaves = () => {
+      mockState.tables.transactions = mockState.tables.transactions.map((t: any) => (t.id === 'tx-1' ? { ...t, amount: 1600, amount_rsd: 1600 } : t))
+      mockState.readError = { transactions: { message: 'Čitanje nije uspelo.' } }
+    }
+    g.__nextSave = { table: 'transactions', id: 'tx-1' }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(warning()).toContain('otvorite stavku ponovo i potvrdite je'))
+    expect(lineWrites()).toEqual([])
+    mockState.readError = {}
+    await dialogSaves('tx-1', {})
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: -1600 })
+  })
+
+  it('a currency skipped and then put right writes the owed correction', async () => {
+    await reopen()
+    // A new figure, typed in the wrong currency: the line is skipped, and owed.
+    await dialogSaves('tx-1', { currency: 'EUR', amount: 1600, amount_rsd: 187520, amount_eur: 1600 })
+    await waitFor(() => expect(warning()).toContain('nije valuta računa'))
+    expect(lineWrites()).toEqual([])
+    // Only the currency is put right: the figure is as the last save left it,
+    // so only the owed correction makes the line follow.
+    await dialogSaves('tx-1', { currency: 'RSD', amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: -1600 })
+  })
+
+  it('a new number with the lines unreadable still weighs the rows\' months (round 3)', async () => {
+    mockState.tables.feature_flags = [{ name: 'period_lock', enabled: true }]
+    await reopen({}, [{ ...PT_IN, transaction_date: '2026-10-30', period_month: '2026-10' }])
+    mockState.tables.closed_periods = [{ company_id: 'co', period: '2026-10-01' }]
+    mockState.readError = { statement_lines: { message: 'Čitanje nije uspelo.' } }
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(warning()).toContain('Period 2026-10 je zaključan za ovu firmu'))
+    expect(writesOf('transactions', 'update')).toEqual([])
   })
 
   it('a new number weighs the lines\' own dates too (m1)', async () => {

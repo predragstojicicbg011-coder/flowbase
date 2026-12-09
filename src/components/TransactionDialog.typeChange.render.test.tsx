@@ -1127,6 +1127,9 @@ describe('a pass-through period, and a row opened from a statement', () => {
     fireEvent.change(currency, { target: { value: 'RSD' } })
     await waitFor(() => expect(currency.disabled).toBe(true))
     expect(screen.queryByText(/nije valuta računa/)).toBeNull()
+    // The figure was typed in euros: it is asked for in dinars now.
+    goTo('Iznos i valuta')
+    expect((await screen.findByTestId('restate-amount')).textContent).toBe('Upišite iznos u RSD.')
   })
 
   it('opened from Transactions, nothing is locked', async () => {

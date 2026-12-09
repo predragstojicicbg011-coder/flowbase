@@ -2971,6 +2971,12 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   <input type="number" style={{ ...s.input, ...(fieldErr('amount') ? s.inputError : {}) }} value={amount}
                     onChange={e => { setAmount(e.target.value); touch('amount') }} onBlur={() => touch('amount')} placeholder="0.00" />
                   {fieldErr('amount') && <span style={s.errorMsg}>{fieldErr('amount')}</span>}
+                  {lockAccount?.currency && transaction?.currency && transaction.currency !== lockAccount.currency
+                    && currency === lockAccount.currency && (
+                    <span data-testid="restate-amount" style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>
+                      Upišite iznos u {lockAccount.currency}.
+                    </span>
+                  )}
                 </div>
                 <div style={s.field}>
                   <label style={s.lbl}>{currency && currency !== 'RSD' ? `RSD za 1 ${currency}` : 'RSD za 1 EUR'} <span style={s.req}>*</span></label>

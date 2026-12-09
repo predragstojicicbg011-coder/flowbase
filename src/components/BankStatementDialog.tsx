@@ -181,6 +181,12 @@ interface StatementRow {
    */
   unread?: true
   /**
+   * The row's statement line was due a correction from the entry dialog that
+   * was not written (refused, skipped, or never reached): the next confirm
+   * writes it even if that confirm itself changes neither figure nor date.
+   */
+  line_retry?: true
+  /**
    * The costs this one line is made of, where it is more than one.
    *
    * On the ROW rather than in a map beside it, for the same reason every
@@ -1005,6 +1011,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // What the row was before the dialog saved it (its line, should the
     // stored row not name one).
     const before = rowsRef.current.find(r => r.id === gridId)?.seed ?? null
+    const lineRetry = !!rowsRef.current.find(r => r.id === gridId)?.line_retry
     // A pre-books invoice chosen for this row in the grid is dropped: the
     // dialog has just saved the row as it saw it, and the statement's Save
     // must not convert and link it from what the grid remembered.
@@ -1073,44 +1080,67 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }, gridId)
 
       const problems: string[] = []
+      // Said after the problems, as a sentence of its own.
+      const remarks: string[] = []
       // Problems that opening the row and confirming it again puts right.
       let retry = false
       // The row's statement line, brought to the row's figure and (on a typed
       // statement) its date, measured against the line as it is stored and
-      // never turning its sign (see `lineCorrection`). The line is kept in the
-      // account's currency, so a row in another currency does not rewrite it.
-      // `.select` so a write that matched no line is said. A correction not
-      // written is found again on the next confirm: the line still differs.
+      // never turning its sign (see `lineCorrection`) -- but only when THIS
+      // save changed the figure or the date (against the row as it was before
+      // the dialog opened), or an earlier correction is still owed
+      // (`line_retry`). A line that differs otherwise was left so on purpose
+      // or by Transakcije, which never touches lines: it is said, not
+      // overwritten -- on a file statement it is the bank's printed figure.
+      // The line is kept in the account's currency, so a row in another
+      // currency does not rewrite it. `.select` so a write that matched no
+      // line is said.
       const lineId: string | null = stored.statement_line_id ?? before?.statement_line_id ?? null
+      const cents = (n: number) => Math.round(n * 100)
+      const figureOf = (r: { debit: string; credit: string }) => cents(Math.abs(signedBankAmount(rowLine(r).debit, rowLine(r).credit)))
+      const changedHere = !!before && (figureOf(next) !== figureOf(before) || (!editing.fromFile && next.date !== before.date))
+      let owed = false
       if (lineId) {
         const accountCurrency = companyAccounts.find(a => a.id === editing.accountId)?.currency ?? null
         const rowCurrency = next.currency || defaultCurrency
         if (!accountCurrency) {
           problems.push('račun izvoda nije učitan, pa red izvoda nije ispravljen')
           retry = true
+          owed = changedHere || lineRetry
         } else if (rowCurrency !== accountCurrency) {
           problems.push(`valuta stavke (${rowCurrency}) nije valuta računa (${accountCurrency}), pa red izvoda nije ispravljen`)
+          owed = changedHere || lineRetry
         } else {
           const { data: line, error: lineReadErr } = await supabase.from('statement_lines')
             .select('id, amount, statement_date').eq('id', lineId).maybeSingle()
           if (lineReadErr) {
             problems.push(`red izvoda nije pročitan (${lineReadErr.message}), pa nije ispravljen`)
             retry = true
+            owed = changedHere || lineRetry
           } else if (!line) {
             problems.push('red izvoda nije pronađen, pa nije ispravljen')
           } else {
             const correction = lineCorrection(next, line, { fromFile: editing.fromFile })
-            if (correction) {
+            if (correction && (changedHere || lineRetry)) {
               const { data: lines, error: lineErr } = await supabase.from('statement_lines')
                 .update(correction).eq('id', lineId).select('id')
               if (lineErr || !lines || lines.length === 0) {
                 problems.push(`red izvoda nije ispravljen (${lineErr?.message || 'nijedan red izvoda nije izmenjen'})`)
                 retry = true
+                owed = true
               }
+            } else if (correction) {
+              const lineAmount = Number(line.amount)
+              const lineDate = String(line.statement_date).slice(0, 10)
+              const said = (amount: number, date: string) =>
+                editing.fromFile ? fmtMoney(amount, accountCurrency) : `${fmtMoney(amount, accountCurrency)}, ${srDate(date)}`
+              remarks.push(`Red izvoda (${said(lineAmount, lineDate)}) se razlikuje od stavke `
+                + `(${said(correction.amount ?? lineAmount, correction.statement_date ?? lineDate)}) i nije menjan.`)
             }
           }
         }
       }
+      if (owed) next = { ...next, line_retry: true }
       // From the grid as it is now, not as it was when the save began.
       const shown = next
       const after = rowsRef.current.map(r => (r.id === gridId ? shown : r))
@@ -1125,16 +1155,19 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       if (logErr || !logs || logs.length === 0) {
         problems.push(`datumi izvoda nisu ažurirani (${logErr?.message || 'nijedan unos izvoda nije izmenjen'})`)
       }
-      if (problems.length > 0) {
-        setError(`Stavka je sačuvana, ali ${problems.join('; ')}.${retry ? ' Otvorite stavku ponovo i potvrdite je.' : ''}`)
+      if (problems.length > 0 || remarks.length > 0) {
+        const head = problems.length > 0
+          ? `Stavka je sačuvana, ali ${problems.join('; ')}.${retry ? ' Otvorite stavku ponovo i potvrdite je.' : ''}`
+          : 'Stavka je sačuvana.'
+        setError([head, ...remarks].join(' '))
       }
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
       // Nothing after the read was written: with a statement line, that line
       // and the statement's dates may still say what they said before. The
-      // grid row kept its old figure and date, so confirming it again in the
-      // dialog corrects them.
+      // grid row kept its old figure and date (its pre-dialog seed), so
+      // confirming it again in the dialog sees the change and corrects them.
       setError(before?.statement_line_id
         ? `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Red izvoda i datumi izvoda možda nisu ispravljeni — otvorite stavku ponovo i potvrdite je.`
         : `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
@@ -2729,8 +2762,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       if (numberChanged && !editing.fromFile && editing.accountId) {
         const { data: lineDates, error: lineDatesErr } = await supabase.from('statement_lines')
           .select('statement_date').eq('import_batch_id', editing.batchId)
-        if (lineDatesErr) throw lineDatesErr
-        for (const l of lineDates || []) lineRows.push({ date: String(l.statement_date || '') })
+        // A read that fails still leaves the rows' months to check.
+        if (!lineDatesErr) for (const l of lineDates || []) lineRows.push({ date: String(l.statement_date || '') })
       }
       const months = monthsTouchedBySave([...editable, ...numbered, ...lineRows, ...savedPickRows], removedRows)
       const { data: flag } = await supabase.from('feature_flags').select('enabled').eq('name', 'period_lock').single()
