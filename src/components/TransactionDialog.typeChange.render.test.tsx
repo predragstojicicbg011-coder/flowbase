@@ -56,7 +56,8 @@ jest.mock('../supabase', () => {
       return true
     })
     const matches = (r: any) =>
-      st.filters.every((f: [string, any]) => r[f[0]] === f[1])
+      st.filters.every((f: [string, any]) =>
+        (f[1] && typeof f[1] === 'object' && Array.isArray(f[1].in) ? f[1].in.includes(r[f[0]]) : r[f[0]] === f[1]))
       && st.ors.every((expr: string) => orHolds(r, expr))
 
     const sorted = (rows: any[]) => {
@@ -148,6 +149,9 @@ jest.mock('../supabase', () => {
     c.update = (payload: any) => { st.op = 'update'; st.payload = payload; return c }
     c.delete = () => { st.op = 'delete'; return c }
     c.eq = (col: string, v: any) => { st.filters.push([col, v]); return c }
+    // `.in()` narrows an update (the instalment link names its legs by id);
+    // on a read it narrows nothing, as before.
+    c.in = (col: string, v: any[]) => { if (st.op === 'update') st.filters.push([col, { in: v }]); return c }
     c.single = () => { st.single = true; return Promise.resolve(settle()) }
     c.maybeSingle = () => { st.single = true; return Promise.resolve(settle()) }
     // `range` has to shorten the page or `fetchAllPages` never stops asking.
@@ -157,7 +161,7 @@ jest.mock('../supabase', () => {
       return c
     }
     c.or = (expr: string) => { st.ors.push(expr); return c }
-    ;['neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'not', 'filter', 'limit', 'ilike']
+    ;['neq', 'gt', 'gte', 'lt', 'lte', 'is', 'not', 'filter', 'limit', 'ilike']
       .forEach(m => { c[m] = () => c })
     c.then = (ok: any, err: any) => {
       const out: any = settle()

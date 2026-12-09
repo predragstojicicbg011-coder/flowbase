@@ -253,7 +253,9 @@ describe('convertToCreditPayment, the order and the sentences', () => {
     const ops = db.writes.map(w => `${w.table}.${w.op}`)
     expect(ops[0]).toBe('transactions.update')
     expect(ops[1]).toBe('invoice_transaction_links.delete')
-    expect(ops.slice(2)).toEqual(['transactions.insert', 'transactions.insert', 'credit_installments.update'])
+    // The instalment link is the last write of each instalment (ruling T3b).
+    expect(ops.slice(2)).toEqual(['transactions.insert', 'transactions.insert', 'credit_installments.update', 'transactions.update'])
+    expect(db.writes[5].payload).toEqual({ credit_installment_id: expect.any(String) })
   })
 
   it('the restore of a refused conversion puts the row back to exactly what it was', async () => {

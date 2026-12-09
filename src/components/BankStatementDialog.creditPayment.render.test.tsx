@@ -27,7 +27,8 @@ const mockProps: { credit: any } = { credit: null }
 jest.mock('../supabase', () => {
   const builder = (table: string): any => {
     const st: any = { op: 'select', payload: null, filters: [] as [string, any][], single: false }
-    const matches = (r: any) => st.filters.every(([c, v]: [string, any]) => r[c] === v)
+    const matches = (r: any) => st.filters.every(([c, v]: [string, any]) =>
+      (v && typeof v === 'object' && Array.isArray(v.in) ? v.in.includes(r[c]) : r[c] === v))
     const settle = () => {
       const all = mockState.tables[table] || []
       if (st.op === 'insert') {
@@ -56,8 +57,11 @@ jest.mock('../supabase', () => {
       return { data: rows, count: rows.length, error: null }
     }
     const b: any = {}
-    for (const m of ['select', 'neq', 'in', 'is', 'gt', 'gte', 'lt', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
+    for (const m of ['select', 'neq', 'is', 'gt', 'gte', 'lt', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
     b.eq = (col: string, v: any) => { st.filters.push([col, v]); return b }
+    // `.in()` narrows an update (the instalment link names its legs by id);
+    // on a read it narrows nothing, as before.
+    b.in = (col: string, v: any[]) => { if (st.op === 'update') st.filters.push([col, { in: v }]); return b }
     b.insert = (payload: any) => { st.op = 'insert'; st.payload = payload; return b }
     b.update = (payload: any) => { st.op = 'update'; st.payload = payload; return b }
     b.delete = () => { st.op = 'delete'; return b }

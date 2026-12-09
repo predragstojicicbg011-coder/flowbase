@@ -1914,6 +1914,36 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         const legs = creditLegs
         const creditName = credits.find(c => c.id === selectedCreditId)?.name || 'Kredit'
 
+        // ── The payment's id, on a payment typed here ────────────────────
+        //
+        // A credit payment's rows name the payment they belong to
+        // (`credit_payment_id`, 20261209090000), which is how it is removed
+        // exactly. A payment with a bank line is named by that line. One typed
+        // in fresh here has no bank line, so its id is its FIRST leg's id, and
+        // that leg names itself: one checked update right after its insert,
+        // before any other leg is written, so no later leg names a payment
+        // that is not there yet. `.select()` turns a zero-row update into an
+        // error rather than a silent success.
+        //
+        // REFUSED, THE LEG IS TAKEN BACK and nothing is posted, the way a
+        // refused movement takes back the repayment's leg below: through
+        // `delete_transaction_cascade`. Nothing else of the payment exists yet
+        // (Mintflow ce1265f, a88c3c5).
+        const anchorPayment = async (legId: string, what: 'glavnice' | 'kamate', amountCcy: number) => {
+          const { data: linked, error: linkErr } = await supabase
+            .from('transactions').update({ credit_payment_id: legId }).eq('id', legId).select('id')
+          if (!linkErr && linked && linked.length > 0) return
+          const why = (linkErr?.message || 'nijedan red nije izmenjen').replace(/\.+$/, '')
+          const back = await deleteTransactionSafely(supabase, { transactionId: legId })
+          if (back.ok) {
+            throw new Error(`${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}), `
+              + 'pa je povučen. Ništa nije proknjiženo.')
+          }
+          throw new Error(`${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}). `
+            + `Red ${what} od ${fmtMoney(amountCcy, legs.currency)} JE upisan, a nije mogao da se povuče: `
+            + `${back.message.replace(/\.+$/, '')}. Obrišite ga u Glavnoj knjizi ili zamolite administratora da to uradi.`)
+        }
+
         // ── A principal repayment on a revolving line ────────────────────
         //
         // No instalment is selected and none is asked for: a facility has no
@@ -1944,6 +1974,12 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             partner_id: finalPartnerId || null,
             transaction_date: txDate,
             statement_number: statement || null,
+            // The payment it belongs to. On a posted row that is the row
+            // itself, the bank line this correction makes it. Typed in fresh
+            // there is no bank line: the leg is written with none and made
+            // its own payment right after (`anchorPayment`). A facility has
+            // no scheduled principal, so no instalment is named.
+            credit_payment_id: rowId,
             type: 'credit_payment',
             tx_subtype: 'expense',
             ...legs.book(legs.payable),
@@ -2021,6 +2057,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               throw new Error(`${creditName}: red glavnice nije mogao da se upiše `
                 + `(${legErr?.message || 'baza nije vratila red'}), pa ni povraćaj nije upisan.`)
             }
+            // Its own payment, before the movement is written against it.
+            await anchorPayment(leg.id, 'glavnice', legs.payable)
             const done = await recordCreditMovement(supabase, { ...repayment, transaction_id: leg.id })
             if (!done.ok && !done.recorded) {
               // Taken back the way the owner would delete it, through
@@ -2116,6 +2154,18 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           .map(i => i.id)
         const allInstIds = [...sortedInstIds, ...overflowIds]
 
+        // The payment's id: its first leg, whichever that is, made so the
+        // moment it is written (`anchorPayment`). Every later leg names it.
+        //
+        // THE INSTALMENT IS NAMED LAST (Mintflow ruling T3b). The legs are
+        // written with no `credit_installment_id`; once the instalment is
+        // marked, one checked update names it on exactly that instalment's
+        // legs of this payment -- an overflow instalment's too. A stop before
+        // that leaves instalment-shaped legs with no link, which removing the
+        // payment refuses and the delete cascades treat as they always did
+        // (reset by stamp): a half-written payment is never made worse.
+        let anchorId: string | null = null
+
         for (const instId of allInstIds) {
           if (remaining <= 0.01) break
 
@@ -2134,6 +2184,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
           let instPaid = 0
           const firstTxId: string[] = []
+          /** This instalment's legs of this payment, named on it at the end. */
+          const instLegIds: string[] = []
 
           // Which leg this payment is. Satisfying principal first put an
           // interest-only line on principal and pushed the tail of the
@@ -2155,6 +2207,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               partner_id: finalPartnerId || null,
               transaction_date: txDate,
               statement_number: statement || null,
+              credit_payment_id: anchorId,
               type: 'credit_payment',
               tx_subtype: 'expense',
               ...principalMoney,
@@ -2166,7 +2219,18 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               status: 'posted',
             }).select('id').single()
             if (txPErr) throw txPErr
-            if (txP?.id) firstTxId.push(txP.id)
+            // A leg that came back with no id could not be linked: a stop,
+            // never a leg left out of its payment.
+            if (!txP?.id) throw new Error(`${creditName}: red glavnice nije mogao da se upiše (baza nije vratila red).`)
+            firstTxId.push(txP.id)
+            instLegIds.push(txP.id)
+            if (!anchorId) {
+              // Annotated: this id becomes `anchorId`, which the leg payloads
+              // read, and inferred the two would be defined by each other.
+              const legId: string = txP.id
+              await anchorPayment(legId, 'glavnice', paidPrincipal)
+              anchorId = legId
+            }
           }
 
           // 2. Interest → system category credit_interest
@@ -2176,13 +2240,14 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             remaining -= paidInterest
             instPaid  += paidInterest
 
-            const { error: txIErr } = await supabase.from('transactions').insert({
+            const { data: txI, error: txIErr } = await supabase.from('transactions').insert({
               ...legBatch,
               company_id: companyId || null,
               bank_id: bankId || null,
               partner_id: finalPartnerId || null,
               transaction_date: txDate,
               statement_number: statement || null,
+              credit_payment_id: anchorId,
               type: 'credit_payment',
               tx_subtype: 'expense',
               ...interestMoney,
@@ -2192,8 +2257,16 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               cf_frequency: 'monthly',
               note: creditNote('interest', creditName, inst.installment_no, paidInterest, note, legs.currency),
               status: 'posted',
-            })
+            }).select('id').single()
             if (txIErr) throw txIErr
+            if (!txI?.id) throw new Error(`${creditName}: red kamate nije mogao da se upiše (baza nije vratila red).`)
+            instLegIds.push(txI.id)
+            // An interest-only payment starts with this leg.
+            if (!anchorId) {
+              const legId: string = txI.id
+              await anchorPayment(legId, 'kamate', paidInterest)
+              anchorId = legId
+            }
           }
 
           settledHere += instPaid
@@ -2211,7 +2284,21 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           }).eq('id', instId).select('id')
           if (instErr) throw instErr
           if (!instRows || instRows.length === 0)
-            throw new Error(`Rata ${inst.installment_no} nije označena kao plaćena — stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.`)
+            throw new Error(`Rata ${inst.installment_no} nije mogla da primi iznos ovog plaćanja — stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.`)
+
+          // Last: the instalment, named on exactly its own legs of this
+          // payment. Every leg must answer, or it is a failure. Not "označena
+          // kao plaćena": an instalment this payment only part pays took its
+          // amount and stays outstanding.
+          if (instLegIds.length > 0) {
+            const { data: linkedRows, error: linkErr } = await supabase.from('transactions')
+              .update({ credit_installment_id: instId }).in('id', instLegIds).select('id')
+            if (linkErr || (linkedRows?.length ?? 0) !== instLegIds.length) {
+              throw new Error(`Rata ${inst.installment_no} je primila iznos ovog plaćanja, ali njene stavke plaćanja nisu mogle da se povežu sa njom `
+                + `(${linkErr ? String(linkErr.message).replace(/\.+$/, '') : `odgovorilo redova: ${linkedRows?.length ?? 0} od ${instLegIds.length}`}) — `
+                + 'stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.')
+            }
+          }
         }
 
         // ── A green tick that was not earned ──────────────────────────

@@ -38,8 +38,16 @@ jest.mock('../supabase', () => {
     failUpdate: {} as Record<string, { message: string } | undefined>,
     /** `{ table: true }` — every update on that table matches no row. */
     missUpdate: {} as Record<string, boolean | undefined>,
-    /** Every rpc the dialog called, in order. */
+    /**
+     * `{ table: {message} }` — the next update on that table LANDS and then
+     * answers this error, as a connection lost after the commit would.
+     */
+    landThenFailUpdate: {} as Record<string, { message: string } | undefined>,
+    /** An error for the update that names an instalment on its legs; null lets it through. */
+    failLinkUpdate: null as { message: string } | null,
+    /** Every rpc the dialog called, in order, and `{ fn: error }` for one that fails. */
     rpcs: [] as { fn: string; args: any }[],
+    failRpc: {} as Record<string, { message: string } | undefined>,
     seq: 0,
   }
 
@@ -48,7 +56,10 @@ jest.mock('../supabase', () => {
       op: 'select', payload: null, filters: [] as [string, any][],
       single: false, head: false, cols: '', order: [] as [string, boolean][], range: null,
     }
-    const matches = (r: any) => st.filters.every((f: [string, any]) => r[f[0]] === f[1])
+    // An `.in()` filter is held as `{ in: [...] }`; every other one is an `.eq()`.
+    const matches = (r: any) => st.filters.every((f: [string, any]) => (f[1] && typeof f[1] === 'object' && Array.isArray(f[1].in)
+      ? f[1].in.includes(r[f[0]])
+      : r[f[0]] === f[1]))
 
     /**
      * `.order(col)` SORTS, because the thing it exists to make safe is paging:
@@ -101,8 +112,16 @@ jest.mock('../supabase', () => {
         db.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
         if (db.failUpdate[table]) return { data: null, error: db.failUpdate[table] }
         if (db.missUpdate[table]) return { data: [], error: null }
+        if (db.failLinkUpdate && table === 'transactions' && 'credit_installment_id' in (st.payload || {})) {
+          return { data: null, error: db.failLinkUpdate }
+        }
         const hit = (db.rows[table] || []).filter(matches)
         db.rows[table] = (db.rows[table] || []).map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
+        const landed = db.landThenFailUpdate[table]
+        if (landed) {
+          db.landThenFailUpdate[table] = undefined
+          return { data: null, error: landed }
+        }
         return { data: hit.map((r: any) => project({ ...r, ...st.payload })), error: null }
       }
       if (st.op === 'delete') {
@@ -134,7 +153,10 @@ jest.mock('../supabase', () => {
       st.order.push([col, opts?.ascending !== false])
       return c
     }
-    ;['neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'not', 'or', 'filter', 'limit', 'ilike']
+    // `.in()` narrows an UPDATE, which is what the instalment link is; on a
+    // read it stays the no-op it always was here.
+    c.in = (col: string, v: any[]) => { if (st.op === 'update') st.filters.push([col, { in: v }]); return c }
+    ;['neq', 'gt', 'gte', 'lt', 'lte', 'is', 'not', 'or', 'filter', 'limit', 'ilike']
       .forEach(m => { c[m] = () => c })
     c.then = (ok: any, err: any) => {
       const out: any = settle()
@@ -149,7 +171,11 @@ jest.mock('../supabase', () => {
   return {
     supabase: {
       from: make,
-      rpc: (fn: string, args: any) => { db.rpcs.push({ fn, args }); return Promise.resolve({ data: null, error: null }) },
+      rpc: (fn: string, args: any) => {
+        db.rpcs.push({ fn, args })
+        const fail = db.failRpc[fn]
+        return Promise.resolve(fail ? { data: null, error: fail } : { data: null, error: null })
+      },
     },
     __db: db,
   }
@@ -250,6 +276,9 @@ beforeEach(() => {
   d.failInsert = {}
   d.failUpdate = {}
   d.missUpdate = {}
+  d.landThenFailUpdate = {}
+  d.failLinkUpdate = null
+  d.failRpc = {}
   d.rows = {
     banks: [{ id: 'b1', name: 'Izmišljena Banka RSD', company_id: 'co', currency: 'RSD' }],
     pl_categories: [], pl_subcategories: [], departments: [],
@@ -1176,12 +1205,15 @@ describe('a principal repayment typed in fresh', () => {
     expect(movements()[0]).toMatchObject({ credit_id: LINE, kind: 'repay', amount: 1500000 })
     expect(movements()[0].transaction_id).toBe(creditLegs()[0].id)
     expect(creditLegs()[0].cf_type).toBe('one_time')
-    expect(wrote('transactions', 'update')).toHaveLength(0)
+    // The one update is the leg made its own payment (delivery 2).
+    expect(wrote('transactions', 'update').map((w: any) => w.payload)).toEqual([{ credit_payment_id: creditLegs()[0].id }])
   })
 
   it('writes the leg first, and the movement after it', async () => {
     await typeAFreshRepayment()
-    const order = db().writes.map((w: any) => w.table).filter((t: string) => t === 'transactions' || t === 'credit_movements')
+    const order = db().writes
+      .filter((w: any) => w.op === 'insert' && (w.table === 'transactions' || w.table === 'credit_movements'))
+      .map((w: any) => w.table)
     expect(order).toEqual(['transactions', 'credit_movements'])
   })
 
@@ -1204,5 +1236,233 @@ describe('a principal repayment typed in fresh', () => {
     expect(warning()).toContain('red glavnice nije mogao da se upiše (veza je prekinuta), pa ni povraćaj nije upisan.')
     expect(movements()).toHaveLength(0)
     expect(db().rpcs).toEqual([])
+  })
+})
+
+// ── Every row names its payment (delivery 2) ──────────────────────────────
+//
+// A payment typed here has no bank line, so its id is its FIRST leg's id and
+// that leg names itself; every later leg names it too, and every instalment
+// leg names the instalment it paid (20261209090000). The anchor is made by
+// one checked update right after its insert, before any other leg is written.
+// Ported from Mintflow (ce1265f, a88c3c5, a4dc0b2). Every name and figure here
+// is invented.
+describe('every row names its payment', () => {
+  const instalment = (id: string, no: number, over: Record<string, unknown> = {}) => ({
+    id, credit_id: ANNUITY, installment_no: no, due_date: `${TODAY.slice(0, 7)}-${String(10 + no).padStart(2, '0')}`,
+    principal_amount: 800, interest_amount: 200, total_amount: 1000,
+    status: 'outstanding', paid_amount: 0, ...over,
+  })
+  const payInstalment = async (amount: string) => {
+    await openNewCreditPayment(amount)
+    await chooseCredit(ANNUITY)
+    // The first outstanding instalment is ticked when the credit is chosen,
+    // and only that one: what is left over flows into the next.
+    await screen.findByText(/Rata #1/)
+    await save()
+  }
+  /** Where a write sits in the order the dialog sent them. */
+  const at = (pred: (w: any) => boolean) => db().writes.findIndex(pred)
+
+  it('the first leg is the anchor and names itself; the interest leg names the anchor', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    await payInstalment('1000')
+
+    const legs = creditLegs()
+    expect(legs).toHaveLength(2)
+    const anchor = legs[0].id
+    expect(legs.map((l: any) => l.pl_subcategory)).toEqual(['Otplata glavnice', 'Kamata na kredite'])
+
+    // One checked update makes the anchor its own payment ...
+    const linked = wrote('transactions', 'update').filter((w: any) => 'credit_payment_id' in w.payload)
+    expect(linked).toHaveLength(1)
+    expect(linked[0].payload).toEqual({ credit_payment_id: anchor })
+    expect(linked[0].filters).toEqual([['id', anchor]])
+    // ... right after its insert, before the interest leg is written.
+    const anchorInsert = at((w: any) => w.op === 'insert' && w.rows?.[0]?.id === anchor)
+    const anchorUpdate = at((w: any) => w.op === 'update' && w.table === 'transactions')
+    const interestInsert = at((w: any) => w.op === 'insert' && w.rows?.[0]?.id === legs[1].id)
+    expect(anchorInsert).toBeLessThan(anchorUpdate)
+    expect(anchorUpdate).toBeLessThan(interestInsert)
+
+    expect(legs[1].credit_payment_id).toBe(anchor)
+    // Ruling T3b: no leg is written naming its instalment ...
+    expect(legs.every((l: any) => !('credit_installment_id' in l))).toBe(true)
+    // ... it is named last, after the instalment is marked, on exactly its legs.
+    const link = at((w: any) => w.op === 'update' && w.table === 'transactions' && 'credit_installment_id' in w.payload)
+    const marked = at((w: any) => w.op === 'update' && w.table === 'credit_installments')
+    expect(marked).toBeGreaterThan(interestInsert)
+    expect(link).toBeGreaterThan(marked)
+    expect(db().writes[link]).toMatchObject({
+      payload: { credit_installment_id: 'inst-a' }, filters: [['id', { in: [anchor, legs[1].id] }]],
+    })
+    // As the database now holds them.
+    const stored = db().rows.transactions.filter((r: any) => r.pl_impact === true)
+    expect(stored.map((r: any) => [r.credit_payment_id, r.credit_installment_id])).toEqual([[anchor, 'inst-a'], [anchor, 'inst-a']])
+    expect(screen.getByText('Transakcija je proknjižena.')).toBeTruthy()
+  })
+
+  it('a leg that overflows into an instalment not ticked names that instalment and the anchor', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1), instalment('inst-b', 2)]
+    await payInstalment('2000')
+
+    const legs = creditLegs()
+    const anchor = legs[0].id
+    expect(legs.slice(1).every((l: any) => l.credit_payment_id === anchor)).toBe(true)
+    // Each instalment named on exactly its own legs, the overflow one too.
+    const stored = (id: string) => db().rows.transactions.find((r: any) => r.id === id)
+    expect(legs.map((l: any) => [stored(l.id).credit_installment_id, l.pl_subcategory])).toEqual([
+      ['inst-a', 'Otplata glavnice'], ['inst-a', 'Kamata na kredite'],
+      ['inst-b', 'Otplata glavnice'], ['inst-b', 'Kamata na kredite'],
+    ])
+    const links = wrote('transactions', 'update').filter((w: any) => 'credit_installment_id' in w.payload)
+    expect(links.map((w: any) => [w.payload.credit_installment_id, w.filters[0][1].in])).toEqual([
+      ['inst-a', [legs[0].id, legs[1].id]], ['inst-b', [legs[2].id, legs[3].id]],
+    ])
+    // One anchor for the whole payment, not one per instalment.
+    expect(wrote('transactions', 'update').filter((w: any) => 'credit_payment_id' in w.payload)).toHaveLength(1)
+  })
+
+  it('an interest-only payment anchors on its interest leg', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1, { paid_amount: 800 })]
+    await payInstalment('200')
+
+    const legs = creditLegs()
+    expect(legs).toHaveLength(1)
+    expect(legs[0].pl_subcategory).toBe('Kamata na kredite')
+    expect(wrote('transactions', 'update')[0].payload).toEqual({ credit_payment_id: legs[0].id })
+    expect(db().rows.transactions.find((r: any) => r.id === legs[0].id)).toMatchObject({
+      credit_payment_id: legs[0].id, credit_installment_id: 'inst-a',
+    })
+  })
+
+  it('an anchor update that lands but answers an error takes back only the leg', async () => {
+    // A connection lost after the commit: the leg DOES name itself, but no
+    // instalment link exists yet (ruling T3b) and no instalment was marked,
+    // so taking it back touches nothing else. The fake cannot run the SQL
+    // cascade; what is held here is what the dialog asks of the database.
+    db().rows.credit_installments = [instalment('inst-a', 1, { paid_amount: 300 })]
+    db().landThenFailUpdate.transactions = { message: 'connection reset' }
+    await payInstalment('500')
+
+    const legs = creditLegs()
+    expect(legs).toHaveLength(1)
+    expect(db().rpcs).toEqual([
+      { fn: 'delete_transaction_cascade', args: { p_transaction_id: legs[0].id, p_deleted_by: null } },
+    ])
+    // No instalment write, no instalment link, and the earlier partial payment stands.
+    expect(wrote('credit_installments', 'update')).toHaveLength(0)
+    expect(wrote('transactions', 'update').filter((w: any) => 'credit_installment_id' in w.payload)).toHaveLength(0)
+    expect(db().rows.credit_installments[0]).toMatchObject({ paid_amount: 300, status: 'outstanding' })
+    expect(warning()).toContain('Kredit Primer: red glavnice nije mogao da se poveže sa svojim plaćanjem (connection reset), '
+      + 'pa je povučen. Ništa nije proknjiženo.')
+    expect(screen.queryByText('Transakcija je proknjižena.')).toBeNull()
+  })
+
+  it('a refused instalment link stops the payment, says so, and leaves the legs unlinked', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    await openNewCreditPayment('1000')
+    await chooseCredit(ANNUITY)
+    await screen.findByText(/Rata #1/)
+    // The anchor update goes through; the link is refused.
+    db().failLinkUpdate = { message: 'veza odbijena' }
+    await save()
+
+    expect(warning()).toContain('Rata 1 je primila iznos ovog plaćanja, ali njene stavke plaćanja nisu mogle da se povežu '
+      + 'sa njom (veza odbijena) — stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.')
+    const stored = db().rows.transactions.filter((r: any) => r.pl_impact === true)
+    expect(stored).toHaveLength(2)
+    expect(stored.every((r: any) => r.credit_installment_id === undefined)).toBe(true)
+    expect(screen.queryByText('Transakcija je proknjižena.')).toBeNull()
+  })
+
+  it('a refused instalment link on a part payment does not say the instalment was marked paid', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    await openNewCreditPayment('500')
+    await chooseCredit(ANNUITY)
+    await screen.findByText(/Rata #1/)
+    db().failLinkUpdate = { message: 'veza odbijena' }
+    await save()
+
+    expect(warning()).toContain('Rata 1 je primila iznos ovog plaćanja, ali njene stavke plaćanja nisu mogle da se povežu sa njom (veza odbijena)')
+    expect(warning()).not.toMatch(/označena kao plaćena/)
+    // What the sentence says stands: the amount taken, the instalment still outstanding.
+    expect(db().rows.credit_installments[0]).toMatchObject({ paid_amount: 500, status: 'outstanding' })
+  })
+
+  it('an instalment that cannot take the amount is said so, not as marked paid', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    db().missUpdate.credit_installments = true
+    await payInstalment('1000')
+
+    expect(warning()).toContain('Rata 1 nije mogla da primi iznos ovog plaćanja — stavke plaćanja za nju su već '
+      + 'proknjižene, pa kredit treba ručno proveriti.')
+  })
+
+  it('a refused anchor update stops the payment and says so', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    db().failUpdate.transactions = { message: 'permission denied for table transactions' }
+    await payInstalment('1000')
+
+    // Nothing after the anchor: no interest leg, no instalment marked.
+    expect(creditLegs()).toHaveLength(1)
+    expect(wrote('credit_installments', 'update')).toHaveLength(0)
+    // The anchor is taken back the way the fresh repayment takes its leg back.
+    expect(db().rpcs).toEqual([
+      { fn: 'delete_transaction_cascade', args: { p_transaction_id: creditLegs()[0].id, p_deleted_by: null } },
+    ])
+    expect(warning()).toContain('Kredit Primer: red glavnice nije mogao da se poveže sa svojim plaćanjem '
+      + '(permission denied for table transactions), pa je povučen. Ništa nije proknjiženo.')
+    expect(screen.queryByText('Transakcija je proknjižena.')).toBeNull()
+  })
+
+  it('a refused anchor that cannot be taken back says the row is still written', async () => {
+    db().rows.credit_installments = [instalment('inst-a', 1)]
+    db().failUpdate.transactions = { message: 'permission denied for table transactions' }
+    db().failRpc.delete_transaction_cascade = { message: 'Samo administrator ili vlasnik može da obriše transakciju.' }
+    await payInstalment('1000')
+
+    expect(warning()).toMatch(/Red glavnice od .*800.* JE upisan, a nije mogao da se povuče: /)
+    expect(warning()).toContain('Samo administrator ili vlasnik može da obriše transakciju.')
+    expect(warning()).toContain('Obrišite ga u Glavnoj knjizi ili zamolite administratora da to uradi.')
+    expect(wrote('credit_installments', 'update')).toHaveLength(0)
+  })
+
+  it('a principal repayment typed in fresh: its leg names itself before the movement is written', async () => {
+    await openNewCreditPayment('1500000')
+    await chooseCredit(LINE)
+    fireEvent.click(screen.getByText('Povraćaj glavnice'))
+    await save()
+
+    const [leg] = creditLegs()
+    expect(leg.credit_installment_id ?? null).toBeNull()
+    const order = db().writes
+      .filter((w: any) => w.table === 'transactions' || w.table === 'credit_movements')
+      .map((w: any) => `${w.table}:${w.op}`)
+    expect(order).toEqual(['transactions:insert', 'transactions:update', 'credit_movements:insert'])
+    expect(wrote('transactions', 'update')[0]).toMatchObject({
+      payload: { credit_payment_id: leg.id }, filters: [['id', leg.id]],
+    })
+    expect(screen.getByText('Transakcija je proknjižena.')).toBeTruthy()
+  })
+
+  it('a refused anchor on a fresh repayment records no movement and takes the leg back', async () => {
+    db().failUpdate.transactions = { message: 'connection reset' }
+    await openNewCreditPayment('1500000')
+    await chooseCredit(LINE)
+    fireEvent.click(screen.getByText('Povraćaj glavnice'))
+    await save()
+
+    expect(movements()).toHaveLength(0)
+    expect(db().rpcs.filter((r: any) => r.fn === 'delete_transaction_cascade')).toHaveLength(1)
+    expect(warning()).toContain('Linija Primer: red glavnice nije mogao da se poveže sa svojim plaćanjem (connection reset)')
+    expect(screen.queryByText('Transakcija je proknjižena.')).toBeNull()
+  })
+
+  it('the leg of a posted row corrected into a repayment names that row', async () => {
+    await correctIntoARepayment()
+    const [leg] = creditLegs()
+    expect(leg.credit_payment_id).toBe(POSTED_ID)
+    expect(leg.credit_installment_id ?? null).toBeNull()
   })
 })

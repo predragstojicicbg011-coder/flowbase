@@ -2340,6 +2340,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           const repayPartner = partnerId
           movementJobs.set(row, async () => {
             await moveLine(thisRow, moved, txId)
+            // The payment is the bank line. One that came back with no id is a
+            // stop, never a leg written as belonging to nothing.
+            if (!txId) {
+              throw new Error(`${label}, ${lineName}: povraćaj glavnice JE upisan na liniju, ali se stavka izvoda `
+                + 'vratila bez id-a, pa stavka glavnice nije proknjižena.')
+            }
             const { error: legErr } = await supabase.from('transactions').insert({
               // The import's batch, so "Obriši izvod" takes this leg with the
               // bank line it came from.
@@ -2347,6 +2353,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               company_id: company, bank_id: bank,
               partner_id: repayPartner, transaction_date: formatDate(thisRow.parsed.date),
               statement_number: thisRow.parsed.statement_number || null,
+              // The payment is the bank line (20261209090000). A facility has
+              // no scheduled principal, so no instalment is named.
+              credit_payment_id: txId,
               type: 'credit_payment', tx_subtype: 'expense',
               ...legs.book(legs.payable),
               pl_impact: true, ...creditHeads!.principal,
@@ -2380,6 +2389,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         // The bank line is in; the instalments it settles are not yet.
         const label = rowLabel(row)
         halfPosted.set(row, label)
+        // The payment is the bank line: every leg names it and every
+        // instalment is stamped with it. One with no id is a stop.
+        const bankLineId: string | undefined = newTx?.id
+        if (!bankLineId) {
+          throw new Error(`${label}, ${creditName}: stavka izvoda se vratila bez id-a, pa na kredit ništa nije upisano.`)
+        }
 
         // Ukupan plaćeni iznos u EUR — amount_eur reda (tačno `amount` za EUR red)
         // (amount_rsd za RSD kredit, amount_eur za EUR kredit)
@@ -2409,6 +2424,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           if (remainingTotal <= 0.005) continue // već potpuno plaćeno
 
           let instPaid = 0
+          // This instalment's legs of this payment, named on it LAST (Mintflow
+          // ruling T3b): a stop before that leaves them with no instalment
+          // link, which removing the payment refuses and deleting the import
+          // treats as it always did (reset by stamp), so a half-written row
+          // is never worse.
+          const instLegIds: string[] = []
 
           // Same rule as the other two paths: the amount decides which leg a
           // line paid, instead of principal always going first.
@@ -2420,20 +2441,30 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             remaining = Math.max(0, remaining - paidPrincipal)
             instPaid += paidPrincipal
 
-            await supabase.from('transactions').insert({
+            const { data: legRow, error: legErr } = await supabase.from('transactions').insert({
               // The import's batch, so "Obriši" on this statement takes the leg
               // with the bank line it came from (20261125090000).
               import_batch_id: importBatchId,
               company_id: company, bank_id: bank,
               partner_id: partnerId, transaction_date: formatDate(p.date),
               statement_number: p.statement_number || null,
+              // The payment is the bank line (20261209090000). The instalment
+              // is named after it is marked, below.
+              credit_payment_id: bankLineId,
               type: 'credit_payment', tx_subtype: 'expense',
               ...legs.book(paidPrincipal),
               pl_impact: true, ...creditHeads!.principal,
               cf_type: 'recurring', cf_frequency: 'monthly',
               note: creditNote('principal', creditName, inst.installment_no, paidPrincipal, row.override_note || p.description, legs.currency),
               status: 'posted',
-            })
+            }).select('id').single()
+            // Stopped, as the statement stops: the bank line is in and the
+            // instalment is not yet marked, and the stop says so.
+            if (legErr || !legRow?.id) {
+              throw new Error(`${label}, ${creditName}: red glavnice za ratu ${inst.installment_no} nije mogao da se proknjiži `
+                + `(${legErr ? withoutStop(String(legErr.message)) : 'baza nije vratila red'}).`)
+            }
+            instLegIds.push(legRow.id)
           }
 
           // 2. Kamata → system category credit_interest
@@ -2442,33 +2473,67 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             remaining = Math.max(0, remaining - paidInterest)
             instPaid += paidInterest
 
-            await supabase.from('transactions').insert({
+            const { data: legRow, error: legErr } = await supabase.from('transactions').insert({
               import_batch_id: importBatchId,
               company_id: company, bank_id: bank,
               partner_id: partnerId, transaction_date: formatDate(p.date),
               statement_number: p.statement_number || null,
+              credit_payment_id: bankLineId,
               type: 'credit_payment', tx_subtype: 'expense',
               ...legs.book(paidInterest),
               pl_impact: true, ...creditHeads!.interest,
               cf_type: 'recurring', cf_frequency: 'monthly',
               note: creditNote('interest', creditName, inst.installment_no, paidInterest, row.override_note || p.description, legs.currency),
               status: 'posted',
-            })
+            }).select('id').single()
+            if (legErr || !legRow?.id) {
+              throw new Error(`${label}, ${creditName}: red kamate za ratu ${inst.installment_no} nije mogao da se proknjiži `
+                + `(${legErr ? withoutStop(String(legErr.message)) : 'baza nije vratila red'}).`
+                + (legSplit.principal > 0.005 ? ' Njen red glavnice je proknjižen.' : ''))
+            }
+            instLegIds.push(legRow.id)
           }
+
+          // What of this instalment is posted, for a stop to say.
+          const postedRows = legSplit.principal > 0.005 && legSplit.interest > 0.005
+            ? 'Njeni redovi glavnice i kamate su proknjiženi'
+            : legSplit.principal > 0.005 ? 'Njen red glavnice je proknjižen'
+              : legSplit.interest > 0.005 ? 'Njen red kamate je proknjižen' : ''
 
           // 3. Ažuriraj ratu: partial ili paid
           const totalPaid = alreadyPaid + instPaid
           const instFullyPaid = totalPaid >= inst.total_amount - 0.005
 
-          await supabase.from('credit_installments').update({
+          const { data: marked, error: markErr } = await supabase.from('credit_installments').update({
             paid_amount: Math.round(totalPaid * 100) / 100,
             status: instFullyPaid ? 'paid' : 'outstanding', // ostaje outstanding ako nije u potpunosti plaćeno
             paid_date: instFullyPaid ? formatDate(p.date) : null,
             // The bank line that paid it, as the statement dialog stamps it, so
             // deleting that line or the whole import reopens the instalment.
-            transaction_id: newTx?.id ?? null,
+            transaction_id: bankLineId,
             updated_at: new Date().toISOString(),
-          }).eq('id', instId)
+          }).eq('id', instId).select('id')
+          // `.select()` is what makes a zero-row update an error rather than
+          // a success. Stopped, as the statement stops, naming what stands.
+          // Not "označena kao plaćena": a part-paid instalment stays outstanding.
+          if (markErr || !marked || marked.length === 0) {
+            throw new Error(`${label}, ${creditName}: rata ${inst.installment_no} nije mogla da primi iznos ovog plaćanja `
+              + `(${markErr ? withoutStop(String(markErr.message)) : 'nijedan red nije izmenjen'}).`
+              + (postedRows ? ` ${postedRows}.` : ''))
+          }
+
+          // 4. Last: the instalment, named on exactly its own legs of this
+          // payment. Every leg must answer, or the row stops.
+          if (instLegIds.length > 0) {
+            const { data: linked, error: linkErr } = await supabase.from('transactions')
+              .update({ credit_installment_id: instId }).in('id', instLegIds).select('id')
+            if (linkErr || (linked?.length ?? 0) !== instLegIds.length) {
+              const both = instLegIds.length > 1
+              throw new Error(`${label}, ${creditName}: rata ${inst.installment_no} je primila iznos ovog plaćanja i `
+                + `${both ? 'njeni redovi glavnice i kamate su proknjiženi, ali nisu povezani' : `${postedRows.charAt(0).toLowerCase()}${postedRows.slice(1)}, ali nije povezan`} sa njom `
+                + `(${linkErr ? withoutStop(String(linkErr.message)) : `odgovorilo redova: ${linked?.length ?? 0} od ${instLegIds.length}`}).`)
+            }
+          }
         }
 
         // ── Closed once nothing is outstanding — but never a revolving line ──

@@ -53,7 +53,11 @@ import { round2 } from './bookAmounts'
 import { fmtMoney } from '../utils/formatters'
 
 export interface CreditPostingInput {
-  /** The bank line. Stamped on every instalment settled and on the movement. */
+  /**
+   * The bank line. Stamped on every instalment settled and on the movement,
+   * and named as `credit_payment_id` on every leg: it is the payment's id
+   * (20261209090000).
+   */
   bankLineId: string
   /** Spread onto every leg, so deleting the statement takes them; null writes none. */
   importBatchId: string | null
@@ -169,6 +173,9 @@ export async function postCreditPayment(
     const writeLeg = () => client.from('transactions').insert({
       type: 'credit_payment', tx_subtype: 'expense',
       ...common,
+      // The payment is the bank line. A revolving principal pays no
+      // instalment, so it names none.
+      credit_payment_id: bankLineId,
       ...legs.book(paid),
       pl_impact: true, ...creditHeads.principal,
       cf_type: 'one_time', cf_frequency: null,
@@ -296,10 +303,20 @@ export async function postCreditPayment(
     // line rather than a leg, because it always exists (an interest-only
     // instalment has no principal leg), and because deleting it alone from
     // the ledger then reopens the instalment too (20261125090000).
+    //
+    // Each leg also names its payment (the bank line) as it is written. The
+    // INSTALMENT IS NAMED LAST (Mintflow ruling T3b): once the instalment is
+    // marked, one checked update names it on exactly this instalment's legs.
+    // A stop before that leaves the legs with no instalment link, which
+    // removing the payment refuses and the delete cascades treat as they
+    // always did (reset by stamp), so a half-written payment is never made
+    // worse (20261209090000, 20261209100000).
+    const instLegIds: string[] = []
     if (split.principal > 0) {
       const { data: leg, error } = await client.from('transactions').insert({
         type: 'credit_payment', tx_subtype: 'expense',
         ...common,
+        credit_payment_id: bankLineId,
         ...legs.book(split.principal),
         pl_impact: true, ...creditHeads.principal,
         cf_type: 'recurring', cf_frequency: 'monthly',
@@ -310,11 +327,13 @@ export async function postCreditPayment(
         return failed(`${label}: red glavnice za ratu ${inst.installment_no} nije mogao da se upiše (${said(error, nothingCameBack)}).`)
       }
       writes.legIds.push(leg.id)
+      instLegIds.push(leg.id)
     }
     if (split.interest > 0) {
       const { data: leg, error } = await client.from('transactions').insert({
         type: 'credit_payment', tx_subtype: 'expense',
         ...common,
+        credit_payment_id: bankLineId,
         ...legs.book(split.interest),
         pl_impact: true, ...creditHeads.interest,
         cf_type: 'recurring', cf_frequency: 'monthly',
@@ -325,6 +344,7 @@ export async function postCreditPayment(
         return failed(`${label}: red kamate za ratu ${inst.installment_no} nije mogao da se upiše (${said(error, nothingCameBack)}).`)
       }
       writes.legIds.push(leg.id)
+      instLegIds.push(leg.id)
     }
 
     // A para short of the whole instalment still settles it, as the
@@ -338,8 +358,11 @@ export async function postCreditPayment(
       transaction_id: bankLineId,
       updated_at: new Date().toISOString(),
     }).eq('id', instId).select('id')
+    // "Označena kao plaćena" would be false for an instalment this payment
+    // only part pays: it stays outstanding with more paid against it.
     if (markErr || !marked || marked.length === 0) {
-      return failed(`${label}: rata ${inst.installment_no} nije označena kao plaćena (${said(markErr, 'nijedan red nije izmenjen')}).`)
+      return failed(`${label}: rata ${inst.installment_no} nije mogla da primi iznos ovog plaćanja `
+        + `(${said(markErr, 'nijedan red nije izmenjen')}).`)
     }
     writes.installments.push({
       id: instId,
@@ -350,6 +373,23 @@ export async function postCreditPayment(
         transaction_id: inst.transaction_id ?? null,
       },
     })
+
+    // Last: the instalment, named on exactly its own legs of this payment.
+    // Every leg must answer, or it is a failure.
+    const { data: linked, error: linkErr } = await client.from('transactions')
+      .update({ credit_installment_id: instId }).in('id', instLegIds).select('id')
+    if (linkErr || (linked?.length ?? 0) !== instLegIds.length) {
+      const both = split.principal > 0 && split.interest > 0
+      const rows = both ? 'redovi glavnice i kamate' : split.principal > 0 ? 'red glavnice' : 'red kamate'
+      const why = said(linkErr, `odgovorilo redova: ${linked?.length ?? 0} od ${instLegIds.length}`)
+      // 'report' leaves what it wrote standing, so the instalment holds this
+      // payment's amount. 'undo' takes it all back, so nothing is said to
+      // stand: the take-back says for itself whether it worked.
+      return failed(onFailure === 'report'
+        ? `${label}: rata ${inst.installment_no} je primila iznos ovog plaćanja, ali `
+          + `${both ? 'njeni redovi glavnice i kamate nisu mogli da se povežu' : `njen ${rows} nije mogao da se poveže`} sa njom (${why}).`
+        : `${label}: ${rows} za ratu ${inst.installment_no} ${both ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom (${why}).`)
+    }
   }
 
   return { ok: true, settled: round2(settled), notes, scheduleWrote, writes }

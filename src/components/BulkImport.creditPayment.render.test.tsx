@@ -54,7 +54,8 @@ jest.mock('../supabase', () => {
     const rows = () => (mockState.tables[table] || []).filter(matches)
     for (const m of ['select', 'neq', 'is', 'gt', 'gte', 'lte', 'order', 'range', 'limit', 'not', 'or', 'ilike']) b[m] = () => b
     b.eq = (col: string, v: any) => { if (updating) updating.filters.push([col, v]); eqs.push([col, v]); return b }
-    b.in = (col: string, v: any[]) => { ins.push([col, v]); return b }
+    // `.in()` also narrows an update (the instalment link names its legs by id).
+    b.in = (col: string, v: any[]) => { if (updating) updating.filters.push([col, { in: v }]); ins.push([col, v]); return b }
     b.insert = (given: any) => {
       if (mockState.insertError[table]) { failed = mockState.insertError[table]; return b }
       const refused = mockState.refuseInsert && ([] as any[]).concat(given)
@@ -85,9 +86,18 @@ jest.mock('../supabase', () => {
           return Promise.resolve({ data: null, error: { message: mockState.updateError[table] } }).then(ok, bad)
         }
         const by = updating
+        const match = (r: any) => by.filters.every(([c, v]) =>
+          (v && typeof v === 'object' && Array.isArray(v.in) ? v.in.includes(r[c]) : r[c] === v))
+        // Rows this run inserted into `transactions` are not kept in the
+        // tables; an update by their ids still finds them, and leaves the
+        // insert payloads as sent.
+        const pool = [...(mockState.tables[table] || []),
+          ...(table === 'transactions' ? mockState.inserted.filter(i => i.table === table).flatMap(i => i.rows) : [])]
+        const hit = pool.filter(match)
         mockState.tables[table] = (mockState.tables[table] || []).map(r =>
-          (by.filters.every(([c, v]) => r[c] === v) ? { ...r, ...by.payload } : r))
-        return Promise.resolve({ data: null, error: null }).then(ok, bad)
+          (match(r) ? { ...r, ...by.payload } : r))
+        // The rows it touched, as `.update(...).select('id')` answers them.
+        return Promise.resolve({ data: hit.map(r => ({ ...r, ...by.payload })), error: null }).then(ok, bad)
       }
       if (deleting) {
         mockState.tables[table] = (mockState.tables[table] || []).filter(r => !matches(r))
@@ -231,6 +241,108 @@ describe('a credit payment belongs to its import', () => {
     expect(settled).toHaveLength(1)
     expect(settled[0].filters).toEqual([['id', 'i-2']])
     expect(settled[0].payload).toMatchObject({ status: 'paid', transaction_id: bankLine().id })
+  })
+
+  // ── Delivery 2: every leg names its payment and its instalment ──────────
+  //
+  // The payment is the bank line, which names no payment itself; removing it
+  // takes each leg's own amount off the instalment the leg names (Mintflow
+  // ce1265f, a88c3c5, a4dc0b2).
+  it('legs name their bank line and instalment', async () => {
+    await payInstalment()
+    expect(legs()).toHaveLength(2)
+    // Ruling T3b: each leg names its payment as it is written, and NO leg is
+    // written naming its instalment ...
+    for (const leg of legs()) {
+      expect(leg.credit_payment_id).toBe(bankLine().id)
+      expect('credit_installment_id' in leg).toBe(false)
+    }
+    expect(bankLine().credit_payment_id).toBeUndefined()
+    // ... the instalment is named last, after it is marked, on exactly its legs.
+    const order = mockState.updated
+      .map(u => `${u.table}:${Object.keys(u.payload).includes('credit_installment_id') ? 'link' : 'mark'}`)
+    expect(order.filter(o => o.startsWith('credit_installments') || o.endsWith('link'))).toEqual([
+      'credit_installments:mark', 'transactions:link',
+    ])
+    const link = mockState.updated.find(u => u.table === 'transactions')!
+    expect(link.payload).toEqual({ credit_installment_id: 'i-2' })
+    expect(link.filters).toEqual([['id', { in: legs().map(l => l.id) }]])
+  })
+
+  /** The instalment ticked and posted, and the import stopped. */
+  const postStopped = async () => {
+    await importOneRow(instalmentLine)
+    fireEvent.click(screen.getByText(/Otplata rate kredita/))
+    await waitFor(() => expect(typeSelect()).toBeTruthy())
+    fireEvent.change(typeSelect(), { target: { value: 'credit_payment' } })
+    await waitFor(() => expect(mockProps.credit).not.toBeNull())
+    await act(async () => { await mockProps.credit.onCreditChange('cr-1') })
+    await waitFor(() => expect(mockProps.credit.installments).toHaveLength(1))
+    act(() => { mockProps.credit.onToggle('i-2') })
+    await waitFor(() => expect(mockProps.credit.selectedInstallmentIds).toEqual(['i-2']))
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    fireEvent.click(await screen.findByText('Proknjiži (1)'))
+    await waitFor(() => expect(banner()).toContain('Knjiženje je prekinuto'))
+  }
+
+  it('a refused instalment link stops the row, and says what is posted and not linked', async () => {
+    mockState.updateError.transactions = 'permission denied for table transactions'
+    await postStopped()
+
+    expect(banner()).toContain(
+      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: rata 2 je primila iznos ovog plaćanja i njeni redovi '
+      + 'glavnice i kamate su proknjiženi, ali nisu povezani sa njom (permission denied for table transactions).')
+    // Taking the amount is not being paid: a part-paid instalment stays outstanding.
+    expect(banner()).not.toMatch(/označena kao plaćena/)
+    expect(legs()).toHaveLength(2)
+    expect(mockState.updated.filter(u => u.table === 'credit_installments')).toHaveLength(1)
+  })
+
+  it('a refused interest leg stops the row, and says the principal row is posted', async () => {
+    mockState.refuseInsert = (table, row) =>
+      (table === 'transactions' && row.pl_subcategory === 'Kamata na kredite' ? 'deadlock detected' : undefined)
+    await postStopped()
+
+    expect(banner()).toContain(
+      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: red kamate za ratu 2 nije mogao da se proknjiži '
+      + '(deadlock detected). Njen red glavnice je proknjižen.')
+    expect(legs().map(l => l.pl_subcategory)).toEqual(['Otplata glavnice'])
+    // Neither marked nor linked: the principal leg stands unlinked.
+    expect(mockState.updated).toEqual([])
+  })
+
+  it('a refused leg insert stops the row', async () => {
+    mockState.refuseInsert = (table, row) =>
+      (table === 'transactions' && row.pl_impact === true ? 'permission denied for table transactions' : undefined)
+    await postStopped()
+
+    expect(banner()).toContain(
+      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: red glavnice za ratu 2 nije mogao da se proknjiži '
+      + '(permission denied for table transactions).')
+    // The bank line is in; nothing was put against the instalment.
+    expect(bankLine()).toBeTruthy()
+    expect(legs()).toHaveLength(0)
+    expect(mockState.updated.filter(u => u.table === 'credit_installments')).toEqual([])
+  })
+
+  it('a refused instalment update stops the row', async () => {
+    mockState.updateError.credit_installments = 'deadlock detected'
+    await postStopped()
+
+    expect(banner()).toContain(
+      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: rata 2 nije mogla da primi iznos ovog plaćanja '
+      + '(deadlock detected). Njeni redovi glavnice i kamate su proknjiženi.')
+    expect(legs()).toHaveLength(2)
+  })
+
+  it('an instalment update that touched no row stops the row too', async () => {
+    // Read when Post is pressed, gone by the time it is marked.
+    mockState.refuseInsert = (table, row) => {
+      if (table === 'transactions' && row.pl_subcategory === 'Kamata na kredite') mockState.tables.credit_installments = []
+      return undefined
+    }
+    await postStopped()
+    expect(banner()).toContain('rata 2 nije mogla da primi iznos ovog plaćanja (nijedan red nije izmenjen).')
   })
 })
 
@@ -430,6 +542,17 @@ describe('a principal repayment on a revolving line', () => {
     ])
     expect(legs()).toHaveLength(1)
     expect(legs()[0]).toMatchObject({ currency: 'EUR', amount: 1000, amount_eur: 1000, amount_rsd: 117200 })
+  })
+
+  it('the repayment leg names its bank line and no instalment', async () => {
+    owes('600000.00')
+    await importOneRow(bankRow('03.11.2026', 'debit', '500.000,00', 'Povracaj linije'))
+    await payOn('Povracaj linije', 'cr-rev')
+    await postAll(1)
+    await screen.findByText('Uvoz je završen.')
+    expect(legs()).toHaveLength(1)
+    expect(legs()[0].credit_payment_id).toBe(bankLine().id)
+    expect(legs()[0].credit_installment_id ?? null).toBeNull()
   })
 
   it('a repayment larger than the line owes posts nothing', async () => {

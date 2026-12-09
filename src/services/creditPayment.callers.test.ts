@@ -98,6 +98,34 @@ function insertPayloads(src: string): string[] {
  */
 const isLeg = (payload: string) => /\.\.\.creditHeads!?\.(principal|interest)\b/.test(payload)
 
+/**
+ * Every object literal that spreads a credit heading, wherever it is written:
+ * an `.insert({` payload, or a leg built in a variable first (the transaction
+ * dialog's revolving leg is `const legRow = {`). Found from the spread
+ * outwards -- back to the brace that opens it, forward to the brace that
+ * closes it -- so no leg escapes by not being written inline.
+ */
+function classifiedLegs(src: string): string[] {
+  const out: string[] = []
+  const spread = /\.\.\.creditHeads!?\.(principal|interest)\b/g
+  for (let m = spread.exec(src); m; m = spread.exec(src)) {
+    let depth = 0
+    let start = m.index
+    for (; start >= 0; start--) {
+      if (src[start] === '}') depth++
+      else if (src[start] === '{') { if (depth === 0) break; depth-- }
+    }
+    depth = 0
+    let end = start
+    for (; end < src.length; end++) {
+      if (src[end] === '{') depth++
+      else if (src[end] === '}') { depth--; if (depth === 0) break }
+    }
+    out.push(src.slice(start, end + 1))
+  }
+  return out
+}
+
 describe.each(RATE_ASKERS)('%s', (file) => {
   const src = read(file)
 
@@ -158,6 +186,42 @@ describe.each(SETTLERS)('%s', (file, noteCalls) => {
       /type:\s*'credit_payment'/.test(p) && /\bpl_impact:\s*true\b/.test(p))
     expect(claimingTrue.length).toBe(legs.length)
     for (const p of claimingTrue) expect(isLeg(p)).toBe(true)
+  })
+
+  it('every classified leg names its payment, and the instalment is named last by one checked update', () => {
+    // ── WHAT REMOVING A PAYMENT DEPENDS ON (delivery 2) ─────────────────
+    //
+    // `remove_credit_payment` finds a payment's rows by `credit_payment_id`
+    // and takes each instalment leg's own amount off the instalment named in
+    // `credit_installment_id` (20261209090000). It REFUSES a payment with a
+    // leg whose note is instalment-shaped but whose instalment column is
+    // null (20261209100000, ruling P2).
+    //
+    // RULING T3b: THE INSTALMENT IS NAMED LAST. Every leg names its payment
+    // as it is written, and NO leg payload names an instalment: once the
+    // instalment is marked, one checked update names it on exactly that
+    // instalment's legs. A stop before it leaves the legs unlinked, so the
+    // removal refuses and the cascades reset by stamp, as before delivery 2.
+    // A leg payload carrying the instalment would undo that.
+    const legs = classifiedLegs(src)
+    expect(legs.length).toBe(noteCalls)
+    let instalmentLegs = 0
+    for (const leg of legs) {
+      expect(leg.length).toBeLessThan(4000)
+      expect(leg).toMatch(/\bcredit_payment_id:/)
+      expect(leg).not.toMatch(/\bcredit_installment_id\b/)
+      const note = leg.match(/creditNote\([^,]+,[^,]+,\s*([^,]+),/)
+      expect(note).not.toBeNull()
+      if (note![1].trim() !== 'null') instalmentLegs++
+    }
+    // The link: one checked update by leg ids, in every file that writes an
+    // instalment leg -- which is all three.
+    expect(instalmentLegs).toBeGreaterThan(0)
+    const links = src.match(
+      /\.update\(\{\s*credit_installment_id:\s*instId\s*\}\)\s*\.in\('id',\s*instLegIds\)\s*\.select\('id'\)/g) || []
+    expect(links).toHaveLength(1)
+    // And nowhere else is the column written.
+    expect((src.match(/\bcredit_installment_id:/g) || [])).toHaveLength(1)
   })
 })
 

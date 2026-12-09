@@ -124,6 +124,111 @@ describe('postCreditPayment, the instalment path', () => {
     expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', paid_amount: 1000, paid_date: '2026-11-03', transaction_id: 'bank-1' })
   })
 
+  it('every leg names its payment and its instalment', async () => {
+    // The payment is the bank line; each leg names the instalment it paid,
+    // so removing the payment takes exactly its own amount off each one.
+    const db = seed([inst('inst-1', 1), inst('inst-2', 2)])
+    const res = await postCreditPayment(db.client, input({
+      installmentIds: ['inst-1', 'inst-2'], payment: rsd(2000),
+    }), 'report')
+    expect(res.ok).toBe(true)
+    expect(legsOf(db).map(l => [l.credit_payment_id, l.credit_installment_id, l.pl_subcategory])).toEqual([
+      ['bank-1', 'inst-1', HEADS.principal.pl_subcategory],
+      ['bank-1', 'inst-1', HEADS.interest.pl_subcategory],
+      ['bank-1', 'inst-2', HEADS.principal.pl_subcategory],
+      ['bank-1', 'inst-2', HEADS.interest.pl_subcategory],
+    ])
+    // The bank line itself names no payment: it IS the payment.
+    expect(db.rows.transactions.find(r => r.id === 'bank-1').credit_payment_id).toBeUndefined()
+
+    // Ruling T3b: the legs are written with NO instalment link, and the link
+    // is the last write of each instalment, after it is marked, on exactly
+    // its own legs.
+    const inserted = db.writes.filter(w => w.table === 'transactions' && w.op === 'insert').flatMap(w => w.rows!)
+    expect(inserted.every(r => !('credit_installment_id' in r))).toBe(true)
+    expect(db.writes.map(w => (w.table === 'transactions' && w.op === 'update'
+      ? `link:${w.payload.credit_installment_id}:${(w.filters[0][2] as string[]).join(',')}`
+      : `${w.table}:${w.op}`))).toEqual([
+      'transactions:insert', 'transactions:insert', 'credit_installments:update', 'link:inst-1:transactions-1,transactions-2',
+      'transactions:insert', 'transactions:insert', 'credit_installments:update', 'link:inst-2:transactions-3,transactions-4',
+    ])
+  })
+
+  it('report mode stops at an instalment link that was refused, and says which', async () => {
+    const db = seed()
+    db.fail('transactions', 'update', 'permission denied')
+    const res = await postCreditPayment(db.client, input(), 'report')
+    expect(res).toMatchObject({
+      ok: false,
+      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njeni redovi glavnice i kamate '
+        + 'nisu mogli da se povežu sa njom (permission denied).',
+    })
+    // What was written stays, unlinked: removing it is refused, and deleting
+    // it resets the instalment by its stamp, as before delivery 2.
+    expect(legsOf(db).map(l => l.credit_installment_id ?? null)).toEqual([null, null])
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', transaction_id: 'bank-1' })
+  })
+
+  it('a link that answers fewer rows than legs is a failure', async () => {
+    const db = seed()
+    // One leg gone between its insert and the link: the update answers one row of two.
+    db.fail('credit_installments', 'update', 'never', () => {
+      db.rows.transactions = db.rows.transactions.filter(r => r.id !== 'transactions-2')
+      return false
+    })
+    const res = await postCreditPayment(db.client, input(), 'report')
+    expect(res).toMatchObject({
+      ok: false,
+      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njeni redovi glavnice i kamate '
+        + 'nisu mogli da se povežu sa njom (odgovorilo redova: 1 od 2).',
+    })
+  })
+
+  it('report mode: a part-paid instalment whose link was refused is not said to be marked paid', async () => {
+    const db = seed()
+    db.fail('transactions', 'update', 'permission denied')
+    const res = await postCreditPayment(db.client, input({ payment: rsd(600) }), 'report')
+    expect(res).toMatchObject({
+      ok: false,
+      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njen red glavnice '
+        + 'nije mogao da se poveže sa njom (permission denied).',
+    })
+    expect(res.ok ? '' : res.message).not.toMatch(/označena kao plaćena/)
+    // What the sentence says is what stands: more paid, still outstanding.
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', paid_amount: 600 })
+  })
+
+  it('undo mode: a refused link takes back the legs and the instalment', async () => {
+    const db = seed()
+    db.fail('transactions', 'update', 'deadlock')
+    const res = await postCreditPayment(db.client, input(), 'undo')
+    expect(res).toMatchObject({ ok: false, writes: { legIds: [], installments: [] } })
+    // Everything was taken back, so the sentence says no state that stands.
+    expect(res).toMatchObject({
+      message: 'Stavka 1, Linija Primer: redovi glavnice i kamate za ratu 1 nisu mogli da se povežu sa njom (deadlock).',
+    })
+    expect(legsOf(db)).toHaveLength(0)
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', paid_amount: 0, transaction_id: null })
+  })
+
+  it('undo mode: a refused link on an interest-only payment names the one row', async () => {
+    const db = seed([inst('inst-1', 1, { paid_amount: 800 })])
+    db.fail('transactions', 'update', 'deadlock')
+    const res = await postCreditPayment(db.client, input({ payment: rsd(200) }), 'undo')
+    expect(res).toMatchObject({
+      ok: false,
+      message: 'Stavka 1, Linija Primer: red kamate za ratu 1 nije mogao da se poveže sa njom (deadlock).',
+    })
+  })
+
+  it('in undo mode too, every leg names its payment and its instalment', async () => {
+    const db = seed()
+    await postCreditPayment(db.client, input(), 'undo')
+    expect(legsOf(db).map(l => [l.credit_payment_id, l.credit_installment_id])).toEqual([
+      ['bank-1', 'inst-1'], ['bank-1', 'inst-1'],
+    ])
+  })
+
   it('settles only what the line paid, and leaves the instalment outstanding', async () => {
     const db = seed()
     const res = await postCreditPayment(db.client, input({ payment: rsd(600) }), 'report')
@@ -216,13 +321,13 @@ describe('postCreditPayment, the instalment path', () => {
     expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', paid_amount: 0 })
   })
 
-  it('report mode stops at an instalment that was not marked paid, and says which', async () => {
+  it('report mode stops at an instalment that could not take the amount, and says which', async () => {
     const db = seed()
     db.fail('credit_installments', 'update', 'permission denied')
     const res = await postCreditPayment(db.client, input(), 'report')
     expect(res).toMatchObject({
       ok: false,
-      message: 'Stavka 1, Linija Primer: rata 1 nije označena kao plaćena (permission denied).',
+      message: 'Stavka 1, Linija Primer: rata 1 nije mogla da primi iznos ovog plaćanja (permission denied).',
     })
     // Report mode is the statement's: it stops, and what was written stays
     // written and is listed, for the run's own stop to take back by its batch.
@@ -237,7 +342,7 @@ describe('postCreditPayment, the instalment path', () => {
       installmentIds: ['inst-1', 'inst-2'], payment: rsd(2000),
     }), 'undo')
     expect(res.ok).toBe(false)
-    expect(res).toMatchObject({ message: 'Stavka 1, Linija Primer: rata 2 nije označena kao plaćena (deadlock).' })
+    expect(res).toMatchObject({ message: 'Stavka 1, Linija Primer: rata 2 nije mogla da primi iznos ovog plaćanja (deadlock).' })
     expect(legsOf(db)).toHaveLength(0)
     expect(db.rows.credit_installments.find(i => i.id === 'inst-1')).toMatchObject({ status: 'outstanding', paid_amount: 0, transaction_id: null })
   })
@@ -253,6 +358,17 @@ describe('postCreditPayment, a repayment on a revolving line', () => {
     expect(leg).toMatchObject({ cf_type: 'one_time', cf_frequency: null, amount: 400000, currency: 'RSD' })
     expect(leg.pl_subcategory).toBe(HEADS.principal.pl_subcategory)
     expect(leg.note).not.toContain('#')
+  })
+
+  it('a revolving principal leg names its payment and no instalment', async () => {
+    for (const mode of ['report', 'undo'] as const) {
+      const db = seed([])
+      const res = await postCreditPayment(db.client, repaying(), mode)
+      expect(res.ok).toBe(true)
+      const [leg] = legsOf(db)
+      expect(leg.credit_payment_id).toBe('bank-1')
+      expect(leg.credit_installment_id ?? null).toBeNull()
+    }
   })
 
   it('report mode: the movement is recorded before its leg is written', async () => {
