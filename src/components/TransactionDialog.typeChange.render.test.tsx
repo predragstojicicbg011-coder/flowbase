@@ -584,14 +584,14 @@ describe('a saved row converted into a credit payment', () => {
     expect(creditLegs().map((l: any) => l.import_batch_id)).toEqual(['b-1', 'b-1'])
   })
 
-  it('a credit payment row refuses a change of type and says the way round it', async () => {
+  it('a credit payment row refuses a change of type as not linked, and says the way round it', async () => {
     const row = savedRow({ id: 'tx-c', type: 'credit_payment', pl_impact: false, pl_category: null })
     db().rows.transactions = [row]
     await openSaved(row)
     chooseType('Direktna transakcija')
     goTo('Pregled')
     fireEvent.click(await screen.findByText(SAVE))
-    await waitFor(() => expect(warning()).toContain('Stornirajte je u Kreditima i proknjižite ponovo'))
+    await waitFor(() => expect(warning()).toContain('Obrišite njene redove jedan po jedan u Glavnoj knjizi i proknjižite je ponovo'))
 
     expect(db().writes).toHaveLength(0)
   })
@@ -1066,7 +1066,7 @@ describe('what a save reports through onSaved', () => {
     chooseType('Direktna transakcija')
     goTo('Pregled')
     fireEvent.click(await screen.findByText(SAVE))
-    await waitFor(() => expect(warning()).toContain('Stornirajte je u Kreditima i proknjižite ponovo'))
+    await waitFor(() => expect(warning()).toContain('Obrišite njene redove jedan po jedan u Glavnoj knjizi i proknjižite je ponovo'))
 
     expect(onSaved).not.toHaveBeenCalled()
   })

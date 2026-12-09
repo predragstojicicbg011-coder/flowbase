@@ -2,13 +2,11 @@ import {
   tableForType, isCrossTableMove, moveRefusal, planSave,
   typeChangeReleaseNotice, typeChangePairNotice,
 } from './transactionMove'
+import { NOT_LINKED } from './creditPaymentRemoval'
 
 // The refusals, word for word. The brief fixes these sentences exactly, so
 // the tests hold them exactly rather than by fragment.
-const CREDIT_SOURCE = (dest: string) =>
-  `Ovo je otplata kredita i za sada ne može da se promeni u tip „${dest}“. Zatvorila je rate u Kreditima i proknjižila posebne stavke glavnice i kamate, a ovaj dijalog to za sada ne može da poništi. Stornirajte je u Kreditima i proknjižite ponovo.`
 const LEG = 'Ova stavka je jedan od P&L redova koje otplata kredita upisuje — glavnica ili kamata — a ne stavka izvoda iz koje su nastali. Otvorite stavku izvoda u Glavnoj knjizi i ispravite je tamo.'
-const CREDIT_AGAIN = 'Ova otplata kredita za sada ne može ponovo da se proknjiži niti da se prebaci na drugu ratu. Njene rate su zatvorene, a stavke glavnice i kamate su upisane. Stornirajte je u Kreditima i proknjižite ponovo.'
 const MOVEMENT = (dest: string) =>
   `Ova transakcija je upisala kretanje na revolving liniji, a promena u tip „${dest}“ ostavila bi to kretanje za sobom. Umesto toga je obrišite i unesite ponovo.`
 const SPLIT = 'Ova transakcija je podeljena na više troškova, a otplata kredita nema sopstvenu klasifikaciju. Prvo uklonite podelu, pa je promenite u otplatu kredita.'
@@ -71,11 +69,18 @@ describe('moveRefusal', () => {
     expect(reason).toContain('1 ratu kredita')
   })
 
-  it('refuses a credit payment outright', () => {
+  it('refuses an unlinked credit payment as not linked', () => {
     const reason = moveRefusal({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'passthrough',
     })
-    expect(reason).toBe(CREDIT_SOURCE('Prolazna stavka'))
+    expect(reason).toBe(NOT_LINKED)
+  })
+
+  it('lets a linked credit payment go: moveRefusal has nothing to say about it', () => {
+    expect(moveRefusal({
+      rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'passthrough',
+      creditPaymentLinked: true,
+    })).toBeNull()
   })
 
   it('counts missing from the context are treated as none, not as unknown', () => {
@@ -144,18 +149,18 @@ describe('planSave', () => {
     if (plan.kind === 'refuse') expect(plan.reason).toContain('3 rate kredita')
   })
 
-  it('a credit payment may not move', () => {
+  it('an unlinked credit payment may not move', () => {
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'passthrough',
     })
-    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_SOURCE('Prolazna stavka') })
+    expect(plan).toEqual({ kind: 'refuse', reason: NOT_LINKED })
   })
 
-  it('a credit payment may not be turned into a direct transaction either', () => {
+  it('an unlinked credit payment may not be turned into a direct transaction either', () => {
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'direct',
     })
-    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_SOURCE('Direktna transakcija') })
+    expect(plan).toEqual({ kind: 'refuse', reason: NOT_LINKED })
   })
 
   it('a saved direct row is converted into a credit payment', () => {
@@ -169,11 +174,11 @@ describe('planSave', () => {
       .toEqual({ kind: 'convert', from: 'passthrough' })
   })
 
-  it('a saved credit payment is not re-posted by saving it again', () => {
+  it('an unlinked saved credit payment is not re-posted by saving it again', () => {
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'credit_payment',
     })
-    expect(plan.kind).toBe('refuse')
+    expect(plan).toEqual({ kind: 'refuse', reason: NOT_LINKED })
   })
 
   // ── The one door: a principal repayment on a revolving line ─────────────
@@ -200,7 +205,7 @@ describe('planSave', () => {
     })).toEqual({ kind: 'convert', from: 'transactions' })
   })
 
-  it('the revolving door does not open for a leg: planSave refuses a leg first', () => {
+  it('the revolving door does not open for an unlinked leg: planSave refuses a leg first', () => {
     // Every row in that family carries `type = 'credit_payment'` — the bank
     // line AND each principal and interest leg — so `currentType` alone would
     // open the credit-payment-to-credit-payment door to every leg ever
@@ -239,13 +244,13 @@ describe('planSave', () => {
     expect(plan.kind === 'refuse' && plan.reason).toContain('već je zatvorila 2 rate kredita')
   })
 
-  it('a saved credit payment that pays an INSTALMENT is still refused', () => {
+  it('an unlinked saved credit payment that pays an INSTALMENT is still refused', () => {
     // The flag is the whole of the exception.
     const plan = planSave({
       rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment',
       nextType: 'credit_payment', paysRevolvingPrincipal: false,
     })
-    expect(plan.kind).toBe('refuse')
+    expect(plan).toEqual({ kind: 'refuse', reason: NOT_LINKED })
   })
 
   it('never plans an update against a table the row is not in', () => {
@@ -263,16 +268,22 @@ describe('planSave', () => {
     }
   })
 
-  it('a credit payment cannot be posted again or moved to another instalment yet', () => {
-    const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'credit_payment' })
-    expect(plan).toEqual({ kind: 'refuse', reason: CREDIT_AGAIN })
-  })
-
-  it('a leg is refused whatever it is changed to', () => {
+  it('an unlinked leg is refused as not linked, whatever it is changed to', () => {
     for (const nextType of ['direct', 'passthrough', 'credit_payment'] as const) {
       const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType, rowIsCreditLeg: true })
-      expect(plan).toEqual({ kind: 'refuse', reason: LEG })
+      expect(plan).toEqual({ kind: 'refuse', reason: NOT_LINKED })
     }
+  })
+
+  it('a linked leg is never refused as a leg: its whole payment is what changes', () => {
+    expect(planSave({
+      rowId: 'leg-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'direct',
+      rowIsCreditLeg: true, creditPaymentLinked: true,
+    })).toEqual({ kind: 'fromCredit', to: 'transactions' })
+    expect(planSave({
+      rowId: 'leg-1', sourceTable: 'transactions', currentType: 'credit_payment', nextType: 'credit_payment',
+      rowIsCreditLeg: true, creditPaymentLinked: true, creditPaymentHasBankLine: true,
+    })).toEqual({ kind: 'recredit', keepBankLine: true })
   })
 
   it('a row split over several costs is not converted', () => {
@@ -290,6 +301,106 @@ describe('planSave', () => {
   it('a non-credit row that settled instalments is not converted', () => {
     const plan = planSave({ rowId: 'tx-1', sourceTable: 'transactions', currentType: 'direct', nextType: 'credit_payment', settledInstallmentCount: 1 })
     if (plan.kind === 'refuse') expect(plan.reason).toContain('1 ratu kredita'); else throw new Error(plan.kind)
+  })
+})
+
+describe('planSave, a linked credit payment', () => {
+  const linked = { rowId: 'bank-1', sourceTable: 'transactions' as const, currentType: 'credit_payment' as const, creditPaymentLinked: true }
+
+  it('a linked bank line changed to an expense is fromCredit into transactions', () => {
+    expect(planSave({ ...linked, nextType: 'direct', creditPaymentHasBankLine: true }))
+      .toEqual({ kind: 'fromCredit', to: 'transactions' })
+    expect(planSave({ ...linked, nextType: 'invoice_payment' })).toEqual({ kind: 'fromCredit', to: 'transactions' })
+  })
+
+  it('a linked payment changed to pass-through is fromCredit into passthrough', () => {
+    expect(planSave({ ...linked, nextType: 'passthrough' })).toEqual({ kind: 'fromCredit', to: 'passthrough' })
+  })
+
+  it('a linked payment kept a credit payment is recredit, keeping its bank line', () => {
+    expect(planSave({ ...linked, nextType: 'credit_payment', creditPaymentHasBankLine: true }))
+      .toEqual({ kind: 'recredit', keepBankLine: true })
+  })
+
+  it('a linked dialog payment kept a credit payment is recredit without a bank line', () => {
+    expect(planSave({ ...linked, nextType: 'credit_payment', creditPaymentHasBankLine: false }))
+      .toEqual({ kind: 'recredit', keepBankLine: false })
+    expect(planSave({ ...linked, nextType: 'credit_payment' })).toEqual({ kind: 'recredit', keepBankLine: false })
+  })
+
+  it('an unlinked credit payment is refused as not linked', () => {
+    for (const nextType of ['direct', 'passthrough', 'credit_payment'] as const) {
+      expect(planSave({ ...linked, creditPaymentLinked: false, nextType }))
+        .toEqual({ kind: 'refuse', reason: NOT_LINKED })
+    }
+  })
+
+  it('the revolving door still updates an unlinked bank line that paid nothing', () => {
+    expect(planSave({ ...linked, creditPaymentLinked: false, nextType: 'credit_payment', paysRevolvingPrincipal: true }))
+      .toEqual({ kind: 'update', table: 'transactions' })
+    expect(planSave({ ...linked, creditPaymentLinked: undefined, nextType: 'credit_payment', paysRevolvingPrincipal: true }))
+      .toEqual({ kind: 'update', table: 'transactions' })
+  })
+
+  it('the revolving door still refuses an unlinked bank line that settled an instalment', () => {
+    const plan = planSave({ ...linked, creditPaymentLinked: false, nextType: 'credit_payment', paysRevolvingPrincipal: true, settledInstallmentCount: 2 })
+    expect(plan.kind === 'refuse' && plan.reason).toContain('već je zatvorila 2 rate kredita')
+  })
+
+  it('a linked bank line with a revolving form and nothing settled is recredit, not the door (T7a)', () => {
+    expect(planSave({ ...linked, nextType: 'credit_payment', paysRevolvingPrincipal: true, creditPaymentHasBankLine: true }))
+      .toEqual({ kind: 'recredit', keepBankLine: true })
+  })
+
+  it('a linked leg with a revolving form is recredit', () => {
+    expect(planSave({ ...linked, rowId: 'leg-1', rowIsCreditLeg: true, nextType: 'credit_payment', paysRevolvingPrincipal: true, creditPaymentHasBankLine: true }))
+      .toEqual({ kind: 'recredit', keepBankLine: true })
+  })
+
+  it('a linked instalment payment that is not the door is recredit', () => {
+    expect(planSave({ ...linked, nextType: 'credit_payment', paysRevolvingPrincipal: false, settledInstallmentCount: 2 }))
+      .toEqual({ kind: 'recredit', keepBankLine: false })
+  })
+
+  it('a linked payment changed away is fromCredit even if the form said revolving', () => {
+    expect(planSave({ ...linked, nextType: 'direct', paysRevolvingPrincipal: true, settledInstallmentCount: 1 }))
+      .toEqual({ kind: 'fromCredit', to: 'transactions' })
+  })
+})
+
+describe('planSave, an empty credit-payment bank line (ruling T8a)', () => {
+  // A bank line a stopped re-post left: no leg, no movement, no instalment
+  // naming it. Nothing to remove, so it is no dead end.
+  const empty = {
+    rowId: 'bank-1', sourceTable: 'transactions' as const, currentType: 'credit_payment' as const,
+    creditPaymentLinked: false, creditPaymentEmpty: true,
+  }
+
+  it('kept a credit payment, it is posted on as it stands, with nothing to remove', () => {
+    expect(planSave({ ...empty, nextType: 'credit_payment' }))
+      .toEqual({ kind: 'recredit', keepBankLine: true, nothingToRemove: true })
+  })
+
+  it('made an expense, it is updated as any row of its table', () => {
+    expect(planSave({ ...empty, nextType: 'direct' })).toEqual({ kind: 'update', table: 'transactions' })
+    expect(planSave({ ...empty, nextType: 'invoice_payment' })).toEqual({ kind: 'update', table: 'transactions' })
+  })
+
+  it('made a pass-through, it is moved as any row of its table', () => {
+    expect(planSave({ ...empty, nextType: 'passthrough' }))
+      .toEqual({ kind: 'move', from: 'transactions', to: 'passthrough' })
+  })
+
+  it('the revolving door still comes first, exactly as before', () => {
+    expect(planSave({ ...empty, nextType: 'credit_payment', paysRevolvingPrincipal: true }))
+      .toEqual({ kind: 'update', table: 'transactions' })
+    const plan = planSave({ ...empty, nextType: 'credit_payment', paysRevolvingPrincipal: true, settledInstallmentCount: 1 })
+    expect(plan.kind).toBe('refuse')
+  })
+
+  it('a line that is not empty is still refused as not linked', () => {
+    expect(planSave({ ...empty, creditPaymentEmpty: false, nextType: 'credit_payment' }))
+      .toEqual({ kind: 'refuse', reason: NOT_LINKED })
   })
 })
 
