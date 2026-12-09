@@ -160,7 +160,10 @@ const seed = (payment: number, links: any[], statuses: any[]) => {
   d.rows = {
     banks: [{ id: 'b1', name: 'Izmisljena Banka RSD', company_id: 'co', currency: 'RSD' }],
     pl_categories: [], pl_subcategories: [], departments: [], partner_accounts: [], quick_fill_scripts: [],
-    pl_splits: [], v_invoice_status: statuses, invoice_transaction_links: links, invoices: [],
+    pl_splits: [], v_invoice_status: statuses, invoice_transaction_links: links,
+    // The invoices themselves, whose stored status the refresh writes: an
+    // update that matches no invoice is an error, not a success.
+    invoices: statuses.map((st: any) => ({ id: st.id, status: st.calculated_status ?? null })),
     transactions: [storedPayment(payment)], passthrough: [], credits: [], credit_installments: [],
   }
 }

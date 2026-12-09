@@ -374,6 +374,9 @@ const linkABill = () => {
       project_id: null, type: 'expense', advance_deducted: 0, partners: { name: 'Dobavljač Primer doo' },
     },
   }]
+  // The bill itself, whose stored status the refresh writes: an update that
+  // matches no invoice is an error, not a success.
+  db().rows.invoices = [{ id: 'inv-1', invoice_number: 'UF-17/2026', status: 'paid' }]
   db().rows.v_invoice_status = [{
     id: 'inv-1', company_id: 'co', document_type: 'invoice', calculated_status: 'paid',
     amount: 1199.22, paid_amount: 1199.22,
@@ -793,6 +796,7 @@ describe('7. the switch belongs to a direct expense only', () => {
   })
 
   it('switching to an invoice payment writes an ordinary payment with a positive amount', async () => {
+    db().rows.invoices = [{ id: 'inv-9', invoice_number: 'IF-9/2026', status: 'unpaid' }]
     db().rows.v_invoice_status = [{
       id: 'inv-9', company_id: 'co', document_type: 'invoice', type: 'revenue', partner_id: 'p1',
       partner_name: 'Kupac Primer doo', invoice_number: 'IF-9/2026', invoice_date: '2026-11-01',

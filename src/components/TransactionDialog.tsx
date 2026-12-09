@@ -46,8 +46,13 @@ import {
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { fmtDate } from './RevolvingCredits'
-import { planSave, isCrossTableMove, type TxTable, type TxType } from '../services/transactionMove'
-import { softDeleteRow, deleteTransactionSafely } from '../services/writeOrder'
+import {
+  planSave, isCrossTableMove, typeChangeReleaseNotice, typeChangePairNotice, type TxTable, type TxType,
+} from '../services/transactionMove'
+import { deleteTransactionSafely } from '../services/writeOrder'
+import {
+  moveRow, releaseSource, restoreSource, sourceRowOf, type Released,
+} from '../services/rowMove'
 import { fetchAllPartners } from '../services/allPartners'
 import {
   DOCUMENT_CURRENCIES, bookAmountsAtRate, getBookRates, partBookAmounts, partFromRsd, rateFor,
@@ -180,10 +185,13 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
    *
    * Spread, not written as null: a payment typed in fresh has no bank line and
    * no batch, and its legs are written exactly as they always were.
+   *
+   * From either table: a pass-through line belongs to its statement as surely
+   * as a `transactions` row does, and a row moved or converted out of it has
+   * to stay in that statement.
    */
   const legBatch: { import_batch_id?: string } =
-    rowTable === 'transactions' && transaction?.import_batch_id
-      ? { import_batch_id: transaction.import_batch_id } : {}
+    transaction?.import_batch_id ? { import_batch_id: transaction.import_batch_id } : {}
 
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
@@ -263,6 +271,12 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     currency: string | null; child: boolean; unseen: boolean
   }[]>([])
   const [linksLoading, setLinksLoading] = useState(false)
+  /**
+   * The read of this row's links failed. A plain edit may still be saved; a
+   * change of type may not, because what it would release is unknown and an
+   * invoice payment made direct would keep closing its invoices.
+   */
+  const [linksUnread, setLinksUnread] = useState(false)
   /** What the save did to the links, shown on the success screen. */
   const [linkSummary, setLinkSummary] = useState('')
   /** Set when the database does not agree with what the dialog promised. */
@@ -843,6 +857,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // though it closes nothing, which is the state this whole effect
         // exists to stop.
         setPostError(`Fakture koje ovo plaćanje zatvara nisu mogle da se učitaju: ${error.message}`)
+        setLinksUnread(true)
         setLinksLoading(false)
         return
       }
@@ -944,6 +959,17 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
   /** Invoices this payment closed that are no longer on the list. */
   const releasing = originalLinks.filter(o => !linkedInvoices.some(l => l.invoice_id === o.invoice_id))
+  /**
+   * Whether this save lets go of EVERY invoice the row closed, because its
+   * type is changing to one that closes none: an invoice payment made direct,
+   * or any row moved to Pass-through or made a credit payment.
+   *
+   * A change of type, and only that. A stored direct row that is linked to a
+   * bill and stays direct keeps its link on an ordinary edit — a correction to
+   * its note is not a decision about the bill.
+   */
+  const releasesAllLinks = !!rowId && originalLinks.length > 0
+    && txType !== 'invoice_payment' && txType !== rowType
 
   const isInvoiceLinked = (id: string) => linkedInvoices.some(l => l.invoice_id === id)
   /**
@@ -1110,6 +1136,33 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   }
 
   /**
+   * Set each invoice's stored `status` to what `v_invoice_status` now
+   * computes from its links. Read after the links are written, because the
+   * view recomputes from them. Answers the database's message on a failure,
+   * or null — and an update that matched no invoice is a failure, which is
+   * why it asks `.select()` for the rows it changed.
+   */
+  const refreshInvoiceStatuses = async (ids: string[]): Promise<string | null> => {
+    for (const invoiceId of ids) {
+      const { data: invStatus, error: statusErr } = await supabase
+        .from('v_invoice_status').select('calculated_status').eq('id', invoiceId).maybeSingle()
+      if (statusErr) return statusErr.message
+      if (invStatus) {
+        const { data: set, error: invErr } = await supabase.from('invoices')
+          .update({ status: invStatus.calculated_status }).eq('id', invoiceId).select('id')
+        if (invErr) return invErr.message
+        if (!set || set.length === 0) return `nijedna faktura sa ID-jem ${invoiceId} nije izmenjena`
+      }
+    }
+    return null
+  }
+
+  /** A release that went through, with invoices whose stored status did not follow it. */
+  const releasedButStale = (message: string) =>
+    `Fakture su odvojene od ovog plaćanja, ali njihov status nije mogao da se osveži (${message}). `
+    + 'Otvorite ih na kartici Fakture u Glavnoj knjizi da vidite gde stoje.'
+
+  /**
    * One save at a time.
    *
    * `saving` disables the button, but a second click in the same tick reads
@@ -1134,6 +1187,21 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
     })
     if (upFront.kind === 'refuse') { setShowValidationSummary(false); setPostError(upFront.reason); return }
+
+    // What this row closes has to be known before it is saved: the links
+    // released by a change of type, and the starting point an invoice
+    // payment's own edit is compared against, are both read on open.
+    if (linksLoading) {
+      setShowValidationSummary(false)
+      setPostError('Još se učitavaju fakture koje ovo plaćanje zatvara. Ništa nije sačuvano — pritisnite ponovo za trenutak.')
+      return
+    }
+    if (linksUnread && rowId && rowTable === 'transactions' && txType !== rowType) {
+      setShowValidationSummary(false)
+      setPostError('Fakture koje ovo plaćanje zatvara nisu mogle da se učitaju, pa mu se tip ne može promeniti: '
+        + 'ostale bi vezane za njega. Zatvorite dijalog i ponovo otvorite stavku. Ništa nije promenjeno.')
+      return
+    }
 
     setTouched({ companyId: true, bankId: true, currency: true, txDate: true, linkedInvoices: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true })
     const e = runValidation()
@@ -1193,23 +1261,39 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     // settlement on the line is asked about before the first write — see the
     // pre-flight below. A warning does not need the certainty a refusal does,
     // which is how the half this count cannot see is reached at all.
+    //
+    // THE SAME QUESTION FOR A MOVEMENT AND A SPLIT. A revolving movement that
+    // carries this row's id would be left pointing at a soft-deleted row, and
+    // a split over several costs has nowhere to go on a credit payment, which
+    // carries no classification of its own. `planSave` refuses both.
     let instalments = 0
+    let movements = 0
+    let splitLineCount = 0
     const isMove = isCrossTableMove({ rowId, sourceTable: rowTable, nextType: txType })
     if (rowTable === 'transactions' && rowId && (isMove || txType === 'credit_payment')) {
-      const instRes = await supabase.from('credit_installments')
-        .select('id', { count: 'exact', head: true }).eq('transaction_id', rowId)
-      if (instRes.error) {
+      const [instRes, moveRes, splitRes] = await Promise.all([
+        supabase.from('credit_installments')
+          .select('id', { count: 'exact', head: true }).eq('transaction_id', rowId),
+        supabase.from('credit_movements')
+          .select('id', { count: 'exact', head: true }).eq('transaction_id', rowId),
+        supabase.from('pl_splits')
+          .select('id', { count: 'exact', head: true }).eq('source', 'transaction').eq('source_id', rowId),
+      ])
+      const countErr = instRes.error || moveRes.error || splitRes.error
+      if (countErr) {
         setPostError(isMove
-          ? `Nije moguće proveriti da li ova transakcija sme da se premesti: ${instRes.error.message}. Ništa nije promenjeno.`
-          : `Nije moguće proveriti da li je ova transakcija već zatvorila neku ratu: ${instRes.error.message}. Ništa nije promenjeno.`)
+          ? `Nije moguće proveriti da li ova transakcija sme da se premesti: ${countErr.message}. Ništa nije promenjeno.`
+          : `Nije moguće proveriti da li je ova transakcija već zatvorila neku ratu: ${countErr.message}. Ništa nije promenjeno.`)
         return
       }
       instalments = instRes.count ?? 0
+      movements = moveRes.count ?? 0
+      splitLineCount = splitRes.count ?? 0
     }
 
     const plan = planSave({
       rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
-      settledInstallmentCount: instalments,
+      settledInstallmentCount: instalments, movementCount: movements, splitLineCount,
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
     })
     if (plan.kind === 'refuse') { setPostError(plan.reason); return }
@@ -1400,6 +1484,13 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     const scheduleWrote: string[] = []
     /** Set when a credit payment settled nothing at all — see below. */
     let paidNothing = ''
+    /**
+     * Set when the opened row itself is written — moved, converted, updated —
+     * and not later, so a failure after it (a link, a status refresh, a split)
+     * still reports the row as saved: it was. Mintflow 4cc380e carries this as
+     * `savedRow` for its statement editor, which FlowBase does not have yet.
+     */
+    let rowWritten = false
 
     setSaving(true)
     try {
@@ -1475,37 +1566,29 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           account_number: accNum || null, model: model || null, reference_number: refNum || null,
         }
         if (plan.kind === 'move') {
-          // Out of `transactions` and into `passthrough`. Insert first, then
-          // soft-delete the source: the other order leaves a window with no
-          // row at all, and this one leaves at worst a duplicate we can still
-          // take back. If the soft-delete fails the money would be counted
-          // twice, so the insert is undone and nothing is reported as saved.
-          const { data: moved, error: insErr } = await supabase
-            .from('passthrough').insert(ptPayload).select('id').single()
-          if (insErr) throw insErr
-
-          // Through the database. An update from here is refused outright:
-          // the restrictive hide-deleted policy is checked against the NEW
-          // row, and setting `deleted_at` is what makes it fail. See
-          // 20260921090000.
-          if (!rowId) throw new Error('Ova stavka nema ID, pa ne može da se premesti.')
-          const del = await softDeleteRow(supabase, 'transactions', rowId)
-          const delErr = del.ok ? null : { message: del.message }
-          if (delErr) {
-            const { error: undoErr } = await supabase.from('passthrough').delete().eq('id', moved.id)
-            throw new Error(undoErr
-              ? `Prolazna stavka je napravljena, ali originalna transakcija nije mogla da se ukloni (${delErr.message}), `
-                + `a ni nova stavka nije mogla da se povuče (${undoErr.message}). `
-                + `Iznos je sada evidentiran dva puta — prolaznu stavku ${moved.id} treba ručno obrisati.`
-              : `Originalna transakcija nije mogla da se ukloni (${delErr.message}). `
-                + 'Prolazna stavka je povučena — ništa nije promenjeno.')
+          // Out of `transactions` and into `passthrough`: inserted carrying
+          // its statement batch and fingerprint, its invoices released, the
+          // source soft-deleted last, and all of it taken back on a failure.
+          // See services/rowMove.ts. Written `unpaired` with no pair: pairing
+          // is done by opening the entry again.
+          const moved = await moveRow(supabase, sourceRowOf('transactions', transaction), 'passthrough',
+            { ...ptPayload, pair_id: null, status: 'unpaired' })
+          if (!moved.ok) {
+            // Invoices whose links the undo could not write back; a refresh
+            // that fails is said with the rest.
+            const staleErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
+            throw new Error(staleErr ? `${moved.message} ${releasedButStale(staleErr)}` : moved.message)
           }
+          rowWritten = true
+          const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
+          if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
         } else if (plan.kind === 'update') {
           const { data: updated, error: ptErr } = await supabase
             .from('passthrough').update(ptPayload).eq('id', rowId).select('id')
           if (ptErr) throw ptErr
           if (!updated || updated.length === 0)
             throw new Error(`Prolazna stavka ${rowId} nije izmenjena — ništa nije sačuvano.`)
+          rowWritten = true
         } else {
           const { error: ptErr } = await supabase.from('passthrough').insert(ptPayload)
           if (ptErr) throw ptErr
@@ -1870,32 +1953,76 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         let txId: string
         if (plan.kind === 'move') {
           // Out of `passthrough` and into `transactions`. Same order and the
-          // same reason as the move the other way.
-          const { data: newTx, error: insErr } = await supabase.from('transactions').insert(payload).select('id').single()
-          if (insErr) throw insErr
-          txId = newTx.id
-
-          if (!rowId) throw new Error('Ova stavka nema ID, pa ne može da se premesti.')
-          const del = await softDeleteRow(supabase, 'passthrough', rowId)
-          const delErr = del.ok ? null : { message: del.message }
-          if (delErr) {
-            const { error: undoErr } = await supabase.from('transactions').delete().eq('id', txId)
-            throw new Error(undoErr
-              ? `Transakcija je napravljena, ali originalna prolazna stavka nije mogla da se ukloni (${delErr.message}), `
-                + `a ni nova transakcija nije mogla da se povuče (${undoErr.message}). `
-                + `Iznos je sada evidentiran dva puta — transakciju ${txId} treba ručno obrisati.`
-              : `Originalna prolazna stavka nije mogla da se ukloni (${delErr.message}). `
-                + 'Transakcija je povučena — ništa nije promenjeno.')
+          // same reason as the move the other way; here it is the pair that
+          // is released.
+          const moved = await moveRow(supabase, sourceRowOf('passthrough', transaction), 'transactions', payload)
+          if (!moved.ok) {
+            // Invoices whose links the undo could not write back; a refresh
+            // that fails is said with the rest.
+            const staleErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
+            throw new Error(staleErr ? `${moved.message} ${releasedButStale(staleErr)}` : moved.message)
           }
+          txId = moved.newId
+          rowWritten = true
+          const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
+          if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
         } else if (plan.kind === 'update') {
+          // ── A payment that is no longer an invoice payment ──────────────
+          //
+          // It closes nothing any more, so the invoices it closed are
+          // released: the Review step named them before this was pressed
+          // (`typeChangeReleaseNotice`).
+          //
+          // BEFORE THE ROW, because the release is the write that can be
+          // taken back. A link a trigger refuses to let go of (a proforma
+          // that still carries its payment, say) stops the save with nothing
+          // written; the other order saved a direct P&L row that still
+          // closed its invoices, the same money counted twice, with no save
+          // that could ever finish it. A row the database then refuses gets
+          // its links written back. The row keeps its id and fingerprint, so
+          // nothing but the links is released.
+          let releasedLinks: Released | null = null
+          if (releasesAllLinks) {
+            const rel = await releaseSource(supabase, sourceRowOf('transactions', transaction),
+              { releaseLinks: true, clearHash: false })
+            if (!rel.ok) {
+              const back = await restoreSource(supabase, sourceRowOf('transactions', transaction), rel.released)
+              throw new Error(back.ok
+                ? `${rel.message} Ništa nije promenjeno.`
+                : `${rel.message} Nije sve moglo da se vrati: ${back.message}.`)
+            }
+            releasedLinks = rel.released
+          }
+
           // `.select()` is what turns a zero-row update back into an error.
           // Without it this call answers 200 whether or not it changed a thing.
           const { data: updated, error: updErr } = await supabase
             .from('transactions').update(payload).eq('id', rowId).select('id')
-          if (updErr) throw updErr
-          if (!updated || updated.length === 0)
-            throw new Error(`Transakcija ${rowId} nije izmenjena — ništa nije sačuvano.`)
+          if (updErr || !updated || updated.length === 0) {
+            const why = updErr
+              ? updErr.message
+              : `Transakcija ${rowId} nije izmenjena — ništa nije sačuvano.`
+            if (releasedLinks && releasedLinks.links.length > 0) {
+              const back = await restoreSource(supabase, sourceRowOf('transactions', transaction), releasedLinks)
+              if (!back.ok) {
+                // The links are gone and the row is as it was: the invoices'
+                // stored status has to follow what is now true.
+                const staleErr = await refreshInvoiceStatuses(releasedLinks.links.map(l => String(l.invoice_id)))
+                throw new Error(`${why} Nije sve moglo da se vrati: ${back.message}.`
+                  + (staleErr ? ` ${releasedButStale(staleErr)}` : ''))
+              }
+              throw new Error(`${why} Fakture koje je zatvaralo ponovo su vezane za njega — ništa nije promenjeno.`)
+            }
+            throw new Error(why)
+          }
           txId = rowId as string
+          rowWritten = true
+
+          if (releasedLinks && releasedLinks.links.length > 0) {
+            const refreshErr = await refreshInvoiceStatuses(
+              Array.from(new Set(releasedLinks.links.map(l => String(l.invoice_id)))))
+            if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
+          }
         } else {
           const { data: newTx, error: insErr } = await supabase.from('transactions').insert(payload).select('id').single()
           if (insErr) throw insErr
@@ -1981,16 +2108,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           // Every invoice on either side of the change — the ones gaining the
           // payment and the ones that just lost it. The view recomputes from
           // the links, so this is read after they are all written.
-          for (const invoiceId of plan.toRefresh) {
-            const { data: invStatus, error: statusErr } = await supabase
-              .from('v_invoice_status').select('calculated_status').eq('id', invoiceId).maybeSingle()
-            if (statusErr) throw statusErr
-            if (invStatus) {
-              const { error: invErr } = await supabase.from('invoices')
-                .update({ status: invStatus.calculated_status }).eq('id', invoiceId)
-              if (invErr) throw invErr
-            }
-          }
+          const refreshErr = await refreshInvoiceStatuses(plan.toRefresh)
+          if (refreshErr) throw new Error(refreshErr)
           // ── The currency difference ────────────────────────────────────
           //
           // Written after the links, because a gain has to be linked to the
@@ -2141,7 +2260,19 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       }
     } catch (err: any) {
       console.error(err)
-      setPostError(`Transakcija nije proknjižena: ${err?.message || err}`)
+      if (rowWritten) {
+        // THE ROW ITSELF WAS WRITTEN — moved, converted, updated — and
+        // something after it was not (a link, a status refresh, a currency
+        // difference). "Nije proknjižena" would be false, and would invite the
+        // row being entered again by hand: the same money twice. So it is
+        // said as saved, and the button goes off: pressed again it would act
+        // on a source that may already be soft-deleted, or post a credit
+        // payment a second time (Mintflow 4cc380e).
+        setPostError(`Stavka je sačuvana, ali čuvanje nije završeno: ${err?.message || err}`)
+        setHeldOpen(true)
+      } else {
+        setPostError(`Transakcija nije proknjižena: ${err?.message || err}`)
+      }
     }
     setSaving(false)
   }
@@ -3161,6 +3292,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   </div>
                 </div>
               )}
+              {/* WHAT A CHANGE OF TYPE LETS GO OF, said before it is pressed.
+                * The invoices this payment closed go back to unpaid, and a
+                * paired pass-through's partner goes back to unpaired. */}
+              {[
+                typeChangeReleaseNotice(txType, releasesAllLinks ? originalLinks.map(l => l.invoice_number) : []),
+                typeChangePairNotice(txType, !!transaction?.pair_id && rowTable === 'passthrough'),
+              ].filter((n): n is string => !!n).map(n => (
+                <div key={n} style={{ ...s.releaseNotice, marginBottom: '14px' }}>{n}</div>
+              ))}
           {isValid ? (
                 <div style={{ ...s.infoBox, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span>✅</span>
@@ -3238,10 +3378,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             {step < 4 && <button style={s.btnPrimary} onClick={() => { touchStep(step); setStep(step + 1) }}>Dalje</button>}
             {step === 4 && (
               <button
-                style={{ ...s.btnPrimary, opacity: saving || heldOpen || whySplit ? 0.55 : 1 }}
+                style={{ ...s.btnPrimary, opacity: saving || heldOpen || whySplit || linksLoading ? 0.55 : 1 }}
                 onClick={handlePost}
-                disabled={saving || heldOpen || !!whySplit}
-                title={whySplit || undefined}>
+                disabled={saving || heldOpen || !!whySplit || linksLoading}
+                title={whySplit || (linksLoading ? 'Učitavanje faktura koje ovo plaćanje zatvara…' : undefined)}>
                 {heldOpen ? 'Transakcija je sačuvana' : saving ? 'Čuvanje…' : transaction ? 'Sačuvaj izmene' : 'Proknjiži transakciju'}
               </button>
             )}
