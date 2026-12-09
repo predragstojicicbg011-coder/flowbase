@@ -32,6 +32,10 @@ const mockState = {
   logError: null as null | { message: string },
   /** An invoice's status as the view reads it once the statement record was tried. */
   statusAfterRecord: {} as Record<string, string>,
+  /** Refuse the n-th update of transactions (1-based), 0 for none. */
+  txUpdateFailAt: 0,
+  /** Refuse a read of this table. */
+  readError: {} as Record<string, { message: string }>,
 }
 
 jest.mock('../supabase', () => {
@@ -72,11 +76,17 @@ jest.mock('../supabase', () => {
         return { data: st.single ? made[0] : made, error: null }
       }
       if (st.op === 'update') {
+        if (table === 'transactions' && mockState.txUpdateFailAt > 0
+          && mockState.log.filter(l => l.table === 'transactions' && l.kind.startsWith('update')).length + 1 === mockState.txUpdateFailAt) {
+          mockState.log.push({ kind: 'update-refused', table, payload: st.payload })
+          return { data: null, error: { message: 'Baza je odbila izmenu.' } }
+        }
         mockState.log.push({ kind: 'update', table, payload: st.payload, filters: [...st.filters] } as any)
         // The rows it matched, as `.select` returns them.
         return { data: all.filter(matches).map(r => ({ id: r.id })), error: null }
       }
       if (st.op === 'delete') return { data: null, error: null }
+      if (mockState.readError[table]) return { data: null, error: mockState.readError[table] }
       const rows = all.filter(matches)
       if (st.single) return { data: rows[0] ?? null, error: null }
       return { data: rows, count: rows.length, error: null }
@@ -136,6 +146,25 @@ jest.mock('./SplitEditor', () => () => null)
 jest.mock('./ProjectSelect', () => () => null)
 jest.mock('./CreditInstallmentSelector', () => () => null)
 jest.mock('./PartnerDialog', () => () => null)
+/**
+ * The entry dialog, reduced to what it reports: `stub-save` runs
+ * `__dialogSaves` (its own writes), reports `__nextSave` and closes.
+ */
+jest.mock('./TransactionDialog', () => {
+  const R = require('react')
+  return {
+    __esModule: true,
+    default: (p: any) => R.createElement('div', { 'data-testid': 'transaction-dialog' },
+      R.createElement('button', {
+        onClick: () => {
+          const g = globalThis as any
+          if (g.__dialogSaves) g.__dialogSaves()
+          if (g.__nextSave) p.onSaved?.(g.__nextSave)
+          p.onClose()
+        },
+      }, 'stub-save')),
+  }
+})
 
 const LABEL = 'pre 01.11.2026'
 const TITLE = 'Fakture sa SEF-a iz perioda pre 01.11.2026 — zatvaranjem se dodaju u početno stanje'
@@ -160,6 +189,10 @@ beforeEach(() => {
   mockState.txFailAt = 0
   mockState.logError = null
   mockState.statusAfterRecord = {}
+  mockState.txUpdateFailAt = 0
+  mockState.readError = {}
+  ;(globalThis as any).__dialogSaves = null
+  ;(globalThis as any).__nextSave = null
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   mockState.tables = {
@@ -480,6 +513,75 @@ describe('a posted statement, reopened: a saved row (I4, restored)', () => {
   it('a refund (money in on an expense) is not offered one', async () => {
     await reopenWith({ type: 'direct', pl_impact: true, amount: -1200, amount_rsd: -1200, amount_eur: -10.24, note: 'POVRACAJ' })
     expect(screen.queryByText(`💳 Zatvori fakturu sa SEF-a ${LABEL}`)).toBeNull()
+  })
+
+  it('a link refused after the row changed puts the row back as it was (round 2, I1)', async () => {
+    await reopenWith({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija', department: 'Uprava', note: 'ROBA' })
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    mockState.linkError = { message: 'Veza nije upisana.' }
+    await saveIt()
+    expect(warning()).toContain('Veza nije upisana.')
+    expect(warning()).toContain('Stavka 2026-11-12 je vraćena kako je bila.')
+    expect(txUpdates()).toHaveLength(2)
+    expect(txUpdates()[1]).toMatchObject({
+      payload: { type: 'direct', pl_impact: true, pl_category: 'Kancelarija', department: 'Uprava' }, filters: [['id', 'tx-1']],
+    })
+    expect(mockState.tables.transactions[0]).toMatchObject({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija' })
+  })
+
+  it('a row that cannot be put back is said plainly to have lost its P&L (round 2, I1)', async () => {
+    await reopenWith({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija', department: 'Uprava', note: 'ROBA' })
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    mockState.linkError = { message: 'Veza nije upisana.' }
+    mockState.txUpdateFailAt = 2
+    await saveIt()
+    expect(warning()).toContain('Stavka 2026-11-12 je ostala bez P&L razvrstavanja i bez veze sa fakturom (Baza je odbila izmenu.) — ispravite je u Transakcijama.')
+  })
+
+  it('an invoice that cannot be read leaves the row untouched (round 2, I1)', async () => {
+    await reopenWith({ type: 'direct', pl_impact: true, pl_category: 'Kancelarija', department: 'Uprava', note: 'ROBA' })
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    mockState.readError = { invoices: { message: 'Čitanje nije uspelo.' } }
+    await saveIt()
+    expect(warning()).toContain('Čitanje nije uspelo.')
+    expect(txUpdates()).toEqual([])
+    expect(inserts('invoice_transaction_links')).toEqual([])
+  })
+
+  it('a pick is dropped when the entry dialog saves the row, and said (round 2, I2)', async () => {
+    await reopenWith({})
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    fireEvent.click(header(0))
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-1' }
+    fireEvent.click(screen.getByText('stub-save'))
+    await screen.findByText('Izbor fakture sa SEF-a iz perioda pre početka knjiga za ovu stavku je poništen — izaberite je ponovo ako je i dalje potrebna.')
+    await saveIt()
+    expect(rpcs('book_pre_books_invoice')).toEqual([])
+    expect(txUpdates()).toEqual([])
+    expect(inserts('invoice_transaction_links')).toEqual([])
+  })
+
+  it('a row the dialog saved but this editor could not read back offers no pick (round 2, I2)', async () => {
+    await reopenWith({})
+    await savedPicker()
+    fireEvent.click(screen.getAllByTestId('pre-books-option')[0])
+    fireEvent.click(header(0))
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-1' }
+    mockState.readError = { transactions: { message: 'Čitanje nije uspelo.' } }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(warning()).toContain('nije mogla ponovo da se prikaže'))
+    expect(screen.getByText(/za ovu stavku je poništen/)).toBeInTheDocument()
+    expect(screen.queryByText(`💳 Zatvori fakturu sa SEF-a ${LABEL}`)).toBeNull()
+    mockState.readError = {}
+    await saveIt()
+    expect(rpcs('book_pre_books_invoice')).toEqual([])
+    expect(txUpdates()).toEqual([])
   })
 
   it('a row gone since it was opened is said, and nothing is linked', async () => {

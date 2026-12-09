@@ -2855,11 +2855,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   <div style={s.field}>
                     <label style={s.lbl}>Valuta <span style={s.req}>*</span></label>
                     <select style={{ ...s.select, ...(fieldErr('currency') ? s.inputError : {}) }} value={currency}
-                      disabled={!!lockAccount?.currency}
+                      disabled={!!lockAccount?.currency && currency === lockAccount.currency}
                       onChange={e => { setCurrency(e.target.value); touch('currency') }} onBlur={() => touch('currency')}>
                       <option value="">Izaberite…</option>
-                      {(companies.find(c => c.id === companyId)?.currencies || DOCUMENT_CURRENCIES).map((cur: string) => (
-                        <option key={cur}>{cur}</option>
+                      {/* Locked to the account's currency: a row already in
+                          another one can only be brought to it. */}
+                      {(lockAccount?.currency
+                        ? Array.from(new Set([currency, lockAccount.currency].filter(Boolean)))
+                        : (companies.find(c => c.id === companyId)?.currencies || DOCUMENT_CURRENCIES)).map((cur: string) => (
+                        <option key={cur} disabled={!!lockAccount?.currency && cur !== lockAccount.currency}>{cur}</option>
                       ))}
                     </select>
                     {fieldErr('currency') && <span style={s.errorMsg}>{fieldErr('currency')}</span>}

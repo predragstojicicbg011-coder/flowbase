@@ -118,6 +118,12 @@ interface Props {
   editLog?: any
 }
 
+/** What a saved row's pre-books pick changes on it, read first so it can be put back. */
+const SAVED_PICK_FIELDS = [
+  'id', 'type', 'pl_impact', 'is_advance', 'pl_category', 'pl_subcategory', 'department', 'dept_subcategory',
+  'expense_description', 'revenue_stream', 'project_id', 'cf_type', 'cf_frequency', 'cf_next_month_est',
+] as const
+
 interface StatementRow {
   id: string
   // Set only when the row is a stored row being edited. Its absence is what
@@ -168,6 +174,12 @@ interface StatementRow {
    * and the payment is then linked to it like to any invoice.
    */
   pre_books: PreBooksCandidate | null
+  /**
+   * A saved row the entry dialog saved but this editor could not read back:
+   * what the grid shows of it may be out of date, so nothing is written from
+   * it here (no pre-books pick) until it is opened and confirmed again.
+   */
+  unread?: true
   /**
    * The costs this one line is made of, where it is more than one.
    *
@@ -730,7 +742,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    */
   const savedPickable = (row: StatementRow): boolean => {
     const seed = row.seed
-    if (!editing || !row.tx_id || row.locked || !seed || row.stored_split) return false
+    if (!editing || !row.tx_id || row.locked || !seed || row.stored_split || row.unread) return false
     if ((row.source || 'transactions') !== 'transactions' || seed.linked_invoice_id) return false
     if (seed.tx_type !== 'direct' && seed.tx_type !== 'invoice_payment') return false
     const out = parseFloat(seed.debit) > 0
@@ -990,9 +1002,16 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
    */
   const replaceSavedRow = async (gridId: string, saved: SavedRow) => {
     if (!editing) return
-    // What the row was before the dialog saved it: its line, and the figure
-    // and date the line was written with.
+    // What the row was before the dialog saved it (its line, should the
+    // stored row not name one).
     const before = rowsRef.current.find(r => r.id === gridId)?.seed ?? null
+    // A pre-books invoice chosen for this row in the grid is dropped: the
+    // dialog has just saved the row as it saw it, and the statement's Save
+    // must not convert and link it from what the grid remembered.
+    const droppedPick = !!rowsRef.current.find(r => r.id === gridId)?.pre_books
+    const pickDropped = droppedPick
+      ? ' Izbor fakture sa SEF-a iz perioda pre početka knjiga za ovu stavku je poništen — izaberite je ponovo ako je i dalje potrebna.'
+      : ''
     // Where the row lives now, at once and before any read: × and a second
     // click must name the new table and id, never the soft-deleted old row —
     // even if the read below fails.
@@ -1002,8 +1021,13 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
     // leaves its legs and the instalments it settled behind. Such a row is
     // removed by the Krediti cascade, never here.
     setRows(prev => prev.map(r => (r.id === gridId
-      ? { ...r, tx_id: saved.id, source: saved.table, ...(saved.creditPayment ? { locked: true } : {}) }
+      ? {
+        ...r, tx_id: saved.id, source: saved.table, unread: true as const,
+        ...(saved.creditPayment ? { locked: true } : {}),
+        ...(r.pre_books ? { pre_books: null, linked_invoice_id: '', tx_type: r.seed?.tx_type ?? r.tx_type } : {}),
+      }
       : r)))
+    if (droppedPick) setNotice(pickDropped.trim())
     try {
       const { data: stored, error: readErr } = await supabase.from(saved.table).select('*')
         .eq('id', saved.id).maybeSingle()
@@ -1049,34 +1073,42 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       }, gridId)
 
       const problems: string[] = []
-      // The row's statement line, when the dialog changed its figure or (on a
-      // typed statement) its date; never its sign (see `lineCorrection`).
-      // `.select` so a write that matched no line is said. The line is kept
-      // in the account's currency, so a row in another currency does not
-      // rewrite it. A correction not written leaves the row's seed at the
-      // figure and date the line still has, so the next confirm in the
-      // dialog tries it again.
-      const lineId = before?.statement_line_id ?? null
-      const correction = lineId && before ? lineCorrection(next, before, { fromFile: editing.fromFile }) : null
-      if (lineId && before && correction) {
+      // Problems that opening the row and confirming it again puts right.
+      let retry = false
+      // The row's statement line, brought to the row's figure and (on a typed
+      // statement) its date, measured against the line as it is stored and
+      // never turning its sign (see `lineCorrection`). The line is kept in the
+      // account's currency, so a row in another currency does not rewrite it.
+      // `.select` so a write that matched no line is said. A correction not
+      // written is found again on the next confirm: the line still differs.
+      const lineId: string | null = stored.statement_line_id ?? before?.statement_line_id ?? null
+      if (lineId) {
         const accountCurrency = companyAccounts.find(a => a.id === editing.accountId)?.currency ?? null
         const rowCurrency = next.currency || defaultCurrency
-        let written = false
         if (!accountCurrency) {
           problems.push('račun izvoda nije učitan, pa red izvoda nije ispravljen')
+          retry = true
         } else if (rowCurrency !== accountCurrency) {
           problems.push(`valuta stavke (${rowCurrency}) nije valuta računa (${accountCurrency}), pa red izvoda nije ispravljen`)
         } else {
-          const { data: lines, error: lineErr } = await supabase.from('statement_lines')
-            .update(correction).eq('id', lineId).select('id')
-          if (lineErr || !lines || lines.length === 0) {
-            problems.push(`red izvoda nije ispravljen (${lineErr?.message || 'nijedan red izvoda nije izmenjen'})`)
+          const { data: line, error: lineReadErr } = await supabase.from('statement_lines')
+            .select('id, amount, statement_date').eq('id', lineId).maybeSingle()
+          if (lineReadErr) {
+            problems.push(`red izvoda nije pročitan (${lineReadErr.message}), pa nije ispravljen`)
+            retry = true
+          } else if (!line) {
+            problems.push('red izvoda nije pronađen, pa nije ispravljen')
           } else {
-            written = true
+            const correction = lineCorrection(next, line, { fromFile: editing.fromFile })
+            if (correction) {
+              const { data: lines, error: lineErr } = await supabase.from('statement_lines')
+                .update(correction).eq('id', lineId).select('id')
+              if (lineErr || !lines || lines.length === 0) {
+                problems.push(`red izvoda nije ispravljen (${lineErr?.message || 'nijedan red izvoda nije izmenjen'})`)
+                retry = true
+              }
+            }
           }
-        }
-        if (!written && next.seed) {
-          next = { ...next, seed: { ...next.seed, date: before.date, debit: before.debit, credit: before.credit } }
         }
       }
       // From the grid as it is now, not as it was when the save began.
@@ -1093,7 +1125,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       if (logErr || !logs || logs.length === 0) {
         problems.push(`datumi izvoda nisu ažurirani (${logErr?.message || 'nijedan unos izvoda nije izmenjen'})`)
       }
-      if (problems.length > 0) setError(`Stavka je sačuvana, ali ${problems.join('; ')}.`)
+      if (problems.length > 0) {
+        setError(`Stavka je sačuvana, ali ${problems.join('; ')}.${retry ? ' Otvorite stavku ponovo i potvrdite je.' : ''}`)
+      }
       setHistoryVersion(v => v + 1)
       onImported()
     } catch (err: any) {
@@ -1104,6 +1138,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setError(before?.statement_line_id
         ? `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Red izvoda i datumi izvoda možda nisu ispravljeni — otvorite stavku ponovo i potvrdite je.`
         : `Stavka je sačuvana, ali ovde nije mogla ponovo da se prikaže: ${err.message}. Zatvorite izvod i otvorite ga ponovo.`)
+      if (droppedPick) setNotice(pickDropped.trim())
     }
   }
 
@@ -2688,7 +2723,15 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       // A new number on a typed statement reaches every line of the batch
       // (below), so the month of every row of it counts: pass-through and
       // credit rows too.
-      const lineRows = numberChanged && !editing.fromFile ? rows.filter(r => r.tx_id) : []
+      const lineRows: { date?: string }[] = numberChanged && !editing.fromFile ? rows.filter(r => r.tx_id) : []
+      // ... and the lines' own dates, which the trigger on the lines checks
+      // (a line need not sit on its booking's date).
+      if (numberChanged && !editing.fromFile && editing.accountId) {
+        const { data: lineDates, error: lineDatesErr } = await supabase.from('statement_lines')
+          .select('statement_date').eq('import_batch_id', editing.batchId)
+        if (lineDatesErr) throw lineDatesErr
+        for (const l of lineDates || []) lineRows.push({ date: String(l.statement_date || '') })
+      }
       const months = monthsTouchedBySave([...editable, ...numbered, ...lineRows, ...savedPickRows], removedRows)
       const { data: flag } = await supabase.from('feature_flags').select('enabled').eq('name', 'period_lock').single()
       if (flag?.enabled !== false && months.length > 0) {
@@ -2939,6 +2982,20 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         const { amount } = rowAmount(row)
         const cur = row.currency || defaultCurrency
         const rowBook = await bookRow(amount, cur, row.date)
+        // Everything the link needs is read before the row changes, so a
+        // read that fails leaves the row as it was.
+        const { data: inv, error: invErr } = await supabase.from('invoices')
+          .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
+          .eq('id', invoiceId).single()
+        if (invErr || !inv) {
+          throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, invErr?.message || 'faktura nije pronađena')}`)
+        }
+        const settled = settlementFor({ invoice: inv, paymentCurrency: cur, paymentOwn: amount, paymentRsd: rowBook.amount_rsd })
+        // What the row is now, to put it back should the link be refused.
+        const { data: was, error: wasErr } = await supabase.from('transactions')
+          .select(SAVED_PICK_FIELDS.join(', ')).eq('id', row.tx_id as string).maybeSingle()
+        if (wasErr) throw wasErr
+        if (!was) throw new Error(`Stavka ${row.date}: nije mogla da se izmeni — možda je u međuvremenu obrisana.`)
         const { data: changed, error: updErr } = await supabase.from('transactions').update({
           type: 'invoice_payment', pl_impact: false, is_advance: false,
           pl_category: null, pl_subcategory: null, department: null, dept_subcategory: null,
@@ -2949,17 +3006,19 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (!changed || changed.length !== 1) {
           throw new Error(`Stavka ${row.date}: nije mogla da se izmeni — možda je u međuvremenu obrisana.`)
         }
-        const { data: inv, error: invErr } = await supabase.from('invoices')
-          .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
-          .eq('id', invoiceId).single()
-        if (invErr || !inv) {
-          throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, invErr?.message || 'faktura nije pronađena')}`)
-        }
-        const settled = settlementFor({ invoice: inv, paymentCurrency: cur, paymentOwn: amount, paymentRsd: rowBook.amount_rsd })
         const { error: linkErr } = await supabase.from('invoice_transaction_links').insert({
           invoice_id: invoiceId, transaction_id: row.tx_id, ...linkAmountsFromOwn(settled.own, inv),
         })
-        if (linkErr) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, linkErr.message)}`)
+        if (linkErr) {
+          const restore: Record<string, unknown> = {}
+          for (const f of SAVED_PICK_FIELDS) if (f !== 'id') restore[f] = (was as any)[f]
+          const { data: back, error: backErr } = await supabase.from('transactions')
+            .update(restore).eq('id', row.tx_id as string).select('id')
+          const after = backErr || !back || back.length !== 1
+            ? ` Stavka ${row.date} je ostala bez P&L razvrstavanja i bez veze sa fakturom (${backErr?.message || 'nije vraćena'}) — ispravite je u Transakcijama.`
+            : ` Stavka ${row.date} je vraćena kako je bila.`
+          throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailed(pick, booksStart as string, linkErr.message)}${after}`)
+        }
         touchedInvoices.add(invoiceId)
         // Linked now: no longer offered, so a save tried again after a later
         // failure does not link it a second time.

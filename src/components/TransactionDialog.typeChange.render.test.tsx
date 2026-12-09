@@ -1105,9 +1105,28 @@ describe('a pass-through period, and a row opened from a statement', () => {
       .toBe('Stavka pripada izvodu: firma i banka, kao i valuta računa, ovde se ne menjaju.')
     const selects = Array.from(document.querySelectorAll('select')) as HTMLSelectElement[]
     const bank = selects.find(sel => Array.from(sel.options).some(o => o.text === 'Izaberite banku…'))!
-    const currency = selects.find(sel => Array.from(sel.options).some(o => o.value === 'EUR'))!
+    const currency = selects.find(sel => sel.value === 'RSD')!
     expect(bank.disabled).toBe(true)
     expect(currency.disabled).toBe(true)
+    expect(Array.from(currency.options).map(o => o.value)).toEqual(['', 'RSD'])
+  })
+
+  it('a row already in another currency than the account can only be brought to the account\'s (m3)', async () => {
+    const row = savedRow({ id: 'tx-e', type: 'direct', pl_impact: true, currency: 'EUR', exchange_rate: 117.2 })
+    db().rows.transactions = [row]
+    render(<TransactionDialog onClose={jest.fn()} transaction={row} lockAccount={{ currency: 'RSD' }} />)
+    await screen.findByTestId('account-locked')
+    const currency = await waitFor(() => {
+      const sel = (Array.from(document.querySelectorAll('select')) as HTMLSelectElement[]).find(x => x.value === 'EUR')
+      expect(sel).toBeDefined()
+      return sel as HTMLSelectElement
+    })
+    expect(currency.disabled).toBe(false)
+    expect(Array.from(currency.options).map(o => [o.value, o.disabled])).toEqual([['', false], ['EUR', true], ['RSD', false]])
+    expect(screen.getByText('Valuta stavke (EUR) nije valuta računa (RSD) — red izvoda se ne ispravlja.')).toBeInTheDocument()
+    fireEvent.change(currency, { target: { value: 'RSD' } })
+    await waitFor(() => expect(currency.disabled).toBe(true))
+    expect(screen.queryByText(/nije valuta računa/)).toBeNull()
   })
 
   it('opened from Transactions, nothing is locked', async () => {

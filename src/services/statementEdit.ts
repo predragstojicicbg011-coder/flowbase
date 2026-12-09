@@ -350,34 +350,34 @@ export function rowLine(row: { debit?: string; credit?: string }): BankLine {
 
 /**
  * What a saved row's statement line has to be rewritten to, once the entry
- * dialog has saved the row, or null when nothing the bank wrote changed.
+ * dialog has saved the row, or null when it already says what the bank
+ * wrote. Measured against the LINE as it is stored, never against the grid's
+ * memory of the row: a row reclassified earlier (a revenue made an expense,
+ * an UPLATA made an ISPLATA) now shows its figure in the other box, and a
+ * later correction must not carry that box onto the line.
  *
- * The line is the bank's, and its SIGN is what the bank printed: changing
- * what the row IS -- its type, subtype, pass-through direction, category or
- * partner -- is reclassifying, and leaves it alone, even when the figure
- * lands in the other box (a revenue made an expense, an UPLATA made an
- * ISPLATA). So the line keeps its sign whatever box the row is in now; only
- * a new figure (compared to the cent, so 1500 and 1500.00 are one figure)
- * or, on a typed statement, a new date rewrites it. A FILE statement's line
- * stays on the bank's date (a Halcom line carries its cover's date), so only
- * its amount is ever rewritten. A row typed in now (no seed) has no line to
- * correct.
+ * The line's SIGN is what the bank printed and never changes here: a new
+ * figure (compared to the cent, so 1500 and 1500.00 are one figure) is
+ * written with the line's own sign. On a typed statement a new date moves
+ * the line; with the figure unchanged only `statement_date` is written. A
+ * FILE statement's line stays on the bank's date (a Halcom line carries its
+ * cover's date), so only its amount is ever rewritten. No line, or a row
+ * with no figure, has nothing to correct.
  */
 export function lineCorrection(
   row: { date: string; debit: string; credit: string },
-  seed: { date: string; debit: string; credit: string } | null,
+  line: { amount: number | string; statement_date: string } | null,
   opts: { fromFile?: boolean } = {},
-): { statement_date?: string; amount: number } | null {
-  if (!seed) return null
+): { statement_date?: string; amount?: number } | null {
+  if (!line) return null
   const cents = (n: number): number => Math.round(n * 100)
-  const signed = (r: { debit: string; credit: string }): number => {
-    const line = rowLine(r)
-    return signedBankAmount(line.debit, line.credit)
-  }
-  const was = signed(seed)
-  const amount = (was < 0 ? -1 : 1) * Math.abs(signed(row))
-  const amountChanged = cents(amount) !== cents(was)
-  if (opts.fromFile) return amountChanged ? { amount } : null
-  if (!amountChanged && row.date === seed.date) return null
-  return { statement_date: row.date, amount }
+  const figure = rowLine(row)
+  const magnitude = Math.abs(signedBankAmount(figure.debit, figure.credit))
+  if (cents(magnitude) === 0) return null
+  const was = Number(line.amount)
+  const amountChanged = cents(magnitude) !== cents(Math.abs(was))
+  const patch: { statement_date?: string; amount?: number } = {}
+  if (amountChanged) patch.amount = (was < 0 ? -1 : 1) * magnitude
+  if (!opts.fromFile && row.date && row.date !== String(line.statement_date).slice(0, 10)) patch.statement_date = row.date
+  return Object.keys(patch).length > 0 ? patch : null
 }

@@ -25,6 +25,8 @@ const mockState = {
   insertError: (_table: string, _payload: any): any => null,
   /** A delete that removes nothing (refused by RLS): true for those. */
   deleteRemovesNothing: (_table: string): boolean => false,
+  /** An update of this table matches no row (as RLS or a vanished row would). */
+  updateMatchesNothing: (_table: string): boolean => false,
 }
 
 jest.mock('../supabase', () => {
@@ -44,6 +46,7 @@ jest.mock('../supabase', () => {
       }
       if (st.op === 'update') {
         mockState.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
+        if (mockState.updateMatchesNothing(table)) return { data: [], error: null }
         mockState.tables[table] = all.map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
         return { data: mockState.tables[table].filter(matches), error: null }
       }
@@ -134,6 +137,7 @@ beforeEach(() => {
   mockState.rpc = {}
   mockState.insertError = () => null
   mockState.deleteRemovesNothing = () => false
+  mockState.updateMatchesNothing = () => false
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
   mockState.tables = {
@@ -394,7 +398,7 @@ describe('a reopened statement keeps its lines', () => {
 
   const reopen = async (log: Record<string, unknown> = {}) => {
     mockState.tables.transactions = [COST, INCOME]
-    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }, { id: 'l2', import_batch_id: BATCH }]
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH, amount: -1500, statement_date: '2026-11-03' }, { id: 'l2', import_batch_id: BATCH, amount: 9000, statement_date: '2026-11-04' }]
     const editLog = {
       id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1',
       file_name: 'Izvod #7', import_type: 'manual_statement', note: '', default_currency: 'RSD',
@@ -433,7 +437,7 @@ describe('a reopened statement keeps its lines', () => {
     await reopen()
     await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
     await waitFor(() => expect(lineWrites()).toHaveLength(1))
-    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] }])
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] }])
     expect(cell('Isplata', 0).value).toBe('1600')
     expect(warning()).toBe('')
   })
@@ -442,14 +446,22 @@ describe('a reopened statement keeps its lines', () => {
     await reopen()
     await dialogSaves('tx-2', { transaction_date: '2026-11-06' }, 1)
     await waitFor(() => expect(lineWrites()).toHaveLength(1))
-    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-06', amount: 9000 }, filters: [['id', 'l2']] }])
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-06' }, filters: [['id', 'l2']] }])
   })
 
-  it('a line the correction matches nothing on is said', async () => {
+  it('a line the correction matches nothing on is said, with how to put it right (m2)', async () => {
+    await reopen()
+    mockState.updateMatchesNothing = (table) => table === 'statement_lines'
+    await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen). '
+      + 'Otvorite stavku ponovo i potvrdite je.'))
+  })
+
+  it('a line that is gone is said', async () => {
     await reopen()
     mockState.tables.statement_lines = []
     await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
-    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen).'))
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije pronađen, pa nije ispravljen.'))
   })
 
   it('a row added to the statement gets its line on the statement\'s account', async () => {
@@ -580,7 +592,7 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
     mockState.tables.transactions = [COST, INCOME]
     mockState.tables.passthrough = passthrough
     mockState.tables.statement_lines = [
-      { id: 'l1', import_batch_id: BATCH }, { id: 'l2', import_batch_id: BATCH }, { id: 'l3', import_batch_id: BATCH },
+      { id: 'l1', import_batch_id: BATCH, amount: -1500, statement_date: '2026-11-03' }, { id: 'l2', import_batch_id: BATCH, amount: 9000, statement_date: '2026-11-04' }, { id: 'l3', import_batch_id: BATCH, amount: 700, statement_date: '2026-11-05' },
     ]
     const editLog = {
       id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
@@ -592,6 +604,21 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
     await waitFor(() => expect(accountSelect().value).toBe('a1'))
   }
   const lineWrites = () => mockState.writes.filter(w => w.table === 'statement_lines')
+  /** As `reopen`, keeping the transactions the test has put in place. */
+  const reopenKeeping = async (log: Record<string, unknown> = {}) => {
+    const kept = mockState.tables.transactions
+    mockState.tables.passthrough = [PT_IN]
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH, amount: -1500, statement_date: '2026-11-03' }, { id: 'l2', import_batch_id: BATCH, amount: 9000, statement_date: '2026-11-04' }, { id: 'l3', import_batch_id: BATCH, amount: 700, statement_date: '2026-11-05' }]
+    const editLog = {
+      id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
+      import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,
+    }
+    mockState.tables.import_logs = [editLog]
+    mockState.tables.transactions = kept
+    render(<BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={editLog} />)
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Placanje robe'))
+    await waitFor(() => expect(accountSelect().value).toBe('a1'))
+  }
   /** Let the dialog save onto a table of its choosing and report it. */
   const dialogSavesIn = async (index: number, table: 'transactions' | 'passthrough', id: string, write: () => void) => {
     fireEvent.click(header(index))
@@ -650,7 +677,7 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
       }]
     })
     await waitFor(() => expect(lineWrites()).toHaveLength(1))
-    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] }])
+    expect(lineWrites()).toEqual([{ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] }])
     fireEvent.click(within(header(0)).getByText('×'))
     fireEvent.click(screen.getByText('Sačuvaj izmene'))
     await screen.findByText(/Izvod je sačuvan/)
@@ -673,16 +700,80 @@ describe('a saved row corrected in the entry dialog, and its line', () => {
 
   it('a line write that fails is tried again on the next confirm (I3)', async () => {
     await reopen()
-    mockState.tables.statement_lines = []
+    mockState.updateMatchesNothing = (table) => table === 'statement_lines'
     await dialogSaves('tx-1', { amount: 1600, amount_rsd: 1600, amount_eur: 13.65 })
-    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen).'))
-    // The grid shows the saved figure, and still remembers the line's.
+    await waitFor(() => expect(warning()).toBe('Stavka je sačuvana, ali red izvoda nije ispravljen (nijedan red izvoda nije izmenjen). '
+      + 'Otvorite stavku ponovo i potvrdite je.'))
     expect(cell('Isplata', 0).value).toBe('1600')
 
-    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }]
+    // The line still says -1500, so the next confirm writes it.
+    mockState.updateMatchesNothing = () => false
     await dialogSaves('tx-1', {})
     await waitFor(() => expect(lineWrites()).toHaveLength(2))
-    expect(lineWrites()[1]).toEqual({ table: 'statement_lines', op: 'update', payload: { statement_date: '2026-11-03', amount: -1600 }, filters: [['id', 'l1']] })
+    expect(lineWrites()[1]).toEqual({ table: 'statement_lines', op: 'update', payload: { amount: -1600 }, filters: [['id', 'l1']] })
+  })
+
+  // ── Round 2: the line, not the grid, says what the bank printed ──
+  const lineOf = (id: string) => mockState.tables.statement_lines.find((l: any) => l.id === id)
+
+  it('reclassified, then given a new date, the uplata line keeps its plus and only moves (typed)', async () => {
+    await reopen()
+    await dialogSaves('tx-2', { tx_subtype: 'expense' }, 1)
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
+    expect(lineWrites()).toEqual([])
+    await dialogSaves('tx-2', { transaction_date: '2026-11-06' }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ statement_date: '2026-11-06' })
+    expect(lineOf('l2')).toMatchObject({ amount: 9000, statement_date: '2026-11-06' })
+  })
+
+  it('reclassified, then given a new figure, the uplata line keeps its plus (typed)', async () => {
+    await reopen()
+    await dialogSaves('tx-2', { tx_subtype: 'expense' }, 1)
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
+    await dialogSaves('tx-2', { amount: 9500, amount_rsd: 9500, amount_eur: 81.06 }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: 9500 })
+  })
+
+  it('reopened after a reclassification, a correction keeps the line\'s plus (typed)', async () => {
+    mockState.tables.transactions = [COST, { ...INCOME, tx_subtype: 'expense' }]
+    await reopenKeeping()
+    await dialogSaves('tx-2', { amount: 9500, amount_rsd: 9500, amount_eur: 81.06, transaction_date: '2026-11-06' }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ statement_date: '2026-11-06', amount: 9500 })
+  })
+
+  it('on a file statement: reclassified, a later date writes nothing and a later figure keeps the plus', async () => {
+    await reopen({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    await dialogSaves('tx-2', { tx_subtype: 'expense' }, 1)
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(1))
+    await dialogSaves('tx-2', { transaction_date: '2026-11-06' }, 1)
+    await waitFor(() => expect(writesOf('import_logs', 'update')).toHaveLength(2))
+    expect(lineWrites()).toEqual([])
+    await dialogSaves('tx-2', { amount: 9500, amount_rsd: 9500, amount_eur: 81.06 }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: 9500 })
+  })
+
+  it('on a file statement, reopened after a reclassification, a correction keeps the plus', async () => {
+    mockState.tables.transactions = [COST, { ...INCOME, tx_subtype: 'expense' }]
+    await reopenKeeping({ import_type: 'bank_statement', file_name: 'izvod-primer.txt' })
+    await dialogSaves('tx-2', { amount: 9500, amount_rsd: 9500, amount_eur: 81.06, transaction_date: '2026-11-06' }, 1)
+    await waitFor(() => expect(lineWrites()).toHaveLength(1))
+    expect(lineWrites()[0].payload).toEqual({ amount: 9500 })
+  })
+
+  it('a new number weighs the lines\' own dates too (m1)', async () => {
+    mockState.tables.feature_flags = [{ name: 'period_lock', enabled: true }]
+    await reopen()
+    // The line sits in October though its booking is in November.
+    mockState.tables.statement_lines = mockState.tables.statement_lines.map((l: any) => (l.id === 'l1' ? { ...l, statement_date: '2026-10-31' } : l))
+    mockState.tables.closed_periods = [{ company_id: 'co', period: '2026-10-01' }]
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await waitFor(() => expect(warning()).toContain('Period 2026-10 je zaključan za ovu firmu'))
+    expect(lineWrites()).toEqual([])
   })
 
   it('a new number on a typed statement weighs the month of every row its lines reach (5)', async () => {
@@ -790,7 +881,7 @@ describe('fix round 1: the editor', () => {
   })
   const reopen = async (log: Record<string, unknown> = {}) => {
     mockState.tables.transactions = [COST]
-    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH }]
+    mockState.tables.statement_lines = [{ id: 'l1', import_batch_id: BATCH, amount: -1500, statement_date: '2026-11-03' }]
     const editLog = {
       id: 'log-1', filing_ref: BATCH, company_id: 'co', bank_id: 'b1', file_name: 'Izvod #7',
       import_type: 'manual_statement', note: '', default_currency: 'RSD', company_account_id: 'a1', ...log,

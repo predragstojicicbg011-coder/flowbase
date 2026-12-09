@@ -413,27 +413,38 @@ describe('the statement line a row was booked from', () => {
     expect(passthroughToSeed(ptOut).statement_line_id).toBeNull()
   })
 
-  const seed = { date: '2026-11-03', debit: '1500', credit: '' }
-  it('leaves the line alone when only the classification changed', () => expect(lineCorrection({ ...seed }, seed)).toBeNull())
-  it('treats 1500 and 1500.00 as the same figure', () => expect(lineCorrection({ ...seed, debit: '1500.00' }, seed)).toBeNull())
-  it('rewrites the amount when the figure changed', () =>
-    expect(lineCorrection({ ...seed, debit: '1600' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1600 }))
+  // The line as stored: the bank's signed amount and its date.
+  const out = { amount: -1500, statement_date: '2026-11-03' }
+  const inn = { amount: 9000, statement_date: '2026-11-04' }
+  const row = { date: '2026-11-03', debit: '1500', credit: '' }
+  it('leaves the line alone when the row says what it says', () => expect(lineCorrection(row, out)).toBeNull())
+  it('treats 1500 and 1500.00 as the same figure', () => expect(lineCorrection({ ...row, debit: '1500.00' }, out)).toBeNull())
+  it('reads a stored numeric that comes back as text', () =>
+    expect(lineCorrection(row, { amount: '-1500.00', statement_date: '2026-11-03' })).toBeNull())
+  it('rewrites only the amount when only the figure changed', () =>
+    expect(lineCorrection({ ...row, debit: '1600' }, out)).toEqual({ amount: -1600 }))
+  it('a cent is a correction', () => expect(lineCorrection({ ...row, debit: '1500.01' }, out)).toEqual({ amount: -1500.01 }))
+  it('moves only the date when only the date changed', () =>
+    expect(lineCorrection({ ...row, date: '2026-11-04' }, out)).toEqual({ statement_date: '2026-11-04' }))
+  it('both, when both changed', () =>
+    expect(lineCorrection({ ...row, date: '2026-11-04', debit: '1600' }, out)).toEqual({ statement_date: '2026-11-04', amount: -1600 }))
   it('keeps the bank\'s sign when a reclassification moved the figure to the other box', () =>
-    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed)).toBeNull())
-  it('a new figure in the other box keeps the bank\'s sign too', () =>
-    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1600' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1600 }))
-  it('an incoming line keeps its plus when the row is made an expense', () =>
-    expect(lineCorrection({ date: '2026-11-03', debit: '900', credit: '' }, { date: '2026-11-03', debit: '', credit: '900' })).toBeNull())
-  it('a file statement\'s line takes only a new amount, never a new date', () => {
-    expect(lineCorrection({ ...seed, date: '2026-11-07' }, seed, { fromFile: true })).toBeNull()
-    expect(lineCorrection({ ...seed, date: '2026-11-07', debit: '1600' }, seed, { fromFile: true })).toEqual({ amount: -1600 })
-    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, seed, { fromFile: true })).toBeNull()
+    expect(lineCorrection({ date: '2026-11-03', debit: '', credit: '1500' }, out)).toBeNull())
+  it('an incoming line keeps its plus when its row, made an expense, is corrected later', () => {
+    const asExpense = { date: '2026-11-04', debit: '9000', credit: '' }
+    expect(lineCorrection(asExpense, inn)).toBeNull()
+    expect(lineCorrection({ ...asExpense, date: '2026-11-06' }, inn)).toEqual({ statement_date: '2026-11-06' })
+    expect(lineCorrection({ ...asExpense, debit: '9500' }, inn)).toEqual({ amount: 9500 })
   })
-  it('moves the line with the date', () =>
-    expect(lineCorrection({ ...seed, date: '2026-11-04' }, seed)).toEqual({ statement_date: '2026-11-04', amount: -1500 }))
-  it('a row typed in now has nothing to correct', () => expect(lineCorrection(seed, null)).toBeNull())
-  it('a cent is a correction', () =>
-    expect(lineCorrection({ ...seed, debit: '1500.01' }, seed)).toEqual({ statement_date: '2026-11-03', amount: -1500.01 }))
+  it('a file statement\'s line takes only a new amount, never a new date', () => {
+    expect(lineCorrection({ ...row, date: '2026-11-07' }, out, { fromFile: true })).toBeNull()
+    expect(lineCorrection({ ...row, date: '2026-11-07', debit: '1600' }, out, { fromFile: true })).toEqual({ amount: -1600 })
+    expect(lineCorrection({ date: '2026-11-04', debit: '9500', credit: '' }, inn, { fromFile: true })).toEqual({ amount: 9500 })
+  })
+  it('no line, or a row with no figure, has nothing to correct', () => {
+    expect(lineCorrection(row, null)).toBeNull()
+    expect(lineCorrection({ ...row, debit: '' }, out)).toBeNull()
+  })
 })
 
 describe('a saved statement row is corrected in the entry dialog', () => {
