@@ -92,6 +92,10 @@ export function replaceableFrom(
 
 const monthOf = (date: string) => date.slice(0, 7)
 
+/** The `credits` columns both the movement and the reprice read. */
+const CREDIT_COLUMNS =
+  'id, kind, disbursement_date, maturity_date, rate_margin, principal_amount, day_count, credit_limit, name, currency'
+
 /**
  * What goes into `credit_installments`: the schedule, less what must not be.
  *
@@ -298,7 +302,7 @@ export async function recordCreditMovement(
   try {
     const { data: credit, error: creditErr } = await client
       .from('credits')
-      .select('id, kind, disbursement_date, maturity_date, rate_margin, principal_amount, day_count, credit_limit, name, currency')
+      .select(CREDIT_COLUMNS)
       .eq('id', movement.credit_id)
       .single()
     if (creditErr || !credit) {
@@ -356,28 +360,9 @@ export async function recordCreditMovement(
       reason,
     })
 
-    // Read again rather than appending the one just written: it is what the
-    // database holds, which is what the balance on the line is made of.
-    const now = await readMovements(client, movement.credit_id)
-    if ('message' in now) return after(now.message)
-
-    const resets = await readResets(client, movement.credit_id)
-    if ('message' in resets) return after(resets.message)
-
-    const month = movement.moved_on.slice(0, 7)
-    const margin = credit.rate_margin == null ? null : Number(credit.rate_margin)
-    const schedule = revolvingSchedule({
-      principal: Number(credit.principal_amount) || 0,
-      margin,
-      resets: resets.resets,
-      fromMonth: month,
-      maturity: credit.maturity_date || '',
-      billingDay: Number(String(credit.disbursement_date || '').slice(8, 10)) || undefined,
-      movements: now.movements,
-      dayCount: credit.day_count == null ? 365 : Number(credit.day_count),
-    })
-
-    const written = await rewriteSchedule(client, movement.credit_id, schedule, month)
+    // The schedule, from the movement's own month, priced on the credit as it
+    // was read above (not read twice).
+    const written = await repriceRevolving(client, movement.credit_id, movement.moved_on.slice(0, 7), credit)
     if (!written.ok) return after(written.message)
     return {
       ok: true,
@@ -397,6 +382,86 @@ export async function recordCreditMovement(
     }
     return { ok: false, message: what }
   }
+}
+
+/** What `repriceRevolving` prices a line from: the `credits` columns it reads. */
+export interface PricedCredit {
+  kind?: string | null
+  disbursement_date?: string | null
+  maturity_date?: string | null
+  rate_margin?: number | string | null
+  principal_amount?: number | string | null
+  day_count?: number | string | null
+}
+
+/**
+ * Reprices a revolving line's interest schedule from `fromMonth` ('YYYY-MM'),
+ * on the movements and rate resets the database holds now.
+ *
+ * The tail of `recordCreditMovement`, taken out (Mintflow delivery 2, Task 5)
+ * so that a removed credit payment (`creditPaymentRemoval.ts`) can reprice
+ * the line whose movement the database deleted with it, by the same rule: the
+ * movements and resets read again, `revolvingSchedule` from that month,
+ * `rewriteSchedule` from that month. `recordCreditMovement` calls it with
+ * the credit it has already read and checked; any other caller leaves
+ * `credit` out and it is read here, and refused unless the line is
+ * revolving -- an annuity's schedule is the bank's and the app never
+ * generates one.
+ *
+ * `rewritten`, `written` and `monthsHeld` are `rewriteSchedule`'s, and mean
+ * what they mean there: `rewritten: false` is a line that cannot be priced,
+ * whose old rows were left standing.
+ *
+ * A PostgREST error comes back as `{ ok: false, message }`. A THROWN error is
+ * not converted, as in `readMovements`: `recordCreditMovement`'s catch knows
+ * the movement was stored by then and says so, and a caller of its own
+ * catches it itself.
+ */
+export async function repriceRevolving(
+  client: MovementClient,
+  creditId: string,
+  fromMonth: string,
+  credit?: PricedCredit,
+): Promise<
+  | { ok: true; rewritten: boolean; written: number; monthsHeld: string[] }
+  | { ok: false; message: string }
+> {
+  let line = credit
+  if (!line) {
+    const { data, error } = await client.from('credits').select(CREDIT_COLUMNS).eq('id', creditId).single()
+    if (error || !data) {
+      return { ok: false, message: `Kredit nije mogao da se pročita: ${error?.message ?? 'nije pronađen'}.` }
+    }
+    if (data.kind !== 'revolving') {
+      return { ok: false, message: 'Aplikacija obračunava plan otplate samo revolving linije; plan anuitetnog kredita je bankin.' }
+    }
+    line = data as PricedCredit
+  }
+
+  // Read again rather than appending anything just written: it is what the
+  // database holds, which is what the balance on the line is made of.
+  const now = await readMovements(client, creditId)
+  if ('message' in now) return { ok: false, message: now.message }
+
+  const resets = await readResets(client, creditId)
+  if ('message' in resets) return { ok: false, message: resets.message }
+
+  const month = fromMonth.slice(0, 7)
+  const margin = line.rate_margin == null ? null : Number(line.rate_margin)
+  const schedule = revolvingSchedule({
+    principal: Number(line.principal_amount) || 0,
+    margin,
+    resets: resets.resets,
+    fromMonth: month,
+    maturity: line.maturity_date || '',
+    billingDay: Number(String(line.disbursement_date || '').slice(8, 10)) || undefined,
+    movements: now.movements,
+    dayCount: line.day_count == null ? 365 : Number(line.day_count),
+  })
+
+  const written = await rewriteSchedule(client, creditId, schedule, month)
+  if (!written.ok) return { ok: false, message: written.message }
+  return { ok: true, rewritten: written.rewritten, written: written.written, monthsHeld: written.monthsHeld }
 }
 
 /**
@@ -425,22 +490,44 @@ export async function recordCreditMovement(
  * the bank statement and the transaction dialog both call it, and a sentence
  * imported from one large component into another drags every import of the
  * first along with it.
+ *
+ * ── A REMOVED PAYMENT LEAVES THE SAME TWO SILENCES (ruling T5a) ────────────
+ *
+ * Removing a credit payment deletes its movement and reprices the line
+ * (`creditPaymentRemoval.ts`), and the reprice can leave the line unpriced or
+ * hold a part-paid month exactly as a recorded movement can. `by: 'removal'`
+ * says the same two sentences with the removal in place of the movement;
+ * `'statement'` and `'row'` with a deleted statement or a deleted ledger row
+ * (`creditPaymentRemoval.repriceAndSay`); `'edit'` with a payment changed in
+ * the entry dialog -- made another type, or posted again. The default is the
+ * movement, word for word as before.
  */
 export function sayWhatTheScheduleDid(
   into: string[],
   name: string,
   done: { scheduleRewritten: boolean; monthsHeld: string[] },
+  by: 'movement' | 'removal' | 'statement' | 'row' | 'edit' = 'movement',
 ): string[] {
+  const happened = by === 'removal' ? 'otplata je uklonjena'
+    : by === 'edit' ? 'otplata je izmenjena'
+      : by === 'statement' ? 'izvod je obrisan'
+        : by === 'row' ? 'red je obrisan'
+          : 'kretanje je upisano'
+  const since = by === 'removal' ? 'uklanjanja ove otplate'
+    : by === 'edit' ? 'izmene ove otplate'
+      : by === 'statement' ? 'brisanja izvoda'
+        : by === 'row' ? 'brisanja reda'
+          : 'ovog kretanja'
   if (!done.scheduleRewritten) {
     into.push(
-      `${name}: kretanje je upisano, ali plan otplate kamate nije mogao da se prepiše — `
+      `${name}: ${happened}, ali plan otplate kamate nije mogao da se prepiše — `
       + 'linija nema referentnu stopu ili datum dospeća, pa kamata ne može da se obračuna. '
       + 'Rate koje su ranije napravljene i dalje stoje, i Budžet i prognoza i Novčani tok '
       + 'ih i dalje čitaju. Ispravite liniju na stranici Krediti i ponovo napravite plan otplate.')
   }
   if (done.monthsHeld.length > 0) {
     into.push(
-      `${name}: za ${done.monthsHeld.map(srMonth).join(', ')} ostaje kamata od pre ovog kretanja, `
+      `${name}: za ${done.monthsHeld.map(srMonth).join(', ')} ostaje kamata od pre ${since}, `
       + 'jer tu stoji delimično plaćena rata, koja nije prepisana.')
   }
   return into

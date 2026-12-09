@@ -1,6 +1,6 @@
 import {
   recordCreditMovement, replaceableFrom, ledgerRows, rewriteSchedule,
-  sayWhatTheScheduleDid, sayWhatTheScheduleWrote,
+  sayWhatTheScheduleDid, sayWhatTheScheduleWrote, repriceRevolving,
 } from './recordCreditMovement'
 import { closeCreditIfSettled } from './closeCreditIfSettled'
 
@@ -912,5 +912,115 @@ describe('what a recorded movement says', () => {
     expect(many).toContain('18 rata')
     expect(many).toContain('Budžet i prognoza')
     expect(many).not.toMatch(english)
+  })
+})
+
+describe('repricing a line on its own', () => {
+  // `repriceRevolving` is the tail of `recordCreditMovement`, taken out so a
+  // removed payment can reprice the line it moved (Mintflow delivery 2,
+  // Task 5). The movement path must not have changed by it, and the two must
+  // price the same line the same way.
+  const schedule = () => [
+    inst('2026-08-15', { installment_no: 8 }),
+    inst('2026-09-15', { installment_no: 9 }),
+    inst('2026-10-15', { installment_no: 10, paid_amount: '2.50' }),
+    inst('2026-11-15', { installment_no: 11 }),
+  ]
+
+  it("recordCreditMovement still rewrites from the movement's month", async () => {
+    const moved = makeClient({
+      credits: [credit()], credit_movements: [opening], credit_rate_resets: [reset],
+      credit_installments: schedule(),
+    })
+    const viaMovement = await recordCreditMovement(moved.client, repay('2026-09-10', 400))
+
+    // The same line with the same movement already on file, repriced alone
+    // from the movement's month, writes the same rows.
+    const alone = makeClient({
+      credits: [credit()],
+      credit_movements: [opening, { id: 'm1', ...repay('2026-09-10', 400) }],
+      credit_rate_resets: [reset],
+      credit_installments: schedule(),
+    })
+    const viaReprice = await repriceRevolving(alone.client, 'c1', '2026-09')
+
+    expect(viaMovement).toEqual({ ok: true, scheduleRewritten: true, written: 4, monthsHeld: ['2026-10'] })
+    expect(viaReprice).toEqual({ ok: true, rewritten: true, written: 4, monthsHeld: ['2026-10'] })
+    expect(writes(alone.log, 'credit_installments', 'insert')[0].payload)
+      .toEqual(writes(moved.log, 'credit_installments', 'insert')[0].payload)
+    expect(writes(alone.log, 'credit_installments', 'delete')[0].filters)
+      .toEqual(writes(moved.log, 'credit_installments', 'delete')[0].filters)
+    // And it records no movement of its own.
+    expect(writes(alone.log, 'credit_movements', 'insert')).toEqual([])
+  })
+
+  it('says rewritten: false for a line it cannot price, and touches nothing', async () => {
+    const { client, log } = makeClient({
+      credits: [credit()], credit_movements: [opening], credit_rate_resets: [],
+      credit_installments: [inst('2026-09-15')],
+    })
+    expect(await repriceRevolving(client, 'c1', '2026-09'))
+      .toEqual({ ok: true, rewritten: false, written: 0, monthsHeld: [] })
+    expect(log).toEqual([])
+  })
+
+  it('refuses an annuity, whose schedule is the bank\'s, and writes nothing', async () => {
+    const { client, log } = makeClient({
+      credits: [credit({ kind: 'annuity' })], credit_movements: [], credit_rate_resets: [reset],
+      credit_installments: [inst('2026-09-15')],
+    })
+    expect(await repriceRevolving(client, 'c1', '2026-09')).toEqual({
+      ok: false,
+      message: 'Aplikacija obračunava plan otplate samo revolving linije; plan anuitetnog kredita je bankin.',
+    })
+    expect(log).toEqual([])
+  })
+
+  it('reports a credit that cannot be read', async () => {
+    const { client } = makeClient({ credits: [], credit_movements: [], credit_rate_resets: [] })
+    expect(await repriceRevolving(client, 'c1', '2026-09'))
+      .toEqual({ ok: false, message: 'Kredit nije mogao da se pročita: no row.' })
+  })
+
+  it('reports a failed write in the words of rewriteSchedule', async () => {
+    const { client } = makeClient({
+      credits: [credit()], credit_movements: [opening], credit_rate_resets: [reset],
+      credit_installments: [inst('2026-09-15')],
+    }, { 'credit_installments.insert': 'timeout' })
+    expect(await repriceRevolving(client, 'c1', '2026-09')).toEqual({
+      ok: false,
+      message: 'Upis novog plana otplate nije uspeo: timeout. Stari plan od 09.2026 nadalje je već obrisan.',
+    })
+  })
+})
+
+describe('the two silences, said for a movement and for a removal', () => {
+  // Ruling T5a reuses these sentences for a removed payment, a deleted
+  // statement, a deleted row and a changed payment. The movement's wording is
+  // what the dialogs show today and must not move.
+  const silent = { scheduleRewritten: false, monthsHeld: ['2026-10', '2026-11'] }
+  const UNPRICED = ', ali plan otplate kamate nije mogao da se prepiše — linija nema referentnu stopu ili datum '
+    + 'dospeća, pa kamata ne može da se obračuna. Rate koje su ranije napravljene i dalje stoje, i Budžet i '
+    + 'prognoza i Novčani tok ih i dalje čitaju. Ispravite liniju na stranici Krediti i ponovo napravite plan otplate.'
+
+  it('says a movement exactly as before', () => {
+    expect(sayWhatTheScheduleDid([], 'Linija Primer', silent)).toEqual([
+      `Linija Primer: kretanje je upisano${UNPRICED}`,
+      'Linija Primer: za 10.2026, 11.2026 ostaje kamata od pre ovog kretanja, jer tu stoji delimično plaćena rata, '
+      + 'koja nije prepisana.',
+    ])
+  })
+
+  it.each([
+    ['removal', 'otplata je uklonjena', 'uklanjanja ove otplate'],
+    ['statement', 'izvod je obrisan', 'brisanja izvoda'],
+    ['row', 'red je obrisan', 'brisanja reda'],
+    ['edit', 'otplata je izmenjena', 'izmene ove otplate'],
+  ] as const)('says a %s in the same sentences, with what happened in place of the movement', (by, happened, since) => {
+    expect(sayWhatTheScheduleDid([], 'Linija Primer', silent, by)).toEqual([
+      `Linija Primer: ${happened}${UNPRICED}`,
+      `Linija Primer: za 10.2026, 11.2026 ostaje kamata od pre ${since}, jer tu stoji delimično plaćena rata, `
+      + 'koja nije prepisana.',
+    ])
   })
 })
