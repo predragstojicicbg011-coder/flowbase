@@ -2052,7 +2052,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             movementJobs[row.id] = async () => {
               const posted = await postCreditPayment(supabase, postInput, 'report')
               // The movement's refusal is its own sentence and names no line.
-              if (!posted.ok) throw new Error(`${label}: ${posted.message}`)
+              // The credit is named once: a refusal that already names it (its
+              // currency, a line with no opening movement) gets the row alone.
+              if (!posted.ok) {
+                const namesCredit = !!theCreditName && posted.message.includes(theCreditName)
+                throw new Error(`${namesCredit ? rowLabel(row) : label}: ${posted.message}`)
+              }
               if (posted.writes.movementRecorded) linesMoved.push(theCreditName)
               // Two channels on purpose: a note keeps the finished screen
               // open, and a count of rows written asks nothing of anybody.

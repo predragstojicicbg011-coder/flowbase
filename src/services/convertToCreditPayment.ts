@@ -196,7 +196,7 @@ export async function convertToCreditPayment(client: DbClient, input: ConvertInp
     if (postStands) {
       const ids = invoiceIdsOf(released)
       const kept = [
-        ids.length > 0 ? ` Fakture koje je plaćalo ostaju odvojene (${ids.join(', ')}).` : '',
+        ids.length > 0 ? ` Fakture koje je ova stavka plaćala ostaju odvojene (${ids.join(', ')}).` : '',
         released?.partner ? ` Njen par (${released.partner.id}) ostaje neuparen.` : '',
         inPlace ? '' : ` Originalna prolazna stavka ${source.id} nije uklonjena: kada se plaćanje sredi `
           + 'na stranici Krediti, obrišite je ručno, inače je iznos evidentiran dva puta.',

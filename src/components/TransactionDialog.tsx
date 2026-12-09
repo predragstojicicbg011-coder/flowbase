@@ -54,6 +54,7 @@ import {
   moveRow, releaseSource, restoreSource, sourceRowOf, type Released,
 } from '../services/rowMove'
 import { convertToCreditPayment } from '../services/convertToCreditPayment'
+import { pairStatus, planPairWrites, type PairWrites, type PairStatus } from '../services/passthroughPairing'
 import { fetchAllPartners } from '../services/allPartners'
 import {
   DOCUMENT_CURRENCIES, bookAmountsAtRate, getBookRates, partBookAmounts, partFromRsd, rateFor,
@@ -136,6 +137,9 @@ interface LinkedInvoice {
 
 interface ValidationErrors { [key: string]: string }
 
+/** What a pairing row shows: the other side's date, period, bank, partner and both amounts. */
+const PAIR_COLUMNS = 'id, company_id, direction, status, pair_id, transaction_date, period_month, '
+  + 'currency, amount, amount_rsd, partners(name), banks(name)'
 
 export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions' }: Props) {
   // The row being edited, and where it lives. Null on both counts for a new
@@ -246,7 +250,30 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
   const [txType, setTxType] = useState<'invoice_payment' | 'direct' | 'passthrough' | 'credit_payment'>('invoice_payment')
   const [ptDirection, setPtDirection] = useState<'in' | 'out'>('out')
   const [ptPeriodMonth, setPtPeriodMonth] = useState(new Date().toISOString().slice(0, 7))
-  const [directSubtype, setDirectSubtype] = useState<'expense' | 'revenue'>('expense')
+
+  // ── Pairing a pass-through UPLATA with an ISPLATA ────────────────────────
+  //
+  // Offered on a pass-through entry being edited, and on a new one. NOT on a
+  // row being moved in from `transactions`: that one is written unpaired, and
+  // is paired by opening it again once it is a pass-through (Mintflow fb441f5).
+  const pairingOffered = !rowId || rowTable === 'passthrough'
+  /** The partner this entry was saved with, if it was saved with one. */
+  const savedPairId: string | null =
+    rowTable === 'passthrough' ? (transaction?.pair_id || null) : null
+  /** The partner chosen on screen; '' for none. */
+  const [pairId, setPairId] = useState('')
+  /** Unpaired entries of the other direction, in the same company. */
+  const [pairCandidates, setPairCandidates] = useState<any[]>([])
+  const [pairListError, setPairListError] = useState('')
+  /**
+   * The saved partner, read by id: it is paired, so the unpaired list never
+   * holds it. `undefined` while unread (or unreadable), `null` when it no
+   * longer exists — deleted, or paired with another entry since.
+   */
+  const [savedPartner, setSavedPartner] = useState<any | null | undefined>(undefined)
+  /** The pair status a pass-through save wrote, for the success screen. */
+  const [ptSavedStatus, setPtSavedStatus] = useState<PairStatus | null>(null)
+  const [directSubtype,setDirectSubtype] = useState<'expense' | 'revenue'>('expense')
   // An advance received (avans): a direct revenue receipt on a project, not
   // revenue. Only kept while the row is a direct revenue receipt — see
   // services/advanceReceipt.ts.
@@ -746,6 +773,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     // A pass-through row has no `type` column — the table it is in is its type.
     setTxType(rowType || 'invoice_payment')
     setPtDirection(transaction.direction === 'in' ? 'in' : 'out')
+    // Only a pass-through row has a pair to keep.
+    setPairId(rowType === 'passthrough' ? (transaction.pair_id || '') : '')
     if (transaction.period_month || transaction.transaction_date)
       setPtPeriodMonth(String(transaction.period_month || transaction.transaction_date).slice(0, 7))
     setDirectSubtype(transaction.tx_subtype || 'expense')
@@ -777,6 +806,68 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     setCfCapexMonths(transaction.cf_capex_months?.toString() || '')
     setCfReimbursableDate(transaction.cf_reimbursable_date || '')
   }, [transaction, rowType, storedRefund])
+
+  // The unpaired entries of the other direction this one may be paired with.
+  useEffect(() => {
+    if (!pairingOffered || txType !== 'passthrough' || !companyId) {
+      setPairCandidates([]); setPairListError(''); return
+    }
+    let cancelled = false
+    let q = supabase.from('passthrough').select(PAIR_COLUMNS)
+      .eq('company_id', companyId)
+      .eq('status', 'unpaired')
+      .eq('direction', ptDirection === 'in' ? 'out' : 'in')
+    if (rowId) q = q.neq('id', rowId)
+    q.order('transaction_date', { ascending: false }).then(({ data, error }: any) => {
+      if (cancelled) return
+      setPairListError(error ? error.message : '')
+      // Never the entry itself, whatever the filter above was answered with.
+      setPairCandidates((data || []).filter((r: any) => r.id !== rowId && r.direction !== ptDirection))
+    })
+    return () => { cancelled = true }
+  }, [pairingOffered, txType, companyId, ptDirection, rowId])
+
+  // The partner this entry was saved with, which the unpaired list cannot hold.
+  useEffect(() => {
+    if (!savedPairId) { setSavedPartner(undefined); return }
+    let cancelled = false
+    supabase.from('passthrough').select(PAIR_COLUMNS).eq('id', savedPairId).then(({ data, error }: any) => {
+      if (cancelled) return
+      if (error) { setSavedPartner(undefined); return }
+      const found = (data || [])[0]
+      // Paired with another entry since: no longer this one's partner.
+      setSavedPartner(found && (!found.pair_id || found.pair_id === rowId) ? found : null)
+    })
+    return () => { cancelled = true }
+  }, [savedPairId, rowId])
+
+  /** What may be chosen: the saved partner first, while it still faces the other way, in this company. */
+  const pairChoices: any[] = [
+    ...(savedPartner && savedPartner.direction !== ptDirection
+      && (savedPartner.company_id ?? null) === (companyId || null) ? [savedPartner] : []),
+    ...pairCandidates.filter(p => p.id !== savedPartner?.id),
+  ]
+  /** The partner on screen, or null — which is what the save writes, too. */
+  const chosenPair: any | null = pairingOffered && pairId
+    ? (pairChoices.find(p => p.id === pairId) || null) : null
+  /**
+   * The saved pair is still the choice, but its row has not been read (yet, or
+   * at all). The save reads it again and keeps it if it still stands, so the
+   * screen must not say it will be saved unpaired.
+   */
+  const keepingUnreadPair = pairingOffered && !!pairId && pairId === savedPairId
+    && savedPartner === undefined
+  // Balanced is decided in the book currency: both sides in RSD.
+  const pairDiff = chosenPair ? Math.abs((chosenPair.amount_rsd || 0) - amountRsd) : 0
+  const pairPreview = chosenPair ? pairStatus(chosenPair.amount_rsd ?? 0, amountRsd) : 'unpaired'
+  /** The other side's label: UPLATA pairs with ISPLATA, and the other way round. */
+  const otherSide = ptDirection === 'in' ? 'ISPLATA' : 'UPLATA'
+  /** A new direction faces other entries: the pair chosen for the old one goes. */
+  const chooseDirection = (dir: 'in' | 'out') => {
+    if (dir === ptDirection) return
+    setPtDirection(dir)
+    setPairId('')
+  }
 
   useEffect(() => {
     if (transaction && plCategories.length > 0) {
@@ -1167,6 +1258,47 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     + 'Otvorite ih na kartici Fakture u Glavnoj knjizi da vidite gde stoje.'
 
   /**
+   * The pair's writes beside a saved pass-through: the partner pointed back at
+   * it, then the previous partner released. Each half is attempted whatever
+   * the other did, and each says how it went (Mintflow fb441f5, f0eb68f).
+   *
+   * THE PARTNER IS WRITTEN ONLY WHILE IT IS FREE, or already points at this
+   * entry. One paired with another entry between the read and this write is
+   * not overwritten: the write matches no row, and that is a failure.
+   *
+   * THE RELEASE NARROWS ON THE PARTNER STILL POINTING AT THIS ENTRY. A previous
+   * partner that is gone, or has been paired with another entry since, is not
+   * this entry's to release: the write matches no row, and that is skipped
+   * without error rather than unpairing somebody else's pair.
+   */
+  const writePairSides = async (w: PairWrites, selfId: string): Promise<{
+    partnerErr: string | null; releaseErr: string | null; released: boolean
+  }> => {
+    let partnerErr: string | null = null
+    let releaseErr: string | null = null
+    let released = false
+    if (w.partner) {
+      const { data, error } = await supabase.from('passthrough')
+        .update({ pair_id: w.partner.pair_id, status: w.partner.status })
+        .eq('id', w.partner.id)
+        .or(`pair_id.is.null,pair_id.eq.${selfId}`)
+        .select('id')
+      if (error) partnerErr = error.message
+      else if (!data || data.length === 0) {
+        partnerErr = `stavka ${w.partner.id} više ne postoji ili je uparena sa drugom stavkom`
+      }
+    }
+    if (w.release) {
+      const { data, error } = await supabase.from('passthrough')
+        .update({ pair_id: null, status: 'unpaired' })
+        .eq('id', w.release).eq('pair_id', selfId).select('id')
+      if (error) releaseErr = error.message
+      else released = !!data && data.length > 0
+    }
+    return { partnerErr, releaseErr, released }
+  }
+
+  /**
    * One save at a time.
    *
    * `saving` disables the button, but a second click in the same tick reads
@@ -1494,6 +1626,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
      * `savedRow` for its statement editor, which FlowBase does not have yet.
      */
     let rowWritten = false
+    /** Set when a pass-through was saved but its pair could not be written. */
+    let pairNote = ''
 
     setSaving(true)
     try {
@@ -1635,6 +1769,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
       } else if (txType === 'passthrough') {
         // ── Pass-through ──────────────────────────────────────────────────────
+        // The pair is not in here: it is decided below, per kind of save.
         const ptPayload = {
           company_id: companyId || null, bank_id: bankId || null,
           partner_id: finalPartnerId || null, transaction_date: txDate,
@@ -1642,7 +1777,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           currency, amount: parseFloat(amount),
           exchange_rate: booked.exchange_rate, eur_rate: booked.eur_rate,
           amount_rsd: booked.amount_rsd, amount_eur: booked.amount_eur,
-          note: note || null, status: 'unpaired',
+          note: note || null,
           account_number: accNum || null, model: model || null, reference_number: refNum || null,
         }
         if (plan.kind === 'move') {
@@ -1662,16 +1797,78 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           rowWritten = true
           const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
           if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
-        } else if (plan.kind === 'update') {
-          const { data: updated, error: ptErr } = await supabase
-            .from('passthrough').update(ptPayload).eq('id', rowId).select('id')
-          if (ptErr) throw ptErr
-          if (!updated || updated.length === 0)
-            throw new Error(`Prolazna stavka ${rowId} nije izmenjena — ništa nije sačuvano.`)
-          rowWritten = true
         } else {
-          const { error: ptErr } = await supabase.from('passthrough').insert(ptPayload)
-          if (ptErr) throw ptErr
+          // ── The pair, read fresh before anything is written ───────────────
+          //
+          // What the list showed may be stale. The partner is read again by
+          // id; only one that still exists and is free — or still points at
+          // this entry — is written as its pair.
+          //
+          // THE SAVED PAIR, GONE, IS DROPPED: the entry is saved unpaired and
+          // the success screen says so, rather than keeping a `pair_id` that
+          // points at nothing. The same for a saved partner that no longer
+          // belongs with this entry: another company, or the same direction.
+          //
+          // A NEWLY CHOSEN partner that is gone, taken, or no longer belongs
+          // with it is refused before any write: the owner chose a pair, and
+          // saving it without one would not be what was pressed.
+          let next: { id: string; amount_rsd: number | null } | null = null
+          let droppedSavedPair = false
+          const chosenId = pairingOffered && pairId ? pairId : null
+          if (chosenId) {
+            const { data: found, error: readErr } = await supabase
+              .from('passthrough').select('id, amount_rsd, pair_id, direction, company_id').eq('id', chosenId)
+            if (readErr) throw new Error(`Stavka sa kojom je uparena nije mogla da se učita (${readErr.message}). Ništa nije sačuvano.`)
+            const partner = (found || [])[0]
+            const free = !!partner && (!partner.pair_id || (!!rowId && partner.pair_id === rowId))
+            const belongs = !!partner
+              && (partner.company_id ?? null) === (companyId || null)
+              && partner.direction !== ptDirection
+            if (free && belongs) next = { id: partner.id, amount_rsd: partner.amount_rsd ?? null }
+            else if (chosenId === savedPairId) droppedSavedPair = true
+            else if (!free) throw new Error('Stavka izabrana za par više ne postoji ili je u međuvremenu uparena sa drugom stavkom. Ništa nije sačuvano — ponovo izaberite par.')
+            else throw new Error(`Stavka izabrana za par više nije neuparena stavka ove firme (${otherSide}). Ništa nije sačuvano — ponovo izaberite par.`)
+          }
+          // `own` does not depend on the row's id, so it can be written with
+          // the row; the partner's write needs the id, which an insert returns.
+          const pairPlanFor = (id: string): PairWrites =>
+            planPairWrites({ rowId: id, previousPairId: savedPairId, next, ownRsd: booked.amount_rsd })
+          const rowPayload = { ...ptPayload, ...pairPlanFor(rowId ?? '').own }
+
+          let savedId: string
+          if (plan.kind === 'update') {
+            const { data: updated, error: ptErr } = await supabase
+              .from('passthrough').update(rowPayload).eq('id', rowId).select('id')
+            if (ptErr) throw ptErr
+            if (!updated || updated.length === 0)
+              throw new Error(`Prolazna stavka ${rowId} nije izmenjena — ništa nije sačuvano.`)
+            savedId = rowId as string
+          } else {
+            const { data: made, error: ptErr } = await supabase
+              .from('passthrough').insert(rowPayload).select('id').single()
+            if (ptErr) throw ptErr
+            if (!made?.id) throw new Error('Prolazna stavka nije vratila ID — možda nije sačuvana.')
+            savedId = made.id
+          }
+          rowWritten = true
+
+          // ── From here the entry is saved, and stays saved ──────────────────
+          const sides = await writePairSides(pairPlanFor(savedId), savedId)
+          if (sides.partnerErr) {
+            pairNote = `Stavka je sačuvana, ali njen par nije mogao da se upiše (${sides.partnerErr}). Otvorite drugu stavku i ponovo je uparite.`
+            // Both halves are said: the release was still attempted.
+            if (sides.releaseErr) {
+              pairNote += ` Ni prethodni par nije mogao da se odvoji (${sides.releaseErr}).`
+            } else if (sides.released) {
+              pairNote += ' Prethodni par je odvojen i sada je neuparen.'
+            }
+          } else if (sides.releaseErr) {
+            pairNote = `Stavka je sačuvana, ali prethodni par nije mogao da se odvoji (${sides.releaseErr}). Otvorite tu stavku i ponovo je sačuvajte — biće sačuvana kao neuparena.`
+          }
+          setPtSavedStatus(pairPlanFor(savedId).own.status)
+          if (droppedSavedPair) {
+            scheduleWrote.push('Stavka sa kojom je bila uparena više ne postoji, pa je sačuvana kao neuparena.')
+          }
         }
 
       } else if (txType === 'credit_payment') {
@@ -2091,7 +2288,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                 throw new Error(`${why} Nije sve moglo da se vrati: ${back.message}.`
                   + (staleErr ? ` ${releasedButStale(staleErr)}` : ''))
               }
-              throw new Error(`${why} Fakture koje je zatvaralo ponovo su vezane za njega — ništa nije promenjeno.`)
+              throw new Error(`${why} Fakture koje je ova transakcija zatvarala ponovo su vezane za nju — ništa nije promenjeno.`)
             }
             throw new Error(why)
           }
@@ -2318,6 +2515,11 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       // them (Mintflow 3cba289, 9220c79, 02794ee).
       if (paidNothing) {
         setPostError(paidNothing)
+      } else if (pairNote) {
+        // Saved, so the button goes off as below; the sentence already says
+        // the entry was saved, and what is left to do about its pair.
+        setPostError([pairNote, ...scheduleWrote].join(' '))
+        setHeldOpen(true)
       } else if (creditNotes.length > 0) {
         // AND THE BUTTON GOES OFF. Every other path that leaves this dialog
         // open is reporting a failure; this one is reporting success, so the
@@ -2385,6 +2587,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         <div style={{ fontSize: '13px', color: DIALOG.dim }}>{
           movedTo === 'passthrough' ? 'Premešteno u prolazne stavke. Originalna transakcija je uklonjena.'
             : movedTo === 'transactions' ? 'Premešteno iz prolaznih stavki. Originalna stavka je uklonjena.'
+              // The pass-through dialog's own line: a pass-through touches no P&L.
+              : txType === 'passthrough' ? (ptSavedStatus === 'balanced' ? 'Uparena i usklađena ✓'
+                : ptSavedStatus === 'paired' ? 'Uparena — iznosi se razlikuju, proverite stanje.'
+                  : 'Neuparena — čeka odgovarajuću stavku.')
               : txType === 'invoice_payment' ? (linkSummary || `Ažurirano faktura: ${linkedInvoices.length}.`)
                 : 'Proknjiženo u P&L i novčani tok.'
         }</div>
@@ -2805,9 +3011,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                       <label style={s.lbl}>Smer <span style={s.req}>*</span></label>
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <div style={{ ...s.typeChip, flex: 1, ...(ptDirection === 'in' ? { border: '2px solid ' + DIALOG.accent, background: DIALOG.accentFill, color: DIALOG.accent, fontWeight: '500' } : {}) }}
-                          onClick={() => setPtDirection('in')}>📥 UPLATA</div>
+                          onClick={() => chooseDirection('in')}>📥 UPLATA</div>
                         <div style={{ ...s.typeChip, flex: 1, ...(ptDirection === 'out' ? { border: '2px solid ' + DIALOG.red, background: DIALOG.redFill, color: DIALOG.red, fontWeight: '500' } : {}) }}
-                          onClick={() => setPtDirection('out')}>📤 ISPLATA</div>
+                          onClick={() => chooseDirection('out')}>📤 ISPLATA</div>
                       </div>
                     </div>
                     <div style={s.field}>
@@ -2819,6 +3025,54 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     <label style={s.lbl}>Napomena</label>
                     <textarea style={{ ...s.textarea, marginTop: '4px' }} value={note} onChange={e => setNote(e.target.value)} placeholder="Opis prolazne stavke…" />
                   </div>
+
+                  {/* ── Pair with an entry of the other direction ──────────
+                    * Not offered on a row being moved in from transactions:
+                    * that one is saved unpaired and paired once it is here. */}
+                  {pairingOffered && (
+                    <div style={{ marginTop: '16px' }}>
+                      <div style={s.sectionTitle}>Upari sa postojećom stavkom</div>
+                      <div style={{ fontSize: '12px', color: DIALOG.dim, marginBottom: '12px' }}>
+                        {`Po želji povežite sa postojećom neuparenom stavkom (${otherSide}). Može i kasnije.`}
+                      </div>
+                      {pairListError && (
+                        <div style={{ ...s.errorMsg, marginBottom: '8px' }}>{`Neuparene stavke nisu mogle da se učitaju: ${pairListError}`}</div>
+                      )}
+                      {pairChoices.length === 0 ? (
+                        <div style={{ fontSize: '12px', color: DIALOG.dim, padding: '8px 0' }}>
+                          {`Za ovu firmu nema neuparenih stavki (${otherSide}).`}
+                        </div>
+                      ) : (
+                        <div style={s.invoiceList}>
+                          <div style={{ ...s.invoiceRow, cursor: 'pointer', ...(!chosenPair && !keepingUnreadPair ? s.invoiceRowLinked : {}) }} onClick={() => setPairId('')}>
+                            <div style={{ fontSize: '13px', fontWeight: '500', color: DIALOG.dim }}>Bez para — ostaje neuparena</div>
+                          </div>
+                          {pairChoices.map(p => (
+                            <div key={p.id} style={{ ...s.invoiceRow, cursor: 'pointer', ...(chosenPair?.id === p.id ? s.invoiceRowLinked : {}) }} onClick={() => setPairId(p.id)}>
+                              <div style={{ flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <span style={{ fontSize: '13px', fontWeight: '500', color: DIALOG.text }}>{p.partners?.name || '—'}</span>
+                                  <span style={s.invNumBadge}>{p.direction === 'in' ? 'UPLATA' : 'ISPLATA'}</span>
+                                </div>
+                                <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '2px' }}>
+                                  {`${p.transaction_date} · Period: ${p.period_month || '—'}${p.banks?.name ? ` · ${p.banks.name}` : ''}`}
+                                </div>
+                              </div>
+                              <div style={{ textAlign: 'right' as const }}>
+                                <div style={{ fontSize: '13px', fontWeight: '500', color: DIALOG.text }}>{fmtMoney(p.amount || 0, p.currency)}</div>
+                                <div style={{ fontSize: '11px', color: DIALOG.dim }}>{fmtMoney(p.amount_rsd || 0, 'RSD')}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {chosenPair && (
+                        pairPreview === 'balanced'
+                          ? <div style={{ ...s.infoBox, marginTop: '10px' }}>Iznosi se slažu — par će biti usklađen.</div>
+                          : <div style={{ ...s.releaseNotice, marginTop: '10px' }}>{`Razlika od ${fmtMoney(pairDiff, 'RSD')} — par će biti uparen, ali neusklađen.`}</div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3407,6 +3661,14 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   ['Tip', txType === 'invoice_payment' ? 'Plaćanje fakture' : txType === 'credit_payment' ? 'Otplata kredita' : txType === 'passthrough' ? 'Prolazna stavka' : advance ? `${ADVANCE_LABEL} (bez uticaja na bilans uspeha)` : bookAsRefund ? `Direktna (trošak) · ${REFUND_TAG}` : `Direktna (${directSubtype === 'revenue' ? 'prihod' : 'trošak'})`],
                   ...(advance ? [['Projekat', projectLabelById(projects, projectId)]] : []),
                 ]},
+                // The pair this save writes: the one on screen. A row moved in
+                // from transactions has none.
+                ...(txType === 'passthrough' ? [{ title: 'Uparivanje i status', rows: [
+                  ['Par', chosenPair ? `${chosenPair.partners?.name || '—'} · ${chosenPair.transaction_date}`
+                    : keepingUnreadPair ? 'Zadržava sačuvani par' : 'Nema — biće neuparena'],
+                  ['Očekivani status', keepingUnreadPair ? 'Proverava se ponovo pri čuvanju'
+                    : pairPreview === 'balanced' ? 'Usklađeno' : pairPreview === 'paired' ? 'Upareno (iznosi se razlikuju)' : 'Neupareno'],
+                ]}] : []),
                 ...(txType === 'invoice_payment' && linkedInvoices.length > 0 ? [{ title: 'Povezane fakture', rows: linkedInvoices.map(l => [`${l.partner_name} (${l.invoice_number})`, `raspoređeno ${formatMoney(l.allocated_own || 0, allocationCurrency(l))}`]) }] : []),
                 ...(txType === 'direct' && directSubtype === 'expense' ? [{ title: 'P&L i vrsta troška', rows: [
                   ['P&L kategorija', plCatName || '—'],

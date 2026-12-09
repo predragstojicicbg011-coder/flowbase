@@ -26,6 +26,10 @@ jest.mock('../supabase', () => {
     /** `{ table: {message} }` — every update / delete on that table is refused, and not recorded. */
     failUpdate: {} as Record<string, { message: string } | undefined>,
     failDelete: {} as Record<string, { message: string } | undefined>,
+    /** One update refused by what it narrows on, when a whole table is too wide. */
+    failUpdateIf: null as any,
+    /** Called before every update settles: another tab writing in between. */
+    beforeUpdate: null as any,
     /** A table whose every read is refused. */
     failSelect: null as string | null,
     /** Every rpc the dialog called, and `{ fn: error }` for one that fails. */
@@ -38,8 +42,22 @@ jest.mock('../supabase', () => {
     const st: any = {
       op: 'select', payload: null, filters: [] as [string, any][],
       single: false, head: false, cols: '', order: [] as [string, boolean][], range: null,
+      ors: [] as string[],
     }
-    const matches = (r: any) => st.filters.every((f: [string, any]) => r[f[0]] === f[1])
+    /**
+     * `.or('a.is.null,a.eq.x')` narrows too: a write guarded by it has to be
+     * able to match nothing here, as it can in PostgREST. Only `is` and `eq`.
+     */
+    const orHolds = (r: any, expr: string) => expr.split(',').some(clause => {
+      const [col, op, ...rest] = clause.split('.')
+      const v = rest.join('.')
+      if (op === 'is') return v === 'null' ? r[col] === null || r[col] === undefined : String(r[col]) === v
+      if (op === 'eq') return r[col] !== null && r[col] !== undefined && String(r[col]) === v
+      return true
+    })
+    const matches = (r: any) =>
+      st.filters.every((f: [string, any]) => r[f[0]] === f[1])
+      && st.ors.every((expr: string) => orHolds(r, expr))
 
     const sorted = (rows: any[]) => {
       if (st.order.length === 0) return rows
@@ -90,7 +108,10 @@ jest.mock('../supabase', () => {
         return { data: null, error: null }
       }
       if (st.op === 'update') {
+        if (db.beforeUpdate) db.beforeUpdate(table, st.filters)
         if (db.failUpdate[table]) return { data: null, error: db.failUpdate[table] }
+        const refused = db.failUpdateIf && db.failUpdateIf(table, st.filters)
+        if (refused) return { data: null, error: refused }
         db.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
         const hit = (db.rows[table] || []).filter(matches)
         db.rows[table] = (db.rows[table] || []).map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
@@ -135,7 +156,8 @@ jest.mock('../supabase', () => {
       st.order.push([col, opts?.ascending !== false])
       return c
     }
-    ;['neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'not', 'or', 'filter', 'limit', 'ilike']
+    c.or = (expr: string) => { st.ors.push(expr); return c }
+    ;['neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is', 'not', 'filter', 'limit', 'ilike']
       .forEach(m => { c[m] = () => c })
     c.then = (ok: any, err: any) => {
       const out: any = settle()
@@ -238,6 +260,8 @@ beforeEach(() => {
   d.failInsert = {}
   d.failUpdate = {}
   d.failDelete = {}
+  d.failUpdateIf = null
+  d.beforeUpdate = null
   d.failSelect = null
   d.rpcs = []
   d.failRpc = {}
@@ -366,7 +390,7 @@ describe('a type change on a saved row', () => {
     await save()
 
     expect(warning()).toContain(
-      'Period 2026-11 je zaključan za ovu firmu. Fakture koje je zatvaralo ponovo su vezane za njega — ništa nije promenjeno.')
+      'Period 2026-11 je zaključan za ovu firmu. Fakture koje je ova transakcija zatvarala ponovo su vezane za nju — ništa nije promenjeno.')
     // released first, then written back
     expect(wrote('invoice_transaction_links', 'delete')).toHaveLength(1)
     expect(db().rows.invoice_transaction_links).toEqual([
@@ -592,5 +616,328 @@ describe('a saved row converted into a credit payment', () => {
     expect(db().rows.transactions.find((r: any) => r.id === 'tx-d')).toMatchObject({ type: 'credit_payment', pl_impact: false })
     // Pressed again it would post a second set of legs beside these.
     expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+// ── Pairing a pass-through in the entry dialog (Mintflow fb441f5, f0eb68f) ──
+
+/** A pass-through ISPLATA in dinars, so its book amount is its amount. */
+const ptRow = (over: Record<string, unknown> = {}) => savedEntry({ note: null, ...over })
+
+/** The other side: an UPLATA of the same company, on a date of its own. */
+const ptIn = (over: Record<string, unknown> = {}) => ptRow({
+  id: 'pt-2', direction: 'in', transaction_date: '2026-11-10', ...over,
+})
+
+/** Open a pass-through entry and land on the classification step. */
+const openPassthrough = async (row: Record<string, unknown>) => {
+  await openSaved(row, 'passthrough')
+  await screen.findByText('Upari sa postojećom stavkom')
+}
+
+const ptById = (id: string) => db().rows.passthrough.find((p: any) => p.id === id)
+
+describe('pairing a pass-through', () => {
+  it('offers an unpaired entry of the other direction and marks a balanced pair', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    expect(screen.getByText('Iznosi se slažu — par će biti usklađen.')).toBeTruthy()
+    await save()
+
+    expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: 'pt-2', status: 'balanced' })
+    expect(wrote('passthrough', 'update')[1]).toMatchObject({ payload: { pair_id: 'pt-1', status: 'balanced' } })
+  })
+
+  it('does not offer the entry itself, nor one of its own direction', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptRow({ id: 'pt-3', transaction_date: '2026-11-05' })]
+    await openPassthrough(pt1)
+    await screen.findByText('Za ovu firmu nema neuparenih stavki (UPLATA).')
+
+    expect(screen.queryByText(/2026-11-05/)).toBeNull()
+    expect(screen.queryByText(/2026-11-12 ·/)).toBeNull()
+  })
+
+  it('a difference is said before the save, and the pair is paired but not balanced', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn({ amount: 900, amount_rsd: 900 })]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    expect(screen.getByText(/^Razlika od 100,00 RSD — par će biti uparen, ali neusklađen\.$/)).toBeTruthy()
+    await save()
+
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: 'pt-2', status: 'paired' })
+    expect(wrote('passthrough', 'update')[1].payload).toEqual({ pair_id: 'pt-1', status: 'paired' })
+  })
+
+  it('a plain edit of a paired entry keeps its pair', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' })]
+    await openPassthrough(pt1)
+    fireEvent.change(screen.getByPlaceholderText('Opis prolazne stavke…'), { target: { value: 'Ispravljeno' } })
+    goTo('Pregled')
+    await screen.findByText('— · 2026-11-10')
+    await save()
+
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: 'pt-2', status: 'balanced', note: 'Ispravljeno' })
+    expect(wrote('passthrough', 'update')[0].payload.status).not.toBe('unpaired')
+    expect(ptById('pt-2')).toMatchObject({ pair_id: 'pt-1', status: 'balanced' })
+  })
+
+  it('a pair whose partner no longer exists is dropped, not kept dangling', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1]
+    await openPassthrough(pt1)
+    goTo('Pregled')
+    await screen.findByText('Nema — biće neuparena')
+    await save()
+
+    expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+    expect(screen.getByText('Stavka sa kojom je bila uparena više ne postoji, pa je sačuvana kao neuparena.')).toBeTruthy()
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: null, status: 'unpaired' })
+  })
+
+  it('a partner since paired with another entry is not taken back, and is not released', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-3', status: 'paired' })]
+    await openPassthrough(pt1)
+    await save()
+
+    expect(screen.getByText('Stavka sa kojom je bila uparena više ne postoji, pa je sačuvana kao neuparena.')).toBeTruthy()
+    expect(ptById('pt-1')).toMatchObject({ pair_id: null, status: 'unpaired' })
+    expect(ptById('pt-2')).toMatchObject({ pair_id: 'pt-3', status: 'paired' })
+  })
+
+  it('changing the direction clears the pair, and the old partner is released', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' })]
+    await openPassthrough(pt1)
+    await screen.findByText(/2026-11-10/)
+    fireEvent.click(screen.getByText('📥 UPLATA'))
+    goTo('Pregled')
+    expect(screen.getByText('Nema — biće neuparena')).toBeTruthy()
+    await save()
+
+    expect(ptById('pt-1')).toMatchObject({ direction: 'in', pair_id: null, status: 'unpaired' })
+    expect(ptById('pt-2')).toMatchObject({ pair_id: null, status: 'unpaired' })
+  })
+
+  it('choosing another entry releases the old partner', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [
+      pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' }),
+      ptIn({ id: 'pt-3', transaction_date: '2026-11-08' }),
+    ]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-08/))
+    await save()
+
+    expect(ptById('pt-1')).toMatchObject({ pair_id: 'pt-3', status: 'balanced' })
+    expect(ptById('pt-3')).toMatchObject({ pair_id: 'pt-1', status: 'balanced' })
+    expect(ptById('pt-2')).toMatchObject({ pair_id: null, status: 'unpaired' })
+  })
+
+  it('a pair write that fails after the entry was saved says the entry was saved', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    db().failUpdateIf = (table: string, filters: [string, any][]) =>
+      (table === 'passthrough' && filters.some(f => f[0] === 'id' && f[1] === 'pt-2')
+        ? { message: 'Period 2026-11 je zaključan za ovu firmu.' } : undefined)
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali njen par nije mogao da se upiše (Period 2026-11 je zaključan za ovu firmu.). Otvorite drugu stavku i ponovo je uparite.')
+    expect(warning()).not.toContain('Transakcija nije proknjižena')
+    expect(ptById('pt-1')).toMatchObject({ pair_id: 'pt-2', status: 'balanced' })
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a row moved into pass-through is written unpaired, with no pair', async () => {
+    const row = savedRow({ id: 'tx-d', type: 'direct', pl_impact: true })
+    db().rows.transactions = [row]
+    db().rows.passthrough = [ptIn()]
+    await openSaved(row)
+    chooseType('Prolazna stavka')
+    expect(screen.queryByText('Upari sa postojećom stavkom')).toBeNull()
+    await save()
+
+    expect(wrote('passthrough')[0].rows[0]).toMatchObject({ pair_id: null, status: 'unpaired' })
+    expect(wrote('passthrough', 'update')).toHaveLength(0)
+  })
+
+  it('a newly chosen entry that is gone by the save is refused, and nothing is written', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    // Paired with another entry in another tab while this list was open.
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-7', status: 'paired' })]
+    await save()
+
+    expect(warning()).toContain('Stavka izabrana za par više ne postoji ili je u međuvremenu uparena sa drugom stavkom. Ništa nije sačuvano')
+    expect(db().writes).toHaveLength(0)
+  })
+
+  it('a new pass-through is inserted with its pair, and the partner points at the new id', async () => {
+    db().rows.passthrough = [ptIn()]
+    const underLabel = (label: string) => {
+      const lbl = screen.getAllByText((_t, el) =>
+        el?.tagName === 'LABEL' && (el.textContent || '').startsWith(label))[0]
+      return lbl.parentElement!.querySelector('select') as HTMLSelectElement
+    }
+    render(<TransactionDialog onClose={jest.fn()} />)
+    await screen.findByText('Nova transakcija')
+    await waitFor(() => expect(underLabel('Banka / račun').querySelectorAll('option').length).toBe(2))
+    fireEvent.change(underLabel('Banka / račun'), { target: { value: 'b1' } })
+    fireEvent.change(underLabel('Valuta'), { target: { value: 'RSD' } })
+    goTo('Iznos i valuta')
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '1000' } })
+    fireEvent.click(screen.getByText('Preuzmi'))
+    await screen.findByText('Izvor: test')
+    goTo('Tip i klasifikacija')
+    chooseType('Prolazna stavka')
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+
+    const made = wrote('passthrough')[0].rows[0]
+    expect(made).toMatchObject({ direction: 'out', pair_id: 'pt-2', status: 'balanced' })
+    expect(ptById('pt-2')).toMatchObject({ pair_id: made.id, status: 'balanced' })
+  })
+
+  // ── What the pass-through dialog said, and the guards around the pair ──
+
+  it('says it can be paired later, and a save ends on the pair, not on the P&L', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    await openPassthrough(pt1)
+    expect(screen.getByText('Po želji povežite sa postojećom neuparenom stavkom (UPLATA). Može i kasnije.')).toBeTruthy()
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+
+    expect(screen.getByText('Uparena i usklađena ✓')).toBeTruthy()
+    expect(screen.queryByText('Proknjiženo u P&L i novčani tok.')).toBeNull()
+  })
+
+  it('an unpaired save says it waits for its match, and a difference says to check it', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn({ amount: 900, amount_rsd: 900 })]
+    await openPassthrough(pt1)
+    await screen.findByText(/2026-11-10/)
+    await save()
+    expect(screen.getByText('Neuparena — čeka odgovarajuću stavku.')).toBeTruthy()
+    cleanup()
+
+    db().writes.length = 0
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+    expect(screen.getByText('Uparena — iznosi se razlikuju, proverite stanje.')).toBeTruthy()
+  })
+
+  it('a partner paired elsewhere between the read and the write is not overwritten', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    // Another tab pairs pt-2 while this save is writing its own row.
+    db().beforeUpdate = (table: string, filters: [string, any][]) => {
+      if (table !== 'passthrough' || !filters.some(f => f[0] === 'id' && f[1] === 'pt-1')) return
+      db().rows.passthrough = db().rows.passthrough.map((p: any) =>
+        (p.id === 'pt-2' ? { ...p, pair_id: 'pt-7', status: 'paired' } : p))
+    }
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali njen par nije mogao da se upiše (stavka pt-2 više ne postoji ili je uparena sa drugom stavkom). Otvorite drugu stavku i ponovo je uparite.')
+    expect(ptById('pt-2')).toMatchObject({ pair_id: 'pt-7', status: 'paired' })
+  })
+
+  it('a failed partner write still releases the old partner, and says both', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [
+      pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' }),
+      ptIn({ id: 'pt-3', transaction_date: '2026-11-08' }),
+    ]
+    db().failUpdateIf = (table: string, filters: [string, any][]) =>
+      (table === 'passthrough' && filters.some(f => f[0] === 'id' && f[1] === 'pt-3')
+        ? { message: 'Odbijeno za test.' } : undefined)
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-08/))
+    await save()
+
+    expect(warning()).toContain('njen par nije mogao da se upiše (Odbijeno za test.)')
+    expect(warning()).toContain('Prethodni par je odvojen i sada je neuparen.')
+    expect(ptById('pt-2')).toMatchObject({ pair_id: null, status: 'unpaired' })
+  })
+
+  it('a refused release after a good pair write says which entry is left', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [
+      pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' }),
+      ptIn({ id: 'pt-3', transaction_date: '2026-11-08' }),
+    ]
+    db().failUpdateIf = (table: string, filters: [string, any][]) =>
+      (table === 'passthrough' && filters.some(f => f[0] === 'id' && f[1] === 'pt-2')
+        ? { message: 'Odbijeno za test.' } : undefined)
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-08/))
+    await save()
+
+    expect(warning()).toContain('Stavka je sačuvana, ali prethodni par nije mogao da se odvoji (Odbijeno za test.).')
+    expect(ptById('pt-3')).toMatchObject({ pair_id: 'pt-1', status: 'balanced' })
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a newly chosen entry moved to another company by the save is refused, and nothing is written', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    db().rows.passthrough = [pt1, ptIn({ company_id: 'co-2' })]
+    await save()
+
+    expect(warning()).toContain('Stavka izabrana za par više nije neuparena stavka ove firme (UPLATA). Ništa nije sačuvano')
+    expect(db().writes).toHaveLength(0)
+  })
+
+  it('a newly chosen entry turned to the same direction by the save is refused, and nothing is written', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1, ptIn()]
+    await openPassthrough(pt1)
+    fireEvent.click(await screen.findByText(/2026-11-10/))
+    db().rows.passthrough = [pt1, ptIn({ direction: 'out' })]
+    await save()
+
+    expect(warning()).toContain('više nije neuparena stavka ove firme')
+    expect(db().writes).toHaveLength(0)
+  })
+
+  it('a saved partner of another company is dropped like a gone one', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-1', status: 'balanced', company_id: 'co-2' })]
+    await openPassthrough(pt1)
+    goTo('Pregled')
+    await screen.findByText('Nema — biće neuparena')
+    await save()
+
+    expect(screen.getByText('Stavka sa kojom je bila uparena više ne postoji, pa je sačuvana kao neuparena.')).toBeTruthy()
+    expect(ptById('pt-1')).toMatchObject({ pair_id: null, status: 'unpaired' })
+  })
+
+  it('a saved pair that could not be read is shown as kept, and is kept', async () => {
+    const pt1 = ptRow({ pair_id: 'pt-2', status: 'balanced' })
+    db().rows.passthrough = [pt1, ptIn({ pair_id: 'pt-1', status: 'balanced' })]
+    db().failSelect = 'passthrough'
+    await openPassthrough(pt1)
+    goTo('Pregled')
+    expect(await screen.findByText('Zadržava sačuvani par')).toBeTruthy()
+    expect(screen.queryByText('Nema — biće neuparena')).toBeNull()
+
+    db().failSelect = null
+    await save()
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ pair_id: 'pt-2', status: 'balanced' })
   })
 })

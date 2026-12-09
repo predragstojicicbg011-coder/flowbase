@@ -371,7 +371,7 @@ describe('convertToCreditPayment, an undo that does not finish', () => {
     expect(res).toMatchObject({ ok: false, releasedInvoiceIds: ['inv-1'], bankLineStands: true, bankLineId: 'tx-1' })
     expect(messageOf(res)).toContain('transakcija tx-1 ostaje stavka izvoda ove otplate kredita')
     expect(messageOf(res)).toContain('stranici Krediti')
-    expect(messageOf(res)).toContain('Fakture koje je plaćalo ostaju odvojene (inv-1).')
+    expect(messageOf(res)).toContain('Fakture koje je ova stavka plaćala ostaju odvojene (inv-1).')
     expect(messageOf(res)).not.toContain('Ništa nije promenjeno')
     // never two P&L rows for one payment: the row stays off the P&L beside its legs
     expect(db.rows.transactions.find(r => r.id === 'tx-1')).toMatchObject({ type: 'credit_payment', pl_impact: false })
