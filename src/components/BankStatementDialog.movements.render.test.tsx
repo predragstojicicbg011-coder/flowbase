@@ -57,7 +57,10 @@ jest.mock('../supabase', () => {
       if (st.op === 'update') {
         db.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
         db.rows[table] = (db.rows[table] || []).map((r: any) => (matches(r) ? { ...r, ...st.payload } : r))
-        return { data: null, error: null }
+        // The rows it matched, as they now are: a write that matched none is
+        // an error to `creditPosting`, so a mock answering `null` would read
+        // every instalment update as refused.
+        return { data: db.rows[table].filter(matches), error: null }
       }
       if (st.op === 'delete') {
         db.writes.push({ table, op: 'delete', filters: st.filters })
@@ -853,8 +856,8 @@ describe('what the schedule did, said out loud', () => {
     expect(creditLegs()).toHaveLength(0)
     expect(heldText()).toContain(
       'Stavka 1, Linija Primer: kretanje JE upisano, ali red glavnice od 4.000.000,00 RSD NIJE upisan '
-      + '(veza je prekinuta). Ne upisujte povraćaj ponovo — ponovno knjiženje izvoda ne bi upisalo ni red glavnice. '
-      + 'Unesite red glavnice ručno u Glavnoj knjizi, inače P&L nema tu otplatu.')
+      + '(veza je prekinuta). Ne upisujte povraćaj ponovo. '
+      + 'Unesite red glavnice ručno u Glavnoj knjizi, inače P&L neće prikazati ovu otplatu.')
     expect(db().rpcs.filter((r: any) => r.fn === 'delete_statement_cascade')).toHaveLength(0)
   })
 

@@ -42,7 +42,10 @@ jest.mock('../supabase', () => {
         // Applied, so a later read sees it: closing a credit asks what is
         // still outstanding after the instalment was marked paid.
         mockState.tables[table] = all.map(r => (matches(r) ? { ...r, ...st.payload } : r))
-        return { data: null, error: null }
+        // The rows it matched, as they now are: a write that matched none is
+        // an error to `creditPosting`, so a mock answering `null` would read
+        // every instalment update as refused.
+        return { data: mockState.tables[table].filter(matches), error: null }
       }
       if (st.op === 'delete') {
         mockState.writes.push({ table, op: 'delete', payload: null, filters: st.filters })

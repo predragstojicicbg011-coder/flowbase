@@ -22,19 +22,49 @@ import path from 'path'
  * make. The count is the point: a NEW call site has to declare itself here
  * rather than slip in unexamined.
  *
- * THE BANK STATEMENT AND THE TRANSACTION DIALOG MAKE THREE, AND THE THIRD IS
- * DELIBERATE. Two are the principal and interest legs of an instalment. The
- * third is the principal leg of a REPAYMENT ON A REVOLVING LINE, which pays no
- * instalment at all — a facility has no scheduled principal row — so it passes
- * `null` where the others pass an instalment number and the note prints no
- * `#`. The bulk import makes the same three since the revolving port
- * reached it: the repayment is booked there as the statement books it.
+ * THE TRANSACTION DIALOG MAKES THREE, AND THE THIRD IS DELIBERATE. Two are
+ * the principal and interest legs of an instalment. The third is the principal
+ * leg of a REPAYMENT ON A REVOLVING LINE, which pays no instalment at all — a
+ * facility has no scheduled principal row — so it passes `null` where the
+ * others pass an instalment number and the note prints no `#`. The bulk import
+ * makes the same three since the revolving port reached it: the repayment is
+ * booked there as the statement books it.
+ *
+ * THE BANK STATEMENT'S THREE ARE MADE BY `creditPosting` SINCE 2026-12-09
+ * (Mintflow 3640dfa), so a row converted into a credit payment is posted by
+ * the same code. The statement itself writes none any more — see the test
+ * below the lists.
  */
 const SETTLERS: [string, number][] = [
   ['src/components/TransactionDialog.tsx', 3],
-  ['src/components/BankStatementDialog.tsx', 3],
   ['src/components/BulkImport.tsx', 3],
+  ['src/services/creditPosting.ts', 3],
 ]
+
+/**
+ * The dialogs that ask the shared rule for the credit's currency. A list of
+ * its own since the statement's legs moved into `creditPosting`: the
+ * statement still checks the currency and reads what the line can pay in its
+ * pre-flight, and hands the bank line's book columns over; the service is
+ * handed them and asks nothing.
+ */
+const RATE_ASKERS: string[] = [
+  'src/components/TransactionDialog.tsx',
+  'src/components/BankStatementDialog.tsx',
+  'src/components/BulkImport.tsx',
+]
+
+/**
+ * Every file that touches a credit's currency: the ones that ask the rule and
+ * the ones that write the legs, once each. The bank statement converts a
+ * repayment into the line's money in its pre-flight even though its legs are
+ * written elsewhere, so the guards on a currency decided in advance still
+ * read it.
+ */
+const CURRENCY_TOUCHERS: string[] = Array.from(new Set([...RATE_ASKERS, ...SETTLERS.map(([file]) => file)]))
+
+/** The rule's module, as a dialog imports it and as a service beside it does. */
+const RULE_IMPORT = /from '(\.\.\/services\/|\.\/)creditPayment'/
 
 const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
 
@@ -61,28 +91,30 @@ function insertPayloads(src: string): string[] {
   return out
 }
 
-/** A row classified as a credit instalment's principal or interest. */
-const isLeg = (payload: string) => /\.\.\.creditHeads!\.(principal|interest)\b/.test(payload)
+/**
+ * A row classified as a credit instalment's principal or interest. The
+ * dialogs spread `creditHeads!`; `creditPosting` is handed the headings and
+ * spreads `creditHeads` without the assertion.
+ */
+const isLeg = (payload: string) => /\.\.\.creditHeads!?\.(principal|interest)\b/.test(payload)
 
-describe.each(SETTLERS)('%s', (file, noteCalls) => {
+describe.each(RATE_ASKERS)('%s', (file) => {
   const src = read(file)
 
-  it('books the legs through the shared rule', () => {
-    expect(src).toContain("from '../services/creditPayment'")
-    expect(src).toContain('creditLegBooker(')
+  it('asks the shared rule which currency the credit is in', () => {
+    expect(src).toMatch(RULE_IMPORT)
+    expect(src).toContain('checkCreditCurrency(')
   })
+})
+
+describe.each(CURRENCY_TOUCHERS)('%s', (file) => {
+  const src = read(file)
 
   it('writes no credit-payment leg in a currency it decided in advance', () => {
     const literal = src.split('\n')
       .map((line, i) => ({ line, i: i + 1 }))
       .filter(({ line }) => /currency:\s*'EUR'/.test(line))
     expect(literal.map(l => `${file}:${l.i} ${l.line.trim()}`)).toEqual([])
-  })
-
-  it('writes the credit currency into the note on each leg', () => {
-    const calls = src.match(/creditNote\([^)]*\)/g) || []
-    expect(calls.length).toBe(noteCalls)
-    for (const c of calls) expect(c).toMatch(/,\s*legs\.currency\)$/)
   })
 
   it('insert payloads are read, not guessed at', () => {
@@ -93,6 +125,21 @@ describe.each(SETTLERS)('%s', (file, noteCalls) => {
       expect(p.endsWith('}')).toBe(true)
       expect(p.length).toBeLessThan(4000)
     }
+  })
+})
+
+describe.each(SETTLERS)('%s', (file, noteCalls) => {
+  const src = read(file)
+
+  it('books the legs through the shared rule', () => {
+    expect(src).toMatch(RULE_IMPORT)
+    expect(src).toContain('creditLegBooker(')
+  })
+
+  it('writes the credit currency into the note on each leg', () => {
+    const calls = src.match(/creditNote\([^)]*\)/g) || []
+    expect(calls.length).toBe(noteCalls)
+    for (const c of calls) expect(c).toMatch(/,\s*legs\.currency\)$/)
   })
 
   it('writes every credit-payment LEG with pl_impact true, and nothing else', () => {
@@ -111,6 +158,20 @@ describe.each(SETTLERS)('%s', (file, noteCalls) => {
       /type:\s*'credit_payment'/.test(p) && /\bpl_impact:\s*true\b/.test(p))
     expect(claimingTrue.length).toBe(legs.length)
     for (const p of claimingTrue) expect(isLeg(p)).toBe(true)
+  })
+})
+
+describe('the bank statement', () => {
+  it('posts its credit legs through creditPosting and writes none itself', () => {
+    const src = read('src/components/BankStatementDialog.tsx')
+    expect(src).toContain("from '../services/creditPosting'")
+    expect(src).toContain('postCreditPayment(')
+    const payloads = insertPayloads(src)
+    expect(payloads.filter(isLeg)).toEqual([])
+    // Nor anything else written as a credit payment that claims the P&L.
+    expect(payloads.filter(p =>
+      /type:\s*'credit_payment'/.test(p) && /\bpl_impact:\s*true\b/.test(p))).toEqual([])
+    expect((src.match(/creditNote\(/g) || []).length).toBe(0)
   })
 })
 
