@@ -808,7 +808,29 @@ describe('pairing a pass-through', () => {
     expect(ptById('pt-2')).toMatchObject({ pair_id: made.id, status: 'balanced' })
   })
 
-  // ── What the pass-through dialog said, and the guards around the pair ──
+  // ── What the old pass-through dialog said, and the guards around the pair ──
+
+  it('the review says a pass-through touches no P&L, not that it closes invoices', async () => {
+    const pt1 = ptRow()
+    db().rows.passthrough = [pt1]
+    await openPassthrough(pt1)
+    goTo('Pregled')
+
+    expect(await screen.findByText('Nema — samo novčani tok')).toBeTruthy()
+    expect(screen.getByText('Bez uticaja na P&L. Samo novčani tok.')).toBeTruthy()
+    expect(screen.queryByText(/zatvara 0 faktura/)).toBeNull()
+  })
+
+  it('an edited statement number is saved on the pass-through', async () => {
+    const pt1 = ptRow({ statement_number: '7' })
+    db().rows.passthrough = [pt1]
+    await openPassthrough(pt1)
+    goTo('Osnovni podaci')
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-001'), { target: { value: '8' } })
+    await save()
+
+    expect(wrote('passthrough', 'update')[0].payload).toMatchObject({ statement_number: '8' })
+  })
 
   it('says it can be paired later, and a save ends on the pair, not on the P&L', async () => {
     const pt1 = ptRow()

@@ -22,7 +22,6 @@ jest.mock('../contexts/DataRefreshContext', () => ({ useDataRefresh: () => ({ in
 
 jest.mock('../components/TransactionDialog', () => ({ __esModule: true, default: () => null }))
 jest.mock('../components/InvoiceDialog', () => ({ __esModule: true, default: () => null }))
-jest.mock('../components/PassthroughDialog', () => ({ __esModule: true, default: () => null }))
 jest.mock('../components/BulkImport', () => ({ __esModule: true, default: () => null }))
 jest.mock('../components/SefInboxDialog', () => ({ __esModule: true, default: () => null }))
 jest.mock('../components/BankStatementDialog', () => ({ __esModule: true, default: () => null }))

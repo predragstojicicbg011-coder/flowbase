@@ -1773,6 +1773,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         const ptPayload = {
           company_id: companyId || null, bank_id: bankId || null,
           partner_id: finalPartnerId || null, transaction_date: txDate,
+          // Written as the old pass-through dialog wrote it, so the field on the
+          // first step is not shown and then silently dropped.
+          statement_number: statement || null,
           direction: ptDirection, period_month: ptPeriodMonth || null,
           currency, amount: parseFloat(amount),
           exchange_rate: booked.exchange_rate, eur_rate: booked.eur_rate,
@@ -3640,7 +3643,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   <span>✅</span>
                   <div>
                     <div style={{ fontWeight: '500', marginBottom: '2px' }}>Sva polja su ispravna — spremno za knjiženje</div>
-                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{advance ? 'Avans: novac primljen, obaveza prema investitoru — bez uticaja na bilans uspeha.' : txType === 'direct' ? 'Ova transakcija direktno utiče na P&L.' : txType === 'credit_payment' ? (paysPrincipal ? 'Upisuje jedno kretanje (povraćaj glavnice) na liniji i jednu P&L stavku glavnice.' : `Pravi P&L stavki: ${selectedInstallmentIds.length * 2} (glavnica i kamata po rati).`) : `Ova transakcija zatvara ${countOf(linkedInvoices.length, 'fakturu', 'fakture', 'faktura')}. Bez uticaja na P&L.`}</div>
+                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{advance ? 'Avans: novac primljen, obaveza prema investitoru — bez uticaja na bilans uspeha.' : txType === 'direct' ? 'Ova transakcija direktno utiče na P&L.' : txType === 'passthrough' ? 'Bez uticaja na P&L. Samo novčani tok.' : txType === 'credit_payment' ? (paysPrincipal ? 'Upisuje jedno kretanje (povraćaj glavnice) na liniji i jednu P&L stavku glavnice.' : `Pravi P&L stavki: ${selectedInstallmentIds.length * 2} (glavnica i kamata po rati).`) : `Ova transakcija zatvara ${countOf(linkedInvoices.length, 'fakturu', 'fakture', 'faktura')}. Bez uticaja na P&L.`}</div>
                   </div>
                 </div>
               ) : (
@@ -3668,6 +3671,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                     : keepingUnreadPair ? 'Zadržava sačuvani par' : 'Nema — biće neuparena'],
                   ['Očekivani status', keepingUnreadPair ? 'Proverava se ponovo pri čuvanju'
                     : pairPreview === 'balanced' ? 'Usklađeno' : pairPreview === 'paired' ? 'Upareno (iznosi se razlikuju)' : 'Neupareno'],
+                  // The old pass-through dialog's line, kept when it was removed.
+                  ['Uticaj na P&L', 'Nema — samo novčani tok'],
                 ]}] : []),
                 ...(txType === 'invoice_payment' && linkedInvoices.length > 0 ? [{ title: 'Povezane fakture', rows: linkedInvoices.map(l => [`${l.partner_name} (${l.invoice_number})`, `raspoređeno ${formatMoney(l.allocated_own || 0, allocationCurrency(l))}`]) }] : []),
                 ...(txType === 'direct' && directSubtype === 'expense' ? [{ title: 'P&L i vrsta troška', rows: [

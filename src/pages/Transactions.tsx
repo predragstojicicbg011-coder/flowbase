@@ -8,7 +8,8 @@ import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import InvoiceDialog from '../components/InvoiceDialog'
 import TransactionDialog from '../components/TransactionDialog'
-import PassthroughDialog from '../components/PassthroughDialog'
+import { readRowForEdit } from '../services/editRow'
+import type { TxTable } from '../services/transactionMove'
 import ReconcilePanel from '../components/ReconcilePanel'
 import BulkImport from '../components/BulkImport'
 import SefInboxDialog from '../components/SefInboxDialog'
@@ -92,7 +93,6 @@ export default function Transactions() {
 
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false)
   const [showTransactionDialog, setShowTransactionDialog] = useState(false)
-  const [showPassthroughDialog, setShowPassthroughDialog] = useState(false)
   const [showBulkImport, setShowBulkImport] = useState(false)
   const [showSefInbox, setShowSefInbox] = useState(false)
   const [showBankStatement, setShowBankStatement] = useState(false)
@@ -105,7 +105,8 @@ export default function Transactions() {
   const [docsInvoiceId, setDocsInvoiceId] = useState<string | null>(null)
   const [withSef, setWithSef] = useState<Set<string>>(new Set())
   const [editTransaction, setEditTransaction] = useState<any>(null)
-  const [editPassthrough, setEditPassthrough] = useState<any>(null)
+  /** The table the row in `editTransaction` was read from; a new one is a transaction. */
+  const [editSource, setEditSource] = useState<TxTable>('transactions')
   const [reconcileSource, setReconcileSource] = useState<{ type: 'transaction' | 'invoice'; id: string } | null>(null)
 
   // ── Filteri ───────────────────────────────────────────────────────────────
@@ -306,17 +307,22 @@ export default function Transactions() {
     setShowMenu(null)
   }
 
-  const handleEditTransaction = async (t: any) => {
-    const { data } = await supabase.from('transactions').select('*, companies(name,currencies), banks(name), partners(name)').eq('id', t.id).single()
-    if (data) { setEditTransaction(data); setShowTransactionDialog(true) }
+  // Both open the entry dialog, on the table the row lives in. The row is read
+  // fresh by `readRowForEdit`; a row gone since the list was read is said, not
+  // opened empty. A pass-through is edited in the same dialog as a transaction:
+  // the separate pass-through dialog is gone (Mintflow 114b8b5).
+  const openRowForEdit = async (table: TxTable, id: string) => {
     setShowMenu(null)
+    const res = await readRowForEdit(supabase, table, id)
+    if (!res.ok) { window.alert(res.message); return }
+    setEditSource(table)
+    setEditTransaction(res.row)
+    setShowTransactionDialog(true)
   }
 
-  const handleEditPassthrough = async (p: any) => {
-    const { data } = await supabase.from('passthrough').select('*, companies(name,currencies), banks(name), partners(name)').eq('id', p.id).single()
-    if (data) { setEditPassthrough(data); setShowPassthroughDialog(true) }
-    setShowMenu(null)
-  }
+  const handleEditTransaction = (t: any) => openRowForEdit('transactions', t.id)
+
+  const handleEditPassthrough = (p: any) => openRowForEdit('passthrough', p.id)
 
   // Soft delete: red ostaje u bazi (nevidljiv kroz API zahvaljujuci
   // restriktivnoj RLS politici), pa se greska moze vratiti. Vidi migraciju
@@ -574,7 +580,7 @@ export default function Transactions() {
             <button style={s.btnInvoice} className="mf-primary-action"
               onClick={() => { setEditInvoice(null); setShowInvoiceDialog(true) }}>📄 Nova faktura</button>
             <button style={s.btnTransaction} className="mf-primary-action"
-              onClick={() => { setEditTransaction(null); setShowTransactionDialog(true) }}>💳 Nova transakcija</button>
+              onClick={() => { setEditTransaction(null); setEditSource('transactions'); setShowTransactionDialog(true) }}>💳 Nova transakcija</button>
             {/* The four ways entries arrive. One control, because they are one
                 kind of thing -- not four more actions competing with the two
                 above them. */}
@@ -854,7 +860,7 @@ export default function Transactions() {
                 <div style={{ fontSize: '13px', color: 'var(--text-2)', marginBottom: '20px' }}>Kliknite „Nova transakcija“ ili koristite grupni uvoz.</div>
                 <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' as const }}>
                   <button style={s.btnTransaction} className="mf-primary-action"
-                    onClick={() => setShowTransactionDialog(true)}>💳 Nova transakcija</button>
+                    onClick={() => { setEditTransaction(null); setEditSource('transactions'); setShowTransactionDialog(true) }}>💳 Nova transakcija</button>
                   <div className="mf-intake">
                     <button className="mf-intake-btn" onClick={() => setShowBankStatement(true)}>🏦 Izvod</button>
                     <span className="mf-intake-divider" />
@@ -987,10 +993,7 @@ export default function Transactions() {
         <InvoiceDialog onClose={() => { setShowInvoiceDialog(false); setEditInvoice(null); refresh() }} invoice={editInvoice} />
       )}
       {(showTransactionDialog || editTransaction) && (
-        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable="transactions" />
-      )}
-      {(showPassthroughDialog || editPassthrough) && (
-        <PassthroughDialog onClose={() => { setShowPassthroughDialog(false); setEditPassthrough(null); refresh() }} passthrough={editPassthrough} />
+        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} />
       )}
       {reconcileSource && (
         <ReconcilePanel sourceType={reconcileSource.type} sourceId={reconcileSource.id} onClose={() => setReconcileSource(null)} onReconciled={() => fetchAll()} />
