@@ -29,6 +29,8 @@ const mockState = {
   updateError: {} as Record<string, string>,
   /** `{ rpc: message }`: that function answers with that error. */
   rpcError: {} as Record<string, string>,
+  /** Every rpc called, by name: the take-back is `delete_statement_cascade`. */
+  rpcCalls: [] as string[],
   /** One insert refused by what it writes: a message, or nothing to let it through. */
   refuseInsert: null as null | ((table: string, row: any) => string | undefined),
   seq: 0,
@@ -110,9 +112,12 @@ jest.mock('../supabase', () => {
   return {
     supabase: {
       from: (t: string) => builder(t),
-      rpc: async (name: string) => (mockState.rpcError[name]
-        ? { data: null, error: { message: mockState.rpcError[name] } }
-        : { data: null, error: null }),
+      rpc: async (name: string) => {
+        mockState.rpcCalls.push(name)
+        return mockState.rpcError[name]
+          ? { data: null, error: { message: mockState.rpcError[name] } }
+          : { data: null, error: null }
+      },
       functions: { invoke: async () => ({ data: null, error: null }) },
     },
   }
@@ -154,6 +159,7 @@ beforeEach(() => {
   for (const k of Object.keys(mockState.insertError)) delete mockState.insertError[k]
   for (const k of Object.keys(mockState.updateError)) delete mockState.updateError[k]
   for (const k of Object.keys(mockState.rpcError)) delete mockState.rpcError[k]
+  mockState.rpcCalls = []
   mockState.refuseInsert = null
   mockProps.credit = null
   // `postAccepted` stamps every row with one batch id; jsdom has no webcrypto.
@@ -285,29 +291,34 @@ describe('a credit payment belongs to its import', () => {
     await waitFor(() => expect(banner()).toContain('Knjiženje je prekinuto'))
   }
 
-  it('a refused instalment link stops the row, and says what is posted and not linked', async () => {
+  // Every stop below is taken back by the statement delete before the banner
+  // shows (`giveUp`), so the stop says what failed and never what stands
+  // (Mintflow final review M1): after the take-back nothing is posted, and
+  // the instalment stamped with the bank line is reset. The whole banner is
+  // pinned, so a clause saying something stands cannot slip back in.
+  it('a refused instalment link stops the row and says what failed, then that nothing is posted', async () => {
     mockState.updateError.transactions = 'permission denied for table transactions'
     await postStopped()
 
-    expect(banner()).toContain(
-      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: rata 2 je primila iznos ovog plaćanja i njeni redovi '
-      + 'glavnice i kamate su proknjiženi, ali nisu povezani sa njom (permission denied for table transactions).')
-    // Taking the amount is not being paid: a part-paid instalment stays outstanding.
-    expect(banner()).not.toMatch(/označena kao plaćena/)
+    expect(banner()).toBe('Knjiženje je prekinuto: 28.11.2026. Otplata rate kredita, Izmišljeni kredit: '
+      + 'redovi glavnice i kamate za ratu 2 nisu mogli da se povežu sa njom (permission denied for table transactions). '
+      + 'Ništa nije proknjiženo.')
+    expect(mockState.rpcCalls).toContain('delete_statement_cascade')
+    // The legs were written and the instalment marked before the link; the
+    // statement delete is what takes them back.
     expect(legs()).toHaveLength(2)
     expect(mockState.updated.filter(u => u.table === 'credit_installments')).toHaveLength(1)
   })
 
-  it('a refused interest leg stops the row, and says the principal row is posted', async () => {
+  it('a refused interest leg stops the row, and says only that', async () => {
     mockState.refuseInsert = (table, row) =>
       (table === 'transactions' && row.pl_subcategory === 'Kamata na kredite' ? 'deadlock detected' : undefined)
     await postStopped()
 
-    expect(banner()).toContain(
-      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: red kamate za ratu 2 nije mogao da se proknjiži '
-      + '(deadlock detected). Njen red glavnice je proknjižen.')
-    expect(legs().map(l => l.pl_subcategory)).toEqual(['Otplata glavnice'])
-    // Neither marked nor linked: the principal leg stands unlinked.
+    expect(banner()).toBe('Knjiženje je prekinuto: 28.11.2026. Otplata rate kredita, Izmišljeni kredit: '
+      + 'red kamate za ratu 2 nije mogao da se proknjiži (deadlock detected). Ništa nije proknjiženo.')
+    expect(mockState.rpcCalls).toContain('delete_statement_cascade')
+    // Neither marked nor linked when it stopped.
     expect(mockState.updated).toEqual([])
   })
 
@@ -316,11 +327,10 @@ describe('a credit payment belongs to its import', () => {
       (table === 'transactions' && row.pl_impact === true ? 'permission denied for table transactions' : undefined)
     await postStopped()
 
-    expect(banner()).toContain(
-      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: red glavnice za ratu 2 nije mogao da se proknjiži '
-      + '(permission denied for table transactions).')
-    // The bank line is in; nothing was put against the instalment.
-    expect(bankLine()).toBeTruthy()
+    expect(banner()).toBe('Knjiženje je prekinuto: 28.11.2026. Otplata rate kredita, Izmišljeni kredit: '
+      + 'red glavnice za ratu 2 nije mogao da se proknjiži (permission denied for table transactions). '
+      + 'Ništa nije proknjiženo.')
+    // Nothing was put against the instalment.
     expect(legs()).toHaveLength(0)
     expect(mockState.updated.filter(u => u.table === 'credit_installments')).toEqual([])
   })
@@ -329,10 +339,23 @@ describe('a credit payment belongs to its import', () => {
     mockState.updateError.credit_installments = 'deadlock detected'
     await postStopped()
 
-    expect(banner()).toContain(
-      '28.11.2026. Otplata rate kredita, Izmišljeni kredit: rata 2 nije mogla da primi iznos ovog plaćanja '
-      + '(deadlock detected). Njeni redovi glavnice i kamate su proknjiženi.')
-    expect(legs()).toHaveLength(2)
+    expect(banner()).toBe('Knjiženje je prekinuto: 28.11.2026. Otplata rate kredita, Izmišljeni kredit: '
+      + 'rata 2 nije mogla da primi iznos ovog plaćanja (deadlock detected). Ništa nije proknjiženo.')
+    expect(banner()).not.toMatch(/proknjiženi|je proknjižen\b|označena kao plaćena/)
+  })
+
+  it('when the take-back is refused, the stop still says only what failed, and then what could not be removed', async () => {
+    mockState.updateError.transactions = 'permission denied for table transactions'
+    mockState.rpcError.delete_statement_cascade = 'brisanje odbijeno'
+    await postStopped()
+
+    expect(banner()).toBe('Knjiženje je prekinuto: 28.11.2026. Otplata rate kredita, Izmišljeni kredit: '
+      + 'redovi glavnice i kamate za ratu 2 nisu mogli da se povežu sa njom (permission denied for table transactions). '
+      + 'Već upisano nije moglo da se ukloni: brisanje odbijeno. 28.11.2026. Otplata rate kredita: stavka izvoda JE '
+      + 'proknjižena, ali ono što upisuje na kreditu nije upisano do kraja — ponovni uvoz istog fajla bi tu stavku '
+      + 'prepoznao kao već uvezenu i preskočio je, pa je nikad ne bi završio. Izvod je zato proknjižen samo delimično '
+      + 'i zapisan je među prethodnim uvozima: administrator ili vlasnik treba da ga obriše preko „Obriši izvod“, a '
+      + 'zatim da se izvod ponovo proknjiži.')
   })
 
   it('an instalment update that touched no row stops the row too', async () => {
@@ -733,7 +756,7 @@ describe('a principal repayment on a revolving line', () => {
       await postAll(1)
 
       expect(banner()).toContain('Već upisano nije moglo da se ukloni: brisanje odbijeno.')
-      expect(banner()).toContain('03.11.2026. Povracaj linije: stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije')
+      expect(banner()).toContain('03.11.2026. Povracaj linije: stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije upisano do kraja')
       expect(banner()).toContain('obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
       expect(banner()).not.toContain('Ništa nije proknjiženo')
       expect(legs()).toEqual([])
@@ -752,10 +775,11 @@ describe('a principal repayment on a revolving line', () => {
       await postAll(1)
 
       expect(inserted('credit_movements')).toHaveLength(1)
-      expect(banner()).toContain('Knjiženje je prekinuto: 03.11.2026. Povracaj linije, Linija A: povraćaj glavnice JE upisan '
-        + 'na liniju, ali stavka glavnice nije mogla da se proknjiži: red odbijen.')
-      expect(banner()).toContain('Kretanje na liniji Linija A uklonjeno je sa ostatkom izvoda, ali plan otplate kamate je '
-        + 'već bio prepisan sa njim — napravite ga ponovo na stranici Krediti, dugmetom „Napravi plan otplate“.')
+      // The whole banner: the stop says what failed, the take-back what went.
+      expect(banner()).toBe('Knjiženje je prekinuto: 03.11.2026. Povracaj linije, Linija A: red glavnice povraćaja nije '
+        + 'mogao da se proknjiži: red odbijen. Ništa nije proknjiženo. Kretanje na liniji Linija A uklonjeno je sa '
+        + 'ostatkom izvoda, ali plan otplate kamate je već bio prepisan sa njim — napravite ga ponovo na stranici '
+        + 'Krediti, dugmetom „Napravi plan otplate“.')
     })
 
     it('names a half-posted row even when a finished row shares its date and description', async () => {

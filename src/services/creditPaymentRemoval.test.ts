@@ -536,6 +536,33 @@ describe('removing a credit payment', () => {
     expect(db.rows.credit_installments.some(r => r.credit_id === 'cr-r' && r.due_date === '2027-03-15')).toBe(true)
   })
 
+  it('opens with "Revolving linija" when the line\'s name cannot be read for a held-month sentence', async () => {
+    const db = seed()
+    db.rows.credit_installments.push({
+      id: 'part-r', credit_id: 'cr-r', installment_no: 2, due_date: '2027-05-15',
+      status: 'outstanding', paid_amount: '2.50', principal_amount: 0, interest_amount: 5, total_amount: 5,
+    })
+    removing(db, answer({ movements_deleted: 1, reprice: [{ credit_id: 'cr-r', from_month: '2027-03' }] }))
+    // The reprice reads the line; only the name read for the note fails.
+    const real = db.client.from
+    db.client.from = (t: string) => {
+      const q = real(t)
+      if (t !== 'credits') return q
+      const select = q.select.bind(q)
+      q.select = (cols: string) => {
+        if (cols === 'name') throw new Error('Failed to fetch')
+        return select(cols)
+      }
+      return q
+    }
+
+    const res = await removeCreditPayment(db.client, 'bank-r') as any
+    expect(res.repriceNotes).toEqual([
+      'Revolving linija: za 05.2027 ostaje kamata od pre uklanjanja ove otplate, '
+      + 'jer tu stoji delimično plaćena rata, koja nije prepisana.',
+    ])
+  })
+
   it('says a reprice that rewrote nothing, because the line cannot be priced', async () => {
     const db = seed()
     // Linija Druga has no benchmark: it cannot be priced, and its old rows stand.

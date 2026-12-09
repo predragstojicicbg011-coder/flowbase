@@ -154,17 +154,19 @@ describe('postCreditPayment, the instalment path', () => {
     ])
   })
 
-  it('report mode stops at an instalment link that was refused, and says which', async () => {
+  it('report mode stops at an instalment link that was refused, and says which, never what stands', async () => {
     const db = seed()
     db.fail('transactions', 'update', 'permission denied')
     const res = await postCreditPayment(db.client, input(), 'report')
+    // The caller takes the post back by its batch, so the sentence says what
+    // failed and nothing about what the instalment holds (final review M1).
     expect(res).toMatchObject({
       ok: false,
-      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njeni redovi glavnice i kamate '
-        + 'nisu mogli da se povežu sa njom (permission denied).',
+      message: 'Stavka 1, Linija Primer: redovi glavnice i kamate za ratu 1 nisu mogli da se povežu sa njom '
+        + '(permission denied).',
     })
-    // What was written stays, unlinked: removing it is refused, and deleting
-    // it resets the instalment by its stamp, as before delivery 2.
+    // What was written stays for that take-back, unlinked: deleting the
+    // statement resets the instalment by its stamp, as before delivery 2.
     expect(legsOf(db).map(l => l.credit_installment_id ?? null)).toEqual([null, null])
     expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', transaction_id: 'bank-1' })
   })
@@ -179,8 +181,8 @@ describe('postCreditPayment, the instalment path', () => {
     const res = await postCreditPayment(db.client, input(), 'report')
     expect(res).toMatchObject({
       ok: false,
-      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njeni redovi glavnice i kamate '
-        + 'nisu mogli da se povežu sa njom (odgovorilo redova: 1 od 2).',
+      message: 'Stavka 1, Linija Primer: redovi glavnice i kamate za ratu 1 nisu mogli da se povežu sa njom '
+        + '(odgovorilo redova: 1 od 2).',
     })
   })
 
@@ -190,11 +192,10 @@ describe('postCreditPayment, the instalment path', () => {
     const res = await postCreditPayment(db.client, input({ payment: rsd(600) }), 'report')
     expect(res).toMatchObject({
       ok: false,
-      message: 'Stavka 1, Linija Primer: rata 1 je primila iznos ovog plaćanja, ali njen red glavnice '
-        + 'nije mogao da se poveže sa njom (permission denied).',
+      message: 'Stavka 1, Linija Primer: red glavnice za ratu 1 nije mogao da se poveže sa njom (permission denied).',
     })
-    expect(res.ok ? '' : res.message).not.toMatch(/označena kao plaćena/)
-    // What the sentence says is what stands: more paid, still outstanding.
+    expect(res.ok ? '' : res.message).not.toMatch(/označena kao plaćena|je primila/)
+    // Left for the caller's take-back: more paid, still outstanding.
     expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', paid_amount: 600 })
   })
 

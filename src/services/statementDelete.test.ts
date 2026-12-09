@@ -1,6 +1,6 @@
 import {
   deletionWarning, deletionSummary, gatherDeletion, UNLINKED_WARNING, UNLINKED_UNKNOWN, MOVEMENTS_UNKNOWN,
-  MOVEMENTS_REPRICED, OUTSIDE_UNKNOWN, otherLinesLeft, deleteStatementBatch, linkedPaymentsInBatch,
+  MOVEMENTS_REPRICED, OUTSIDE_UNKNOWN, deleteStatementBatch, linkedPaymentsInBatch,
   movedLinesAfterTakeBack,
   type DeletionCounts,
 } from './statementDelete'
@@ -557,18 +557,21 @@ describe('a linked payment’s rows outside the statement', () => {
   it('finds the linked payments of the batch and counts their rows outside it', async () => {
     const db = linkedSeed(rows())
     expect(await linkedPaymentsInBatch(db.client, 'batch-1')).toEqual({
-      payments: ['bank-1', 'bank-2'], outsideLegs: 2, outsideOther: 0, outsideOnLines: 0,
+      payments: ['bank-1', 'bank-2'], outsideLegs: 2, outsideOther: 0,
     })
   })
 
-  it('counts the rows outside that were booked from a line of another statement', async () => {
+  it('counts a payment\'s own bank line outside the batch apart from its legs', async () => {
+    // The shape `outsideOther` exists for, as delete_statement_cascade counts
+    // it: a leg of the batch naming a bank line that is not in it. No writer
+    // produces it today (a leg takes its bank line's batch); if one did, the
+    // line is counted as a transaction, not as a leg.
     const db = linkedSeed([
-      row('bank-1'),
-      legOf('leg-p', 'bank-1', 'inst-1', 'Glavnica — Kredit Primer #1 (800,00 RSD)', { import_batch_id: 'batch-9', statement_line_id: 'line-9' }),
-      legOf('leg-i', 'bank-1', 'inst-1', 'Kamata — Kredit Primer #1 (200,00 RSD)', { import_batch_id: null }),
+      row('bank-9', { import_batch_id: 'batch-9', statement_line_id: 'line-9' }),
+      legOf('leg-p', 'bank-9', 'inst-1', 'Glavnica — Kredit Primer #1 (800,00 RSD)'),
     ])
     expect(await linkedPaymentsInBatch(db.client, 'batch-1')).toEqual({
-      payments: ['bank-1'], outsideLegs: 2, outsideOther: 0, outsideOnLines: 1,
+      payments: ['bank-9'], outsideLegs: 0, outsideOther: 1,
     })
   })
 
@@ -602,17 +605,6 @@ describe('a linked payment’s rows outside the statement', () => {
         + 'otplata kredita uklonjenih u celosti: 2, uklonjeno raspodela: 0.')
   })
 
-  it('says a line of another statement is left with nothing booked from it', () => {
-    const one = deletionWarning('izvod.txt', counts({ creditLegs: 2, creditLegsOutside: 2, outsideOnOtherLines: 1 }))
-    expect(one).toContain(`\n\n${otherLinesLeft(1)}\n`)
-    expect(otherLinesLeft(1)).toBe('Jedan od tih redova van ovog izvoda proknjižen je iz reda drugog izvoda. '
-      + 'Brisanje ga uklanja sa njegovom otplatom, a taj red drugog izvoda ostaje, ali bez knjiženja.')
-    expect(otherLinesLeft(3)).toBe('Od tih redova van ovog izvoda, 3 je proknjiženo iz redova drugih izvoda. '
-      + 'Brisanje ih uklanja sa njihovom otplatom, a ti redovi drugih izvoda ostaju, ali bez knjiženja.')
-    expect(deletionWarning('izvod.txt', counts({ creditLegs: 2, creditLegsOutside: 2, outsideOnOtherLines: 0 })))
-      .not.toMatch(/drugog izvoda|drugih izvoda/)
-  })
-
   it('does not count a linked line as one the delete cannot undo, and counts its legs outside', async () => {
     // `bank-1` reads as old -- no instalment points to it, no stamped leg of
     // the batch beside it -- but its legs name it, so the delete takes them.
@@ -624,7 +616,7 @@ describe('a linked payment’s rows outside the statement', () => {
       'transactions:batch': { data: [row('bank-1')], error: null },
       'transactions:named': {
         data: [
-          legOf('leg-p', 'bank-1', 'inst-1', 'Glavnica — Kredit Primer #1 (800,00 RSD)', { import_batch_id: null, statement_line_id: 'line-9' }),
+          legOf('leg-p', 'bank-1', 'inst-1', 'Glavnica — Kredit Primer #1 (800,00 RSD)', { import_batch_id: null }),
           legOf('leg-i', 'bank-1', 'inst-1', 'Kamata — Kredit Primer #1 (200,00 RSD)', { import_batch_id: null }),
         ],
         error: null,
@@ -635,7 +627,6 @@ describe('a linked payment’s rows outside the statement', () => {
     expect(c.transactions).toBe(1)
     expect(c.creditLegs).toBe(2)
     expect(c.creditLegsOutside).toBe(2)
-    expect(c.outsideOnOtherLines).toBe(1)
   })
 
   it('still counts a line whose payment is unlinked, and is unknown when the payments cannot be read', async () => {

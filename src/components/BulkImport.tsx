@@ -2341,13 +2341,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           const legs = creditLegBooker(line?.currency, rowBook, lineName)
           const repayPartner = partnerId
           movementJobs.set(row, async () => {
-            await moveLine(thisRow, moved, txId)
             // The payment is the bank line. One that came back with no id is a
-            // stop, never a leg written as belonging to nothing.
+            // stop BEFORE anything is written on the line: never a movement
+            // stamped with nothing, nor a leg belonging to nothing.
             if (!txId) {
-              throw new Error(`${label}, ${lineName}: povraćaj glavnice JE upisan na liniju, ali se stavka izvoda `
-                + 'vratila bez id-a, pa stavka glavnice nije proknjižena.')
+              throw new Error(`${label}, ${lineName}: stavka izvoda se vratila bez id-a, pa na liniju ništa nije upisano.`)
             }
+            await moveLine(thisRow, moved, txId)
             const { error: legErr } = await supabase.from('transactions').insert({
               // The import's batch, so "Obriši izvod" takes this leg with the
               // bank line it came from.
@@ -2369,7 +2369,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               status: 'posted',
             })
             if (legErr) {
-              throw new Error(`${label}, ${lineName}: povraćaj glavnice JE upisan na liniju, ali stavka glavnice nije mogla da se proknjiži: ${withoutStop(legErr.message)}`)
+              throw new Error(`${label}, ${lineName}: red glavnice povraćaja nije mogao da se proknjiži: ${withoutStop(legErr.message)}`)
             }
             // No instalment is settled, and the line is NOT closed: a
             // revolving facility repaid to nothing is still a line that may be
@@ -2490,17 +2490,18 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             }).select('id').single()
             if (legErr || !legRow?.id) {
               throw new Error(`${label}, ${creditName}: red kamate za ratu ${inst.installment_no} nije mogao da se proknjiži `
-                + `(${legErr ? withoutStop(String(legErr.message)) : 'baza nije vratila red'}).`
-                + (legSplit.principal > 0.005 ? ' Njen red glavnice je proknjižen.' : ''))
+                + `(${legErr ? withoutStop(String(legErr.message)) : 'baza nije vratila red'}).`)
             }
             instLegIds.push(legRow.id)
           }
 
-          // What of this instalment is posted, for a stop to say.
-          const postedRows = legSplit.principal > 0.005 && legSplit.interest > 0.005
-            ? 'Njeni redovi glavnice i kamate su proknjiženi'
-            : legSplit.principal > 0.005 ? 'Njen red glavnice je proknjižen'
-              : legSplit.interest > 0.005 ? 'Njen red kamate je proknjižen' : ''
+          // Which of this instalment's rows a link stop names. A stop says
+          // what failed and never what stands (Mintflow final review M1): the
+          // post's catch takes everything back by the batch before the banner
+          // shows, and that take-back says for itself whether it worked.
+          const bothRows = legSplit.principal > 0.005 && legSplit.interest > 0.005
+          const legRows = bothRows ? 'redovi glavnice i kamate'
+            : legSplit.principal > 0.005 ? 'red glavnice' : 'red kamate'
 
           // 3. Ažuriraj ratu: partial ili paid
           const totalPaid = alreadyPaid + instPaid
@@ -2516,12 +2517,11 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             updated_at: new Date().toISOString(),
           }).eq('id', instId).select('id')
           // `.select()` is what makes a zero-row update an error rather than
-          // a success. Stopped, as the statement stops, naming what stands.
+          // a success. Stopped, as the statement stops, saying what failed.
           // Not "označena kao plaćena": a part-paid instalment stays outstanding.
           if (markErr || !marked || marked.length === 0) {
             throw new Error(`${label}, ${creditName}: rata ${inst.installment_no} nije mogla da primi iznos ovog plaćanja `
-              + `(${markErr ? withoutStop(String(markErr.message)) : 'nijedan red nije izmenjen'}).`
-              + (postedRows ? ` ${postedRows}.` : ''))
+              + `(${markErr ? withoutStop(String(markErr.message)) : 'nijedan red nije izmenjen'}).`)
           }
 
           // 4. Last: the instalment, named on exactly its own legs of this
@@ -2530,9 +2530,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             const { data: linked, error: linkErr } = await supabase.from('transactions')
               .update({ credit_installment_id: instId }).in('id', instLegIds).select('id')
             if (linkErr || (linked?.length ?? 0) !== instLegIds.length) {
-              const both = instLegIds.length > 1
-              throw new Error(`${label}, ${creditName}: rata ${inst.installment_no} je primila iznos ovog plaćanja i `
-                + `${both ? 'njeni redovi glavnice i kamate su proknjiženi, ali nisu povezani' : `${postedRows.charAt(0).toLowerCase()}${postedRows.slice(1)}, ali nije povezan`} sa njom `
+              throw new Error(`${label}, ${creditName}: ${legRows} za ratu ${inst.installment_no} `
+                + `${bothRows ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom `
                 + `(${linkErr ? withoutStop(String(linkErr.message)) : `odgovorilo redova: ${linked?.length ?? 0} od ${instLegIds.length}`}).`)
             }
           }
@@ -2832,9 +2831,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         + (linesMoved.length > 0 && problems.length === 0 ? movedLinesAfterTakeBack(linesMoved, takenBack) : '')
         + (halfPosted.size > 0 && problems.length > 0
           ? ` ${Array.from(halfPosted.values()).join('; ')}: ${halfPosted.size === 1
-            ? 'stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije — ponovni uvoz istog fajla '
+            ? 'stavka izvoda JE proknjižena, ali ono što upisuje na kreditu nije upisano do kraja — ponovni uvoz istog fajla '
               + 'bi tu stavku prepoznao kao već uvezenu i preskočio je, pa je nikad ne bi završio.'
-            : 'stavke izvoda JESU proknjižene, ali ono što upisuju na kreditu nije — ponovni uvoz istog fajla '
+            : 'stavke izvoda JESU proknjižene, ali ono što upisuju na kreditu nije upisano do kraja — ponovni uvoz istog fajla '
               + 'bi te stavke prepoznao kao već uvezene i preskočio ih, pa ih nikad ne bi završio.'}`
           : ''))
       return

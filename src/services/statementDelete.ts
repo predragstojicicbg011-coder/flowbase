@@ -38,14 +38,6 @@ export interface DeletionCounts {
    */
   creditLegsOutside?: number | null
   /**
-   * Rows of those linked payments outside the batch that were booked from a
-   * line of ANOTHER statement (`statement_line_id` set). The delete removes
-   * them with their payment (ruling T2b), and that line stays on its own
-   * statement with nothing booked from it. Optional; 0 when the payments could
-   * not be read (`creditLegsOutside` null says that).
-   */
-  outsideOnOtherLines?: number
-  /**
    * The statement's credit BANK LINES (`credit_payment`, `pl_impact` not true)
    * that no instalment points to: credit payments posted before 20261125090000,
    * whose legs carry no batch and whose instalment was never stamped. The
@@ -127,10 +119,6 @@ export function deletionWarning(fileName: string | null | undefined, c: Deletion
     lines.push('')
     lines.push(OUTSIDE_UNKNOWN)
   }
-  if ((c.outsideOnOtherLines ?? 0) > 0) {
-    lines.push('')
-    lines.push(otherLinesLeft(c.outsideOnOtherLines as number))
-  }
   const moved = movementLines(c.movements)
   if (moved.length > 0) {
     lines.push('')
@@ -185,17 +173,6 @@ export const MOVEMENTS_REPRICED = 'Plan otplate kamate tih linija ponovo se obra
  */
 export const OUTSIDE_UNKNOWN = 'Nije bilo moguće proveriti da li otplate kredita ovog izvoda imaju redove '
   + 'glavnice ili kamate van ovog izvoda. Ako imaju, ovo brisanje uklanja i te redove.'
-
-/**
- * Rows of a linked payment outside the statement, booked from a line of
- * another statement: removed with their payment (ruling T2b), they leave that
- * line with nothing booked from it.
- */
-export const otherLinesLeft = (n: number) => (n === 1
-  ? 'Jedan od tih redova van ovog izvoda proknjižen je iz reda drugog izvoda. Brisanje ga uklanja sa njegovom '
-    + 'otplatom, a taj red drugog izvoda ostaje, ali bez knjiženja.'
-  : `Od tih redova van ovog izvoda, ${n} je proknjiženo iz redova drugih izvoda. Brisanje ih uklanja sa njihovom `
-    + 'otplatom, a ti redovi drugih izvoda ostaju, ali bez knjiženja.')
 
 /** The statement's lines could not be counted. *(plan wording)* */
 export const LINES_UNKNOWN = 'Nije bilo moguće proveriti redove izvoda; brisanje ih svejedno uklanja.'
@@ -302,7 +279,6 @@ export async function gatherDeletion(supabase: any, batchId: string): Promise<De
     transactions: (txCount ?? 0) - creditLegs + (linked?.outsideOther ?? 0),
     creditLegs: creditLegs + (linked?.outsideLegs ?? 0),
     creditLegsOutside: linked === null ? null : linked.outsideLegs,
-    outsideOnOtherLines: linked?.outsideOnLines ?? 0,
     unlinkedCreditLines: linked === null ? null : await countUnlinkedCreditLines(supabase, batchId, new Set(linked.payments)),
     passthroughs: ptCount ?? 0,
     statementLines: lineCount,
@@ -402,7 +378,7 @@ export function movedLinesAfterTakeBack(lines: string[], takenBack: any): string
 // ── The linked credit payments of a batch ─────────────────────────────────
 
 const PAYMENT_ROW =
-  'id, company_id, type, pl_impact, note, import_batch_id, statement_line_id, credit_payment_id, credit_installment_id'
+  'id, company_id, type, pl_impact, note, import_batch_id, credit_payment_id, credit_installment_id'
 
 /**
  * The linked credit payments `delete_statement_cascade` removes whole, found
@@ -412,9 +388,12 @@ const PAYMENT_ROW =
  * (`creditPaymentInstalmentUnknown`); a payment that does not is deleted as
  * an unlinked one (ruling C3) and is not here. And how many of their live
  * rows lie outside the batch, which the delete removes and counts too:
- * principal and interest rows (`pl_impact` true) apart from any other, and
- * of all of them those booked from a line of another statement
- * (`statement_line_id` set), whose line is left with nothing booked.
+ * principal and interest rows (`pl_impact` true) apart from any other.
+ *
+ * No count of rows "booked from a line of another statement" is kept: in
+ * FlowBase only a bank line carries `statement_line_id`, and every writer
+ * gives a payment's legs its bank line's batch, so a linked payment of this
+ * batch never has its bank line in another statement's (fix round 1, m1).
  *
  * Only the batch's `credit_payment` rows are asked: every writer gives a
  * credit payment's rows that type, and asking every row of a statement by id
@@ -423,9 +402,9 @@ const PAYMENT_ROW =
  * null when a read fails or throws.
  */
 export async function linkedPaymentsInBatch(supabase: any, batchId: string): Promise<{
-  payments: string[]; outsideLegs: number; outsideOther: number; outsideOnLines: number
+  payments: string[]; outsideLegs: number; outsideOther: number
 } | null> {
-  const none = { payments: [], outsideLegs: 0, outsideOther: 0, outsideOnLines: 0 }
+  const none = { payments: [], outsideLegs: 0, outsideOther: 0 }
   try {
     const { data: batch, error } = await supabase.from('transactions').select(PAYMENT_ROW)
       .eq('import_batch_id', batchId).is('deleted_at', null).eq('type', 'credit_payment')
@@ -475,16 +454,14 @@ export async function linkedPaymentsInBatch(supabase: any, batchId: string): Pro
     }).sort()
     let outsideLegs = 0
     let outsideOther = 0
-    let outsideOnLines = 0
     for (const p of linked) {
       for (const r of rowsOf(p)) {
         if (r.import_batch_id === batchId) continue
         if (r.pl_impact === true) outsideLegs += 1
         else outsideOther += 1
-        if (r.statement_line_id) outsideOnLines += 1
       }
     }
-    return { payments: linked, outsideLegs, outsideOther, outsideOnLines }
+    return { payments: linked, outsideLegs, outsideOther }
   } catch {
     return null
   }

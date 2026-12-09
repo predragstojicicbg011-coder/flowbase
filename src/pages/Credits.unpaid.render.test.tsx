@@ -106,7 +106,7 @@ describe('Vrati na neplaćeno', () => {
         + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
         + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
         + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
-        + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+        + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke u Glavnoj knjizi uklanja '
         + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
         + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
         + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.',

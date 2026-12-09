@@ -54,7 +54,7 @@ describe('the question', () => {
       + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
       + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
       + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
-      + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+      + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke u Glavnoj knjizi uklanja '
       + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
       + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
       + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.')
@@ -64,7 +64,7 @@ describe('the question', () => {
     const q = unpaidQuestion(inst({ transaction_id: 'tx-1' }), credit(), 0, 'manual')
     expect(q.split('\n')[3]).toBe(PAID_BY_A_MANUAL_ENTRY)
     expect(PAID_BY_A_MANUAL_ENTRY).toBe(
-      '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije uklanja '
+      '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije u Glavnoj knjizi uklanja '
       + 'celu njenu otplatu, sa svim redovima glavnice i kamate proknjiženim uz nju, i skida sa rate iznos te '
       + 'otplate; kod otplate proknjižene pre nego što su njeni redovi povezani sa njom, vraća ratu na neplaćenu, '
       + 'a ostale redove glavnice i kamate proknjižene uz nju obrišite ručno. Ovo dugme ne uklanja ni transakciju '

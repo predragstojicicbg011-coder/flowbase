@@ -400,7 +400,8 @@ describe('deleting a row of no linked payment', () => {
       tx('t-i', 'KAMATA RATA 4', { type: 'credit_payment', pl_impact: true, amount: 200 }),
     ], [{ id: 'i1' }])
     const text = await answerDelete('KREDIT RATA 4', true)
-    expect(text).toContain(LEGS_STAY)
+    expect(text).toBe(['Obrisati ovu transakciju?', '',
+      'To je stavka izvoda kojom je plaćen kredit; platila je 1 ratu kredita.', LEGS_STAY].join('\n'))
     await waitFor(() => expect(rpcCalls()).toEqual([
       { fn: 'delete_transaction_cascade', args: { p_transaction_id: 't-line', p_deleted_by: 'u1' } },
     ]))

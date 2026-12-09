@@ -86,7 +86,7 @@ export function unpaidQuestion(
  * better way out: "Obriši izvod" returns the instalment AND takes the rows it
  * posted (20261125090000) -- since 20261209100000, for a linked payment, only
  * that payment's own amount, so another payer's stands. A line deleted alone
- * on Transakcije removes its whole payment when the payment is linked
+ * in Glavna knjiga removes its whole payment when the payment is linked
  * (delivery 2, writeOrder.linkedPaymentConfirmText), and only the line,
  * returning the instalment and leaving the rows, when it was posted before
  * its rows were linked to it (writeOrder.deleteConfirmText;
@@ -99,7 +99,7 @@ export const PAID_BY_A_LINE =
   + 'kojem pripada („Obriši izvod“): to skida sa rate iznos baš te otplate, pa je rata ponovo neplaćena osim '
   + 'ako je i dalje pokriva neka druga otplata, i u jednom koraku uklanja njene redove glavnice i kamate '
   + '(otplata proknjižena pre nego što su njeni redovi povezani sa njom umesto toga vraća ratu na neplaćenu, '
-  + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke na strani Transakcije uklanja '
+  + 'a njene redove koje izvod ne sadrži obrišite ručno). Brisanje same stavke u Glavnoj knjizi uklanja '
   + 'celu njenu otplatu, sa redovima glavnice i kamate, i skida sa rate iznos te otplate; otplata proknjižena '
   + 'pre nego što su njeni redovi povezani sa njom gubi samo stavku, rata se svejedno vraća na neplaćenu, a '
   + 'njeni redovi ostaju. Ovo dugme ne uklanja ni stavku ni te redove.'
@@ -114,7 +114,7 @@ export const PAID_BY_A_LINE =
  * "the other rows" is the true sentence for both.)
  */
 export const PAID_BY_A_MANUAL_ENTRY =
-  '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije na strani Transakcije uklanja '
+  '· ratu je platila ručno uneta transakcija, ne izvod. Brisanje te transakcije u Glavnoj knjizi uklanja '
   + 'celu njenu otplatu, sa svim redovima glavnice i kamate proknjiženim uz nju, i skida sa rate iznos te '
   + 'otplate; kod otplate proknjižene pre nego što su njeni redovi povezani sa njom, vraća ratu na neplaćenu, '
   + 'a ostale redove glavnice i kamate proknjižene uz nju obrišite ručno. Ovo dugme ne uklanja ni transakciju '

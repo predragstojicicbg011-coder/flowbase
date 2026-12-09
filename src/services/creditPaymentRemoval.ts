@@ -365,13 +365,17 @@ const repriceNote = (credit: string, fromMonth: string, reason: string, by: Repr
   `${DONE[by]}, ali plan otplate kamate za ${credit} nije mogao ponovo da se obračuna od ${monthSaid(fromMonth)}: `
   + `${reason.trim().replace(/\.+$/, '')}. Otvorite liniju na stranici Krediti i pritisnite „Napravi plan otplate“.`
 
-/** The line's name for the note; a line that cannot be read is named as one, never by its id. */
-async function lineName(client: RemovalClient, creditId: string): Promise<string> {
+/**
+ * The line's name for the note, or null when it cannot be read: such a line is
+ * named as a line, never by its id -- "za revolving liniju" after a
+ * preposition, "Revolving linija" where it opens the sentence.
+ */
+async function lineName(client: RemovalClient, creditId: string): Promise<string | null> {
   try {
     const { data } = await client.from('credits').select('name').eq('id', creditId).maybeSingle()
-    return data?.name ? String(data.name) : 'revolving liniju'
+    return data?.name ? String(data.name) : null
   } catch {
-    return 'revolving liniju'
+    return null
   }
 }
 
@@ -409,8 +413,8 @@ export async function repriceAndSay(
     } catch (e) {
       reason = e instanceof Error ? e.message : String(e)
     }
-    if (reason !== null) notes.push(repriceNote(await lineName(client, creditId), fromMonth, reason, by))
-    else if (silent) sayWhatTheScheduleDid(notes, await lineName(client, creditId), silent, by)
+    if (reason !== null) notes.push(repriceNote((await lineName(client, creditId)) ?? 'revolving liniju', fromMonth, reason, by))
+    else if (silent) sayWhatTheScheduleDid(notes, (await lineName(client, creditId)) ?? 'Revolving linija', silent, by)
   }
   return notes
 }
@@ -484,7 +488,7 @@ const notKnown = (what: string) =>
  * closed month, a bad keep or fingerprint target. Not linked, in either of
  * its two codes, is `notLinked` with NOT_LINKED. A call that throws, or an
  * error with no SQLSTATE (a lost answer, `status: 0`), is said as not known:
- * it may have committed (ruling T5a).
+ * it may have committed (Task 5 review I-1).
  *
  * Once the database has answered, the removal is done and stays `ok: true`. A
  * line that could not be repriced adds a sentence to `repriceNotes`; the next

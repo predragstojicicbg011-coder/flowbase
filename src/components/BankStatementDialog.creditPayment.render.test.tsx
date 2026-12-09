@@ -20,6 +20,12 @@ const mockState = {
   /** Every write the dialog sent, in order, with the filters it narrowed by. */
   writes: [] as { table: string; op: string; payload: any; filters: [string, any][] }[],
   seq: 0,
+  /** An update refused by what it writes: a message, or nothing to let it through. */
+  refuseUpdate: null as null | ((table: string, payload: any) => string | undefined),
+  /** `{ rpc: message }`: that function answers with that error. */
+  rpcError: {} as Record<string, string>,
+  /** Every rpc called, by name: the take-back is `delete_statement_cascade`. */
+  rpcCalls: [] as string[],
 }
 /** The props the instalment selector was last rendered with. */
 const mockProps: { credit: any } = { credit: null }
@@ -39,6 +45,8 @@ jest.mock('../supabase', () => {
         return { data: st.single ? made[0] : made, error: null }
       }
       if (st.op === 'update') {
+        const refused = mockState.refuseUpdate?.(table, st.payload)
+        if (refused) return { data: null, error: { message: refused } }
         mockState.writes.push({ table, op: 'update', payload: st.payload, filters: st.filters })
         // Applied, so a later read sees it: closing a credit asks what is
         // still outstanding after the instalment was marked paid.
@@ -73,7 +81,12 @@ jest.mock('../supabase', () => {
   return {
     supabase: {
       from: (t: string) => builder(t),
-      rpc: async () => ({ data: null, error: null }),
+      rpc: async (name: string) => {
+        mockState.rpcCalls.push(name)
+        return mockState.rpcError[name]
+          ? { data: null, error: { message: mockState.rpcError[name] } }
+          : { data: null, error: null }
+      },
       functions: { invoke: async () => ({ data: null, error: null }) },
     },
   }
@@ -106,6 +119,9 @@ const CREDIT = 'cr-1'
 beforeEach(() => {
   mockState.writes.length = 0
   mockState.seq = 0
+  mockState.refuseUpdate = null
+  mockState.rpcError = {}
+  mockState.rpcCalls = []
   mockProps.credit = null
   let n = 0
   ;(global as any).crypto = { randomUUID: () => `batch-${++n}` }
@@ -153,8 +169,8 @@ const txRows = () => wrote('transactions').flatMap(w => ([] as any[]).concat(w.p
 const bankLine = () => txRows().find(r => r.type === 'credit_payment' && r.pl_impact !== true)
 const legs = () => txRows().filter(r => r.type === 'credit_payment' && r.pl_impact === true)
 
-/** A line of Isplata paying instalment `inst` of the credit. */
-const payInstalment = async (inst: any, amount: string) => {
+/** A line of Isplata paying instalment `inst` of the credit, posted; `posted` judges what follows. */
+const payInstalment = async (inst: any, amount: string, posted: () => Promise<void> = post) => {
   mockState.tables.credit_installments = [inst]
   await openDialog()
   fireEvent.change(header().querySelector('input[type="date"]')!, { target: { value: DATE } })
@@ -167,7 +183,13 @@ const payInstalment = async (inst: any, amount: string) => {
   await waitFor(() => expect(mockProps.credit.installments).toHaveLength(1))
   act(() => { mockProps.credit.onToggle(inst.id) })
   await waitFor(() => expect(mockProps.credit.selectedInstallmentIds).toEqual([inst.id]))
-  await post()
+  await posted()
+}
+
+/** Proknjiži, and wait for the stop. */
+const postStops = async () => {
+  fireEvent.click(screen.getByText(/^Proknjiži \(\d+\)$/))
+  await waitFor(() => expect(warning()).toContain('Knjiženje je prekinuto'))
 }
 
 const ANNUITY = {
@@ -281,5 +303,41 @@ describe('a credit payment that names a credit and ticks nothing', () => {
     await waitFor(() => expect(warning()).toBe(
       'Stavka 1 navodi kredit Izmišljeni kredit i ništa na njemu ne plaća: nije izabrana nijedna rata. Ništa nije sačuvano.'))
     expect(mockState.writes).toEqual([])
+  })
+})
+
+// ── A stop is said by what failed (Mintflow final review M1) ────────────────
+//
+// The statement posts each credit payment in 'report' mode and, when one
+// stops, takes the whole post back by its batch (`giveUp`) before the
+// banner shows. So the stop says what failed and never what stands: after
+// the take-back nothing is saved, and the instalment stamped with the bank
+// line is reset. The whole banner is pinned, both when the take-back works
+// and when it is refused.
+
+describe('a credit payment whose instalment link is refused', () => {
+  const refuseLink = () => {
+    mockState.refuseUpdate = (table, payload) =>
+      (table === 'transactions' && 'credit_installment_id' in payload ? 'permission denied' : undefined)
+  }
+
+  it('stops, says only what failed, and the take-back leaves nothing saved', async () => {
+    refuseLink()
+    await payInstalment(ANNUITY, '1200', postStops)
+
+    expect(warning()).toBe('Knjiženje je prekinuto: Stavka 1, Izmišljeni kredit: redovi glavnice i kamate za ratu 4 '
+      + 'nisu mogli da se povežu sa njom (permission denied). Ništa nije sačuvano.')
+    expect(mockState.rpcCalls).toContain('delete_statement_cascade')
+  })
+
+  it('when the take-back is refused too, says what failed and then what could not be removed', async () => {
+    refuseLink()
+    mockState.rpcError.delete_statement_cascade = 'brisanje odbijeno'
+    await payInstalment(ANNUITY, '1200', postStops)
+
+    expect(warning()).toBe('Knjiženje je prekinuto: Stavka 1, Izmišljeni kredit: redovi glavnice i kamate za ratu 4 '
+      + 'nisu mogli da se povežu sa njom (permission denied). Već upisano nije moglo da se ukloni: brisanje odbijeno. '
+      + 'Izvod je zato proknjižen samo delimično i zapisan je među prethodnim uvozima: administrator ili vlasnik treba '
+      + 'da ga obriše preko „Obriši izvod“, a zatim da se izvod ponovo proknjiži.')
   })
 })

@@ -23,7 +23,10 @@
 // 'report' is the statement's. A statement posts many lines in a loop and
 // takes back what it posted, by its batch, when it stops; this mode leaves
 // that to it: a refusal returns `ok: false` with the writes listed, and the
-// run's own stop reports it. On a revolving line it records the movement FIRST
+// run's own stop reports it. So a refusal says what failed and never what
+// stands: by the time it is read, the take-back has run and says for itself
+// whether it worked (Mintflow final review M1; in FlowBase every 'report'
+// stop is taken back). On a revolving line it records the movement FIRST
 // and treats a refused leg after it as a note, because by then the repayment
 // is on file and a stop would hide it.
 //
@@ -382,13 +385,11 @@ export async function postCreditPayment(
       const both = split.principal > 0 && split.interest > 0
       const rows = both ? 'redovi glavnice i kamate' : split.principal > 0 ? 'red glavnice' : 'red kamate'
       const why = said(linkErr, `odgovorilo redova: ${linked?.length ?? 0} od ${instLegIds.length}`)
-      // 'report' leaves what it wrote standing, so the instalment holds this
-      // payment's amount. 'undo' takes it all back, so nothing is said to
-      // stand: the take-back says for itself whether it worked.
-      return failed(onFailure === 'report'
-        ? `${label}: rata ${inst.installment_no} je primila iznos ovog plaćanja, ali `
-          + `${both ? 'njeni redovi glavnice i kamate nisu mogli da se povežu' : `njen ${rows} nije mogao da se poveže`} sa njom (${why}).`
-        : `${label}: ${rows} za ratu ${inst.installment_no} ${both ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom (${why}).`)
+      // Said by what failed, never by what stands, in both modes: 'undo'
+      // takes it all back here, and in FlowBase the one caller of 'report'
+      // (the statement dialog) stops and takes the post back by its batch.
+      // Each take-back says for itself whether it worked.
+      return failed(`${label}: ${rows} za ratu ${inst.installment_no} ${both ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom (${why}).`)
     }
   }
 
