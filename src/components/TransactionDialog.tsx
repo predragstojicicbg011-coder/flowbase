@@ -35,6 +35,9 @@ import {
 } from '../services/settlementCheck'
 import { orderedForDifference, findCurrencyDifference } from '../services/quickFillStore'
 import { creditLegsFrom, creditNote, allocatePayment, type CreditLegs } from '../services/creditClassification'
+import {
+  holdsMoney, instalmentDues, readBookedLegs, splitAsBefore, splitAsBeforeNote,
+} from '../services/creditInstalmentDues'
 import { CREDIT_ROLES } from '../services/systemCategories'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import SystemCategoryNotice from './SystemCategoryNotice'
@@ -2019,7 +2022,8 @@ export default function TransactionDialog({
             date: txDate,
             statementNumber: statement || null,
             payment: booked,
-            credit: { id: selectedCreditId, name: creditName, currency: theCredit?.currency },
+            // `known`: a credit not loaded prints as 'Kredit', and no note is matched on that.
+            credit: { id: selectedCreditId, name: creditName, currency: theCredit?.currency, known: !!theCredit },
             creditHeads,
             installmentIds: sortedInstIds,
             repayment,
@@ -2312,7 +2316,8 @@ export default function TransactionDialog({
             date: txDate,
             statementNumber: statement || null,
             payment: booked,
-            credit: { id: selectedCreditId, name: creditName, currency: legs.currency },
+            // `known`: a credit not loaded prints as 'Kredit', and no note is matched on that.
+            credit: { id: selectedCreditId, name: creditName, currency: legs.currency, known: credits.some(c => c.id === selectedCreditId) },
             creditHeads: creditHeads!,
             installmentIds: sortedInstIds,
             repayment,
@@ -2553,6 +2558,24 @@ export default function TransactionDialog({
           .map(i => i.id)
         const allInstIds = [...sortedInstIds, ...overflowIds]
 
+        /** An instalment as this save reads it: re-read on a re-post, else as listed. */
+        const instFor = (instId: string) => (recrediting
+          ? freshSelected.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId)
+          : creditInstallments.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId))
+
+        // What each instalment still owes on each part is what its own live
+        // rows booked to that part, read once for all of them: a principal
+        // payment after the interest line finds the principal still due. Only
+        // instalments that already hold money are read -- with nothing paid,
+        // every part is due either way -- and none at all when none does. A
+        // read that fails, or rows that do not add up to paid_amount, leave
+        // the principal-first reading of it, and a note says so (Mintflow
+        // 37aca16, 4818e0f). The credit's own name, never the 'Kredit' a
+        // missing one is written as.
+        const bookedName = credits.find(c => c.id === selectedCreditId)?.name ?? null
+        const heldIds = allInstIds.filter(id => holdsMoney(instFor(id)?.paid_amount))
+        const bookedLegs = heldIds.length > 0 ? await readBookedLegs(supabase, bookedName, heldIds) : []
+
         // The payment's id: its first leg, whichever that is, made so the
         // moment it is written (`anchorPayment`). Every later leg names it.
         //
@@ -2569,15 +2592,14 @@ export default function TransactionDialog({
           if (remaining <= 0.01) break
 
           // Get installment data
-          const inst = recrediting
-            ? freshSelected.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId)
-            : creditInstallments.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId)
+          const inst = instFor(instId)
           if (!inst) continue
 
           // Account for already paid amount (partial from previous payment)
           const alreadyPaid = inst.paid_amount || 0
-          const remainingPrincipal = Math.max(0, inst.principal_amount - alreadyPaid)
-          const remainingInterest = Math.max(0, inst.interest_amount - Math.max(0, alreadyPaid - inst.principal_amount))
+          const due = instalmentDues(inst, holdsMoney(inst.paid_amount) ? bookedLegs : [], bookedName)
+          const remainingPrincipal = due.principal
+          const remainingInterest = due.interest
           const remainingTotal = remainingPrincipal + remainingInterest
 
           if (remainingTotal <= 0.01) continue  // already fully paid
@@ -2701,6 +2723,12 @@ export default function TransactionDialog({
                 + `(${linkErr ? String(linkErr.message).replace(/\.+$/, '') : `odgovorilo redova: ${linkedRows?.length ?? 0} od ${instLegIds.length}`}) — `
                 + 'stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.')
             }
+          }
+
+          // Everything stands; the split was the old one on an instalment
+          // that already held money, so the owner is told to look. Not a stop.
+          if (splitAsBefore(due, inst.paid_amount, instPaid)) {
+            creditNotes.push(splitAsBeforeNote(creditName, inst.installment_no))
           }
         }
 

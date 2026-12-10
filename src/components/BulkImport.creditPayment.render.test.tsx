@@ -1,6 +1,7 @@
 import React from 'react'
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
 import BulkImport from './BulkImport'
+import { creditNote } from '../services/creditClassification'
 
 // ── A credit payment belongs to its import ──────────────────────────────────
 //
@@ -487,6 +488,73 @@ describe('closing the annuity it pays', () => {
       '28.11.2026. Otplata rate kredita, Anuitet A: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: dozvola odbijena.')
     expect(bankLine()).toBeTruthy()
     expect(mockState.updated.filter(u => u.table === 'credit_installments')).toHaveLength(1)
+  })
+})
+
+// ── Two lines paying one instalment ────────────────────────────────────────
+//
+// A bank that pays each instalment with a principal line and an interest line
+// on the same day: the interest line is already posted, and this import's
+// principal line must find all of the principal still due and none of the
+// interest. Read principal-first from `paid_amount`, it was spread over both
+// legs and the interest was booked twice (Mintflow 37aca16, 4818e0f).
+describe('the principal line of an instalment whose interest line is already posted', () => {
+  const INTEREST = 784.4
+  const principalLine = line({
+    1: '28.11.2026', 2: '45', 3: 'RSD', 5: '1.000,00',
+    11: 'Izmišljena Banka ad', 12: 'Naplata glavnice kredita',
+  })
+  const interestLeg = (over: Record<string, unknown> = {}) => ({
+    id: 'leg-i', type: 'credit_payment', pl_impact: true, deleted_at: null, import_hash: null,
+    pl_category: 'Krediti', pl_subcategory: 'Kamata na kredite', amount: INTEREST, currency: 'RSD',
+    note: creditNote('interest', 'Izmišljeni kredit', 2, INTEREST, 'Naplata redovne kamate', 'RSD'),
+    credit_payment_id: 'line-i', credit_installment_id: 'i-2',
+    ...over,
+  })
+  const payPrincipalLine = async (legsOnFile: any[]) => {
+    mockState.tables.credit_installments = [{ ...INSTALMENT, paid_amount: INTEREST }]
+    mockState.tables.transactions = legsOnFile
+    await importOneRow(principalLine)
+    fireEvent.click(screen.getByText(/Naplata glavnice kredita/))
+    await waitFor(() => expect(typeSelect()).toBeTruthy())
+    fireEvent.change(typeSelect(), { target: { value: 'credit_payment' } })
+    await waitFor(() => expect(mockProps.credit).not.toBeNull())
+    await act(async () => { await mockProps.credit.onCreditChange('cr-1') })
+    await waitFor(() => expect(mockProps.credit.installments).toHaveLength(1))
+    act(() => { mockProps.credit.onToggle('i-2') })
+    await waitFor(() => expect(mockProps.credit.selectedInstallmentIds).toEqual(['i-2']))
+    fireEvent.click(screen.getByText('✓ Prihvati sve'))
+    fireEvent.click(await screen.findByText('Proknjiži (1)'))
+    await screen.findByText('Uvoz je završen.')
+  }
+  const split = () => legs().map(r => [r.pl_subcategory, r.amount])
+  const marked = () => mockState.updated.filter(u => u.table === 'credit_installments').map(u => u.payload)
+
+  const SPLIT_AS_BEFORE = '28.11.2026. Naplata glavnice kredita, Izmišljeni kredit, rata #2: ono što je na njoj već '
+    + 'plaćeno nije moglo da se pročita posebno za glavnicu i kamatu, pa je ovo plaćanje podeljeno kao ranije '
+    + '(prvo glavnica). Proverite njene redove glavnice i kamate.'
+
+  it('pays principal only, and the instalment is paid', async () => {
+    await payPrincipalLine([interestLeg()])
+    expect(split()).toEqual([['Otplata glavnice', 1000]])
+    expect(marked()).toEqual([expect.objectContaining({ status: 'paid', paid_amount: 1784.4 })])
+    expect(page()).not.toContain('podeljeno kao ranije')
+  })
+
+  it('counts an interest row with no instalment link whose note names the instalment', async () => {
+    await payPrincipalLine([interestLeg({ credit_installment_id: null })])
+    expect(split()).toEqual([['Otplata glavnice', 1000]])
+    expect(page()).not.toContain('podeljeno kao ranije')
+  })
+
+  it('falls back to principal first when no row accounts for what the instalment holds, and says so', async () => {
+    // paid_amount was set by hand, or by a row this read cannot place: the
+    // reading it always had stands.
+    await payPrincipalLine([])
+    expect(split()).toEqual([['Otplata glavnice', 215.6], ['Kamata na kredite', 784.4]])
+    // Said on the done screen, and nothing stopped: the instalment is marked.
+    expect(page()).toContain(SPLIT_AS_BEFORE)
+    expect(marked()).toEqual([expect.objectContaining({ status: 'paid', paid_amount: 1784.4 })])
   })
 })
 

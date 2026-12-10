@@ -50,6 +50,9 @@ import type { CreditMovement } from './creditMovements'
 import { creditLegBooker, type PaymentBook } from './creditPayment'
 import { allocatePayment, creditNote, type CreditLegs } from './creditClassification'
 import {
+  bookedLegsReader, instalmentDues, splitAsBefore, splitAsBeforeNote,
+} from './creditInstalmentDues'
+import {
   recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote, type MovementClient,
 } from './recordCreditMovement'
 import { round2 } from './bookAmounts'
@@ -75,8 +78,13 @@ export interface CreditPostingInput {
    * last one takes the rounding (`creditLegBooker`).
    */
   payment: PaymentBook
-  /** `currency` is the credit's own (RSD or EUR), checked before the first write. */
-  credit: { id: string; name: string; currency: unknown }
+  /**
+   * `currency` is the credit's own (RSD or EUR), checked before the first
+   * write. `known` false: the credit is not loaded and `name` is the
+   * placeholder the notes print ('Kredit'). Its rows are then counted by
+   * instalment link only, never by a note that happens to hold the placeholder.
+   */
+  credit: { id: string; name: string; currency: unknown; known?: boolean }
   /** The principal and interest headings: the owner's system categories. */
   creditHeads: CreditLegs
   /** Settled in this order. Only these: what is left after them goes nowhere. */
@@ -266,6 +274,14 @@ export async function postCreditPayment(
   // split leg by leg against what each still owes, and the instalment records
   // what is now paid rather than being declared settled: the second line of a
   // split instalment has to find the remainder still outstanding.
+  //
+  // What each instalment still owes on each part is what its own live rows
+  // booked to that part (`instalmentDues`), read at most once, and only when
+  // an instalment already holds money. A read that fails, or rows that do not
+  // add up to `paid_amount`, leave the principal-first reading of it, and a
+  // note says so (Mintflow 37aca16, 4818e0f).
+  const bookedName = credit.known === false ? null : credit.name
+  const legsFor = bookedLegsReader(client, bookedName)
   let remaining = paid
   let settled = 0
   for (const instId of input.installmentIds) {
@@ -288,9 +304,11 @@ export async function postCreditPayment(
     const already = Number(inst.paid_amount) || 0
     const principal = Number(inst.principal_amount) || 0
     const interest = Number(inst.interest_amount) || 0
-    const duePrincipal = Math.max(0, principal - already)
-    const dueInterest = Math.max(0, interest - Math.max(0, already - principal))
-    const split = allocatePayment(remaining, duePrincipal, dueInterest)
+    const due = instalmentDues(
+      inst,
+      await legsFor(inst.paid_amount, input.installmentIds.slice(input.installmentIds.indexOf(instId))),
+      bookedName)
+    const split = allocatePayment(remaining, due.principal, due.interest)
     const paidHere = split.principal + split.interest
     if (paidHere <= 0) continue
     remaining -= paidHere
@@ -391,6 +409,10 @@ export async function postCreditPayment(
       // Each take-back says for itself whether it worked.
       return failed(`${label}: ${rows} za ratu ${inst.installment_no} ${both ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom (${why}).`)
     }
+
+    // Everything stands; the split was the old one on an instalment that
+    // already held money, so the owner is told to look. Not a stop.
+    if (splitAsBefore(due, inst.paid_amount, paidHere)) notes.push(splitAsBeforeNote(label, inst.installment_no))
   }
 
   return { ok: true, settled: round2(settled), notes, scheduleWrote, writes }

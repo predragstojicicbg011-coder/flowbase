@@ -57,6 +57,9 @@ import {
   claimNotice, freeForRow, isHiddenForRow, type ClaimRow, type OpenInvoice,
 } from '../services/invoiceClaims'
 import { creditLegsFrom, creditNote, allocatePayment, type CreditLegs } from '../services/creditClassification'
+import {
+  bookedLegsReader, instalmentDues, splitAsBefore, splitAsBeforeNote,
+} from '../services/creditInstalmentDues'
 import { CREDIT_ROLES } from '../services/systemCategories'
 import { useSystemCategories } from '../contexts/SystemCategoriesContext'
 import SystemCategoryNotice from './SystemCategoryNotice'
@@ -2402,6 +2405,16 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         // (amount_rsd za RSD kredit, amount_eur za EUR kredit)
         let remaining = legs.payable
 
+        // What each ticked instalment still owes on each part is what its own
+        // live rows booked to that part: a principal line posted after its
+        // interest line finds the principal still due. Read at most once per
+        // row, and only when an instalment already holds money. A read that
+        // fails, or rows that do not add up to paid_amount, leave the
+        // principal-first reading of it, and a note says so (Mintflow
+        // 37aca16, 4818e0f). The credit's own name, never the 'Kredit' a
+        // missing one is written as.
+        const legsFor = bookedLegsReader(supabase, credit?.name ?? null)
+
         for (const instId of row.override_installment_ids) {
           if (remaining <= 0.005) break
 
@@ -2419,8 +2432,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 
           // Uzmi u obzir već plaćeni iznos (partial iz prethodnih plaćanja)
           const alreadyPaid = inst.paid_amount || 0
-          const remainingPrincipal = Math.max(0, inst.principal_amount - alreadyPaid)
-          const remainingInterest = Math.max(0, inst.interest_amount - Math.max(0, alreadyPaid - inst.principal_amount))
+          const due = instalmentDues(
+            inst,
+            await legsFor(inst.paid_amount, row.override_installment_ids.slice(row.override_installment_ids.indexOf(instId))),
+            credit?.name ?? null)
+          const remainingPrincipal = due.principal
+          const remainingInterest = due.interest
           const remainingTotal = remainingPrincipal + remainingInterest
 
           if (remainingTotal <= 0.005) continue // već potpuno plaćeno
@@ -2534,6 +2551,12 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                 + `${bothRows ? 'nisu mogli da se povežu' : 'nije mogao da se poveže'} sa njom `
                 + `(${linkErr ? withoutStop(String(linkErr.message)) : `odgovorilo redova: ${linked?.length ?? 0} od ${instLegIds.length}`}).`)
             }
+          }
+
+          // Everything stands; the split was the old one on an instalment
+          // that already held money, so the owner is told to look. Not a stop.
+          if (splitAsBefore(due, inst.paid_amount, instPaid)) {
+            notesToActOn.push(splitAsBeforeNote(`${label}, ${creditName}`, inst.installment_no))
           }
         }
 

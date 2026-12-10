@@ -1,6 +1,6 @@
 import { fakeDb } from './fakeDb.testkit'
 import { postCreditPayment, undoCreditPayment, type CreditPostingInput } from './creditPosting'
-import { creditLegsFrom } from './creditClassification'
+import { creditLegsFrom, creditNote } from './creditClassification'
 import { TEST_SYSTEM_CATEGORIES } from './systemCategories.fixture'
 import { round2 } from './bookAmounts'
 
@@ -551,5 +551,252 @@ describe('undoing a payment', () => {
     expect(undone.ok).toBe(false)
     // The instalment is still put back: one refused step does not stop the rest.
     expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', paid_amount: 0, transaction_id: null })
+  })
+})
+
+// ── What is still due is what was booked to each part ───────────────────────
+//
+// One bank pays an instalment with two lines on one day: one carries the
+// principal, the other the interest, and each is posted as its own payment
+// against the same instalment. Read principal-first from `paid_amount`, the
+// interest line posted first made the principal line look like a mix of
+// both: interest was booked twice and principal short by as much. What is due
+// on each part is now what that part's own live legs leave unpaid (Mintflow
+// 37aca16, 4818e0f).
+describe('postCreditPayment, two lines paying one instalment', () => {
+  const P = 3620.45
+  const I = 187.3
+  const SPLIT = { principal_amount: P, interest_amount: I }
+
+  const two = (installments: any[], legs: any[] = []) => fakeDb({
+    transactions: [
+      { id: 'bank-1', type: 'credit_payment', pl_impact: false, amount: I },
+      { id: 'bank-2', type: 'credit_payment', pl_impact: false, amount: P },
+      ...legs,
+    ],
+    credit_installments: installments,
+    credit_movements: [],
+  })
+  const line = (bankLineId: string, amount: number, over: Partial<CreditPostingInput> = {}) => input({
+    bankLineId, payment: rsd(amount), ...over,
+  })
+  /** A leg already on file, as an earlier payment left it. */
+  const booked = (id: string, kind: 'principal' | 'interest', amount: number, over: Record<string, unknown> = {}) => ({
+    id, type: 'credit_payment', pl_impact: true, deleted_at: null, amount, currency: 'RSD',
+    ...(kind === 'principal' ? HEADS.principal : HEADS.interest),
+    note: creditNote(kind, 'Linija Primer', 1, amount, null, 'RSD'),
+    credit_payment_id: `pay-${id}`, credit_installment_id: 'inst-1',
+    ...over,
+  })
+  const legsOfLine = (db: ReturnType<typeof fakeDb>, bankLineId: string) => legsOf(db)
+    .filter(l => l.credit_payment_id === bankLineId)
+    .map(l => [l.pl_subcategory === HEADS.principal.pl_subcategory ? 'glavnica' : 'kamata', l.amount])
+
+  /** The client, with every read of `transactions` refused. */
+  const legReadFails = (db: ReturnType<typeof fakeDb>) => ({
+    ...db.client,
+    from: (table: string) => {
+      const b = db.client.from(table)
+      if (table !== 'transactions') return b
+      // A write sets its op on the builder before it is awaited; a read never does.
+      const state = { isRead: true }
+      for (const op of ['insert', 'update', 'delete']) {
+        const orig = b[op]
+        b[op] = (...a: any[]) => { state.isRead = false; return orig(...a) }
+      }
+      const then = b.then
+      b.then = (ok: any, err: any) => (state.isRead
+        ? Promise.resolve({ data: null, error: { message: 'veza je prekinuta' } }).then(ok, err)
+        : then(ok, err))
+      return b
+    },
+  })
+
+  /** The client, recording every or() filter it is given. */
+  const recordingOr = (db: ReturnType<typeof fakeDb>, ors: string[]) => ({
+    ...db.client,
+    from: (table: string) => {
+      const b = db.client.from(table)
+      const or = b.or
+      b.or = (expr: string) => { ors.push(expr); return or(expr) }
+      return b
+    },
+  })
+
+  it('the principal line after the interest line pays principal only', async () => {
+    const db = two([inst('inst-1', 1, SPLIT)])
+    expect(await postCreditPayment(db.client, line('bank-1', I), 'report')).toMatchObject({ ok: true, settled: I })
+    expect(legsOfLine(db, 'bank-1')).toEqual([['kamata', I]])
+
+    const res = await postCreditPayment(db.client, line('bank-2', P), 'report')
+    expect(res).toMatchObject({ ok: true, settled: P })
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', paid_amount: 3807.75, transaction_id: 'bank-2' })
+    // Split by its legs: nothing to say.
+    expect(res.ok && res.notes).toEqual([])
+  })
+
+  it('the interest line after the principal line pays interest only', async () => {
+    const db = two([inst('inst-1', 1, SPLIT)])
+    await postCreditPayment(db.client, line('bank-2', P), 'report')
+    const res = await postCreditPayment(db.client, line('bank-1', I), 'report')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+    expect(legsOfLine(db, 'bank-1')).toEqual([['kamata', I]])
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', paid_amount: 3807.75 })
+    expect(res.ok && res.notes).toEqual([])
+  })
+
+  it('in undo mode too, the principal line after the interest line pays principal only', async () => {
+    const db = two([inst('inst-1', 1, SPLIT)])
+    await postCreditPayment(db.client, line('bank-1', I), 'undo')
+    await postCreditPayment(db.client, line('bank-2', P), 'undo')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+  })
+
+  it('one line paying the whole instalment still splits into both legs', async () => {
+    const db = two([inst('inst-1', 1, SPLIT)])
+    await postCreditPayment(db.client, line('bank-1', 3807.75), 'report')
+    expect(legsOfLine(db, 'bank-1')).toEqual([['glavnica', P], ['kamata', I]])
+  })
+
+  it('a part payment is spread as allocatePayment spreads it, principal first', async () => {
+    const db = two([inst('inst-1', 1, SPLIT)])
+    await postCreditPayment(db.client, line('bank-1', 1000), 'report')
+    expect(legsOfLine(db, 'bank-1')).toEqual([['glavnica', 1000]])
+    // The rest of it, on a later line: what is left of each part.
+    const res = await postCreditPayment(db.client, line('bank-2', 2807.75), 'report')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', 2620.45], ['kamata', I]])
+    expect(res.ok && res.notes).toEqual([])
+  })
+
+  it('a booked interest leg with no instalment link counts when its note names the instalment', async () => {
+    // A leg from before the link existed: its label, the credit's name and
+    // `#n` followed by a space, a bar or the end -- in either shape written.
+    for (const note of [
+      creditNote('interest', 'Linija Primer', 1, I, 'tekst banke', 'RSD'),
+      'Interest — Linija Primer #1 (€1.60) | bank line: tekst banke',
+    ]) {
+      const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })], [
+        booked('old-i', 'interest', I, { credit_installment_id: null, note }),
+      ])
+      // eslint-disable-next-line no-await-in-loop
+      await postCreditPayment(db.client, line('bank-2', P), 'report')
+      expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+    }
+  })
+
+  it('a leg of another instalment of the same credit is not counted (#1 is not #10)', async () => {
+    const db = two([
+      inst('inst-1', 1, { ...SPLIT, paid_amount: I }),
+      inst('inst-10', 10, { ...SPLIT, paid_amount: I }),
+    ], [
+      booked('i-1', 'interest', I),
+      // Unlinked, of #10: `#1` is followed by `0`, so it is not #1's.
+      booked('old-10', 'interest', I, { credit_installment_id: null, note: creditNote('interest', 'Linija Primer', 10, I, null, 'RSD') }),
+      // Linked to #10, whose typed wording happens to quote `#1`: a leg
+      // linked to another instalment never counts, whatever its note says.
+      booked('i-10', 'interest', I, { credit_installment_id: 'inst-10', note: creditNote('interest', 'Linija Primer', 10, I, 'Linija Primer #1 ', 'RSD') }),
+      // Unlinked, of #10, with `#1` in the bank's wording only.
+      booked('old-10b', 'interest', I, { credit_installment_id: null, note: creditNote('interest', 'Linija Primer', 10, I, 'Linija Primer #1 ', 'RSD') }),
+      // Unlinked, of another credit's #1.
+      booked('other', 'interest', I, { credit_installment_id: null, note: creditNote('interest', 'Druga Linija', 1, I, null, 'RSD') }),
+    ])
+    const res = await postCreditPayment(db.client, line('bank-2', P), 'report')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+    expect(res.ok && res.notes).toEqual([])
+  })
+
+  it('a deleted leg, or a row off the P&L, is not counted', async () => {
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })], [
+      booked('i-1', 'interest', I),
+      booked('gone', 'principal', 500, { deleted_at: '2026-11-01T00:00:00Z' }),
+      booked('bankline', 'principal', 500, { pl_impact: false }),
+    ])
+    await postCreditPayment(db.client, line('bank-2', P), 'report')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+  })
+
+  it('tells the parts apart by the label, whatever heading the owner gave them', async () => {
+    // The interest leg on file was posted under the principal's heading (the
+    // two headings may be one, or have been changed since): it is interest.
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })], [
+      booked('i-1', 'interest', I, { ...HEADS.principal }),
+    ])
+    await postCreditPayment(db.client, line('bank-2', P), 'report')
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+  })
+
+  const SPLIT_AS_BEFORE = 'Stavka 1, Linija Primer, rata #1: ono što je na njoj već plaćeno nije moglo da se pročita '
+    + 'posebno za glavnicu i kamatu, pa je ovo plaćanje podeljeno kao ranije (prvo glavnica). '
+    + 'Proverite njene redove glavnice i kamate.'
+
+  it('falls back to principal first when the legs disagree with paid_amount, and says so', async () => {
+    // A hand correction: paid_amount holds the interest, and no leg does.
+    // What was booked cannot be told, so the old reading stands -- and the
+    // owner is told to look, without anything being stopped.
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })])
+    const res = await postCreditPayment(db.client, line('bank-2', P), 'report')
+    expect(res).toMatchObject({ ok: true, notes: [SPLIT_AS_BEFORE] })
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', 3433.15], ['kamata', I]])
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'paid', transaction_id: 'bank-2' })
+  })
+
+  it('falls back to principal first when the legs cannot be read, and says so', async () => {
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })], [booked('i-1', 'interest', I)])
+    const res = await postCreditPayment(legReadFails(db), line('bank-2', P), 'report')
+    expect(res).toMatchObject({ ok: true, notes: [SPLIT_AS_BEFORE] })
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', 3433.15], ['kamata', I]])
+  })
+
+  it('in undo mode the note comes back with the posting', async () => {
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })])
+    expect(await postCreditPayment(db.client, line('bank-2', P), 'undo')).toMatchObject({ ok: true, notes: [SPLIT_AS_BEFORE] })
+  })
+
+  it('an instalment that holds nothing reads no legs and says nothing', async () => {
+    // With nothing paid both readings owe the whole of each part, so the
+    // legs are not read at all: a refused read cannot even be met.
+    const db = two([inst('inst-1', 1, SPLIT)])
+    const res = await postCreditPayment(legReadFails(db), line('bank-2', P), 'report')
+    expect(res).toMatchObject({ ok: true, notes: [] })
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+  })
+
+  it('reads the legs once for the payment, from the first instalment that holds money on', async () => {
+    const db = two([
+      inst('inst-1', 1, SPLIT),
+      inst('inst-2', 2, { ...SPLIT, paid_amount: I }),
+      inst('inst-3', 3, { ...SPLIT, paid_amount: I }),
+    ], [
+      booked('i-2', 'interest', I, { credit_installment_id: 'inst-2', note: creditNote('interest', 'Linija Primer', 2, I, null, 'RSD') }),
+      booked('i-3', 'interest', I, { credit_installment_id: 'inst-3', note: creditNote('interest', 'Linija Primer', 3, I, null, 'RSD') }),
+    ])
+    const ors: string[] = []
+    const res = await postCreditPayment(recordingOr(db, ors), line('bank-2', 3807.75 + P + P, {
+      installmentIds: ['inst-1', 'inst-2', 'inst-3'],
+    }), 'report')
+    expect(res).toMatchObject({ ok: true, notes: [] })
+    expect(ors).toEqual(['credit_installment_id.in.(inst-2,inst-3),note.like."*Linija Primer*"'])
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P], ['kamata', I], ['glavnica', P], ['glavnica', P]])
+  })
+
+  it('a credit that is not loaded counts its legs by link only, never by the placeholder in a note', async () => {
+    // 'Kredit' is what a credit that is not loaded prints. Matched on it,
+    // another credit's unlinked #1 leg, posted the same way, would be
+    // counted, the sum would disagree, and the old split would be used
+    // where the link alone is right.
+    const db = two([inst('inst-1', 1, { ...SPLIT, paid_amount: I })], [
+      booked('i-1', 'interest', I),
+      booked('other', 'interest', 50, { credit_installment_id: null, note: creditNote('interest', 'Kredit', 1, 50, null, 'RSD') }),
+    ])
+    const ors: string[] = []
+    const res = await postCreditPayment(recordingOr(db, ors), line('bank-2', P, {
+      credit: { id: 'cr-1', name: 'Kredit', currency: 'RSD', known: false }, label: 'Stavka 1, Kredit',
+    }), 'report')
+    expect(res).toMatchObject({ ok: true, notes: [] })
+    expect(ors).toEqual(['credit_installment_id.in.(inst-1)'])
+    expect(legsOfLine(db, 'bank-2')).toEqual([['glavnica', P]])
+    // The writes still print the name they always printed.
+    expect(legsOf(db).find(l => l.credit_payment_id === 'bank-2').note).toMatch(/^Glavnica — Kredit #1 /)
   })
 })

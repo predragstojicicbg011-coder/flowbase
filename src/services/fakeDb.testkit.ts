@@ -7,11 +7,11 @@
 //
 // What it does, and no more:
 //   - from(table): select / insert / update / delete, narrowed by eq, neq, in,
-//     is and gte, and by or() in the one shape the code under test writes
-//     (`col.is.null` / `col.eq.N`, comma-separated); any other or() throws
-//     when it is built, rather than be guessed at. `.select()` after a write
-//     answers the rows it touched (after an update, as they now are); without
-//     it a write answers `data: null`.
+//     is and gte, and by or() in the shapes the code under test writes
+//     (`col.is.null`, `col.eq.N`, `col.in.(a,b)` and `col.like."*text*"`,
+//     comma-separated); any other or() throws when it is built, rather than be
+//     guessed at. `.select()` after a write answers the rows it touched (after
+//     an update, as they now are); without it a write answers `data: null`.
 //   - order(col) sorts a read ascending on each key in turn (nulls last, as
 //     PostgREST does), and range(from, to) slices it after sorting, inclusive.
 //     order() given an options argument throws: it would not be honoured.
@@ -54,18 +54,63 @@ interface Failure { table: string; op: Op; message: string; when?: (row: any) =>
 export type FakeRpc = (args: Record<string, any>, rows: Record<string, any[]>) =>
   { data?: any; error?: any } | Promise<{ data?: any; error?: any }>
 
-/**
- * `col.is.null` and `col.eq.N`, comma-separated: the one or() the schedule
- * rewrite writes. Anything else throws, so a test cannot pass on a filter the
- * fake did not read.
- */
-const parseOr = (expr: string): [string, 'is' | 'eq', unknown][] =>
-  expr.split(',').map(part => {
-    const m = /^([a-z_][a-z0-9_]*)\.(is|eq)\.(.+)$/.exec(part.trim())
-    if (!m || (m[2] === 'is' && m[3] !== 'null') || (m[2] === 'eq' && !Number.isFinite(Number(m[3])))) {
-      throw new Error(`fakeDb: cannot read or(${expr})`)
+type OrClause = [string, 'is' | 'eq' | 'in' | 'like', unknown]
+
+/** Split at the commas that are not inside brackets or a double-quoted value. */
+const splitTop = (expr: string): string[] => {
+  const parts: string[] = []
+  let depth = 0
+  let quoted = false
+  let cur = ''
+  for (const ch of expr) {
+    if (ch === '"') quoted = !quoted
+    else if (!quoted && ch === '(') depth += 1
+    else if (!quoted && ch === ')') depth -= 1
+    if (ch === ',' && !quoted && depth === 0) {
+      parts.push(cur)
+      cur = ''
+    } else {
+      cur += ch
     }
-    return [m[1], m[2] as 'is' | 'eq', m[2] === 'is' ? null : Number(m[3])]
+  }
+  parts.push(cur)
+  return parts
+}
+
+/** A PostgREST `like` pattern, `*` or `%` any run and `_` any one character, as an anchored RegExp. */
+const likeToRegExp = (pattern: string) => new RegExp(`^${pattern.split('').map(ch => (
+  ch === '*' || ch === '%' ? '[\\s\\S]*'
+    : ch === '_' ? '[\\s\\S]'
+      : ch.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`)
+
+/**
+ * `col.is.null`, `col.eq.N`, `col.in.(a,b)` and `col.like."*text*"` (or
+ * unquoted), comma-separated: the or() shapes the code under test writes
+ * (the schedule rewrite, and `readBookedLegs`). Anything else throws, so a
+ * test cannot pass on a filter the fake did not read.
+ */
+const parseOr = (expr: string): OrClause[] =>
+  splitTop(expr).map(part => {
+    const cannot = () => new Error(`fakeDb: cannot read or(${expr})`)
+    const m = /^([a-z_][a-z0-9_]*)\.(is|eq|in|like)\.([\s\S]+)$/.exec(part.trim())
+    if (!m) throw cannot()
+    const [, col, op, raw] = m
+    if (op === 'is') {
+      if (raw !== 'null') throw cannot()
+      return [col, 'is', null]
+    }
+    if (op === 'eq') {
+      if (!Number.isFinite(Number(raw))) throw cannot()
+      return [col, 'eq', Number(raw)]
+    }
+    if (op === 'in') {
+      const list = /^\(([^()"]*)\)$/.exec(raw)
+      if (!list) throw cannot()
+      return [col, 'in', list[1].split(',')]
+    }
+    const quoted = /^"([^"\\]*)"$/.exec(raw)
+    if (!quoted && /[",()\\]/.test(raw)) throw cannot()
+    return [col, 'like', likeToRegExp(quoted ? quoted[1] : raw)]
   })
 
 /** Ascending, nulls last, as PostgREST orders by default. */
@@ -98,9 +143,12 @@ export function fakeDb(seed: Record<string, any[]>) {
     if (op === 'is') return value === null ? v === null || v === undefined : v === value
     if (op === 'gte') return v !== null && v !== undefined && (v as any) >= (value as any)
     if (op === 'or') {
-      return (value as [string, 'is' | 'eq', unknown][]).some(([c, o, x]) => {
+      return (value as OrClause[]).some(([c, o, x]) => {
         const w = r[c]
-        return o === 'is' ? w === null || w === undefined : w !== null && w !== undefined && Number(w) === x
+        if (o === 'is') return w === null || w === undefined
+        if (o === 'in') return w !== null && w !== undefined && (x as string[]).includes(String(w))
+        if (o === 'like') return typeof w === 'string' && (x as RegExp).test(w)
+        return w !== null && w !== undefined && Number(w) === x
       })
     }
     throw new Error(`fakeDb: no filter ${op}`)

@@ -1074,4 +1074,72 @@ describe('a linked credit payment posted again (recredit)', () => {
     expect(wrote('transactions', 'update').some((w: any) => w.filters.some((f: any) => f[1] === 'leg-d1'))).toBe(false)
     expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: anchor, creditPayment: true }]])
   })
+
+  // ── A principal payment on an instalment whose interest is already paid ──
+  //
+  // One bank pays an instalment with a principal line and an interest line.
+  // With the interest line already posted, a principal payment must find all
+  // of the principal still due and none of the interest: read principal-first
+  // from `paid_amount` it was spread over both legs, and the interest was
+  // booked twice (Mintflow 37aca16, 4818e0f).
+  describe('onto an instalment whose interest is already paid', () => {
+    const principalOnly = () => leg('leg-d1', 'leg-d1', 'inst-1', 'Glavnica', 800, {
+      import_batch_id: null, note: 'Glavnica — Kredit Primer #1 (800,00 RSD) | stavka izvoda: Uneta napomena',
+    })
+    const interestOf2 = (over: Record<string, unknown> = {}) => leg('leg-x', 'leg-x', 'inst-2', 'Kamata', 200, {
+      import_batch_id: null, note: 'Kamata — Kredit Primer #2 (200,00 RSD)', ...over,
+    })
+    const setUp = (rows: any[]) => {
+      db().rows.transactions = rows
+      db().rows.credit_installments = [
+        { ...instalment('inst-1', 1, '2026-11-15', 800), transaction_id: 'leg-d1' },
+        { ...instalment('inst-2', 2, '2026-12-15', 200), transaction_id: 'leg-x' },
+      ]
+    }
+    /** The headings are the test system categories. */
+    const newLegs = () => wrote('transactions').flatMap((w: any) => w.rows)
+      .map((l: any) => [l.pl_subcategory, l.amount, l.note.replace(/ \(.*$/, '')])
+    const SPLIT_AS_BEFORE = 'Kredit Primer, rata #2: ono što je na njoj već plaćeno nije moglo da se pročita posebno '
+      + 'za glavnicu i kamatu, pa je ovo plaćanje podeljeno kao ranije (prvo glavnica). '
+      + 'Proverite njene redove glavnice i kamate.'
+
+    it('the principal payment pays principal only', async () => {
+      setUp([principalOnly(), interestOf2()])
+      await open('leg-d1')
+      await moveToInstalment2()
+      await save()
+
+      expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+      expect(newLegs()).toEqual([['Otplata glavnice', 800, 'Glavnica — Kredit Primer #2']])
+      expect(warning()).not.toContain('podeljeno kao ranije')
+      expect(db().rows.credit_installments.find((i: any) => i.id === 'inst-2'))
+        .toMatchObject({ paid_amount: 1000, status: 'paid' })
+    })
+
+    it('an interest row of #2 with no instalment link counts by its note', async () => {
+      setUp([principalOnly(), interestOf2({ credit_installment_id: null })])
+      await open('leg-d1')
+      await moveToInstalment2()
+      await save()
+
+      expect(newLegs()).toEqual([['Otplata glavnice', 800, 'Glavnica — Kredit Primer #2']])
+      expect(warning()).not.toContain('podeljeno kao ranije')
+    })
+
+    it('falls back to principal first when no row accounts for what the instalment holds, and says so', async () => {
+      setUp([principalOnly()])
+      await open('leg-d1')
+      await moveToInstalment2()
+      await save()
+
+      expect(newLegs()).toEqual([
+        ['Otplata glavnice', 600, 'Glavnica — Kredit Primer #2'],
+        ['Kamata na kredite', 200, 'Kamata — Kredit Primer #2'],
+      ])
+      // Said, and nothing stopped: everything was written and the instalment took it.
+      expect(warning()).toContain(SPLIT_AS_BEFORE)
+      expect(db().rows.credit_installments.find((i: any) => i.id === 'inst-2'))
+        .toMatchObject({ paid_amount: 1000, status: 'paid' })
+    })
+  })
 })

@@ -2385,7 +2385,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             statementNumber: statementNumber || null,
             // `rowBook` above: the line's magnitudes at its date's rates.
             payment: rowBook,
-            credit: { id: row.selected_credit_id, name: theCreditName, currency: credit?.currency },
+            // `known`: a credit not loaded prints as 'Kredit', and no note is matched on that.
+            credit: { id: row.selected_credit_id, name: theCreditName, currency: credit?.currency, known: !!credit },
             creditHeads: creditHeads!,
             installmentIds: row.selected_installment_ids,
             repayment: repaid ?? null,
