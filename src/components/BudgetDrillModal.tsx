@@ -282,7 +282,7 @@ export default function BudgetDrillModal({
             )}
 
           {/* 2 — the ledger. Handed in by the page, so it is literally the set
-              `applyLedger` moved the figure with, in the order it read them. */}
+              the tree moved the figure with, in the order it replays them. */}
           <div style={em.sectionTitle}>Izmene</div>
           {ledgerEntries.length === 0
             ? <div style={dm.nothing}>Nikad menjano — ovo je iznos preuzet iz referentnog meseca.</div>

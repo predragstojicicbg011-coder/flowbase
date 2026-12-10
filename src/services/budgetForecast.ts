@@ -624,6 +624,17 @@ export interface Adjustment {
   seed_rsd?: number | null
   /** The same seed in EUR — read off the EUR actuals it was seeded from. */
   seed_eur?: number | null
+  /**
+   * What this entry adds to the node it lands on, in whichever branch is
+   * open, in RSD: its own delta, plus — on the newest entry of its group that
+   * records a base — the difference between that base and its home node's
+   * seed today. Set by `homeLedger` in `budgetTree`; NOT a database column.
+   * The budget tree sums this, not `amount_rsd`, so the Sektor and P&L views
+   * add the same amount for every entry.
+   */
+  effective_rsd?: number
+  /** The same in EUR; null where the entry has no EUR figure. */
+  effective_eur?: number | null
 }
 
 /**
@@ -681,21 +692,53 @@ export function ledgerFigure(a: Adjustment, currency: BudgetCurrency): number {
  *
  * It also means one re-typed figure anchors a drifted line again, which is the
  * whole of the repair for everything recorded before this existed.
+ *
+ * ── ONE BASE PER LEDGER, AND WHY THE BUDGET TREE NO LONGER CALLS THIS ───────
+ *
+ * This returns ONE base for a ledger, and the budget tree's nodes do not hold
+ * one ledger. The two branches are the same three levels read in two orders,
+ * so entries typed on different lines meet on one node in the other branch —
+ * a sector's line spans several P&L lines, one P&L line spans several
+ * sectors — and a node's own seed is then not the seed any of its entries
+ * recorded. Replayed on that node, a merged node kept one base of several,
+ * and an entry landing on a `Nedodeljeno` node counted its recorded base
+ * against a seed it was never measured on, so the two branches stopped
+ * totalling the same. The owner's ruling (2026-12-10): the totals must agree.
+ *
+ * So `budgetTree` decides, once per entry, what the entry ADDS, measured
+ * against the Sektor node it was typed on (`homeLedger`; the Sektor branch is
+ * the only one a figure is typed in): the newest recorded base of that node's
+ * ledger less that node's seed today, on the newest pinned entry, and every
+ * delta as it is. The node it was typed on then reads exactly what this
+ * function would have given it, `lastPinned + Σ deltas`, and every other node
+ * an entry lands on gets the same amount, so the branches total the same. The
+ * rule above is unchanged; only who applies it is. This function and
+ * `applyLedger` stay as the statement of that rule, and for their tests.
  */
 export function pinnedBase(
   inLedgerOrder: Adjustment[], liveSeed: number, currency: BudgetCurrency = 'RSD',
 ): number {
   for (let i = inLedgerOrder.length - 1; i >= 0; i--) {
-    const pinned = (inLedgerOrder[i] as any)[`seed_${currency.toLowerCase()}`]
-    if (pinned === null || pinned === undefined) continue
-    // Coerced, and not for tidiness. Postgres `numeric` reaches some clients as
-    // a string, and a string base would make the first `value += delta` a
-    // concatenation: a base of 11900 and a delta of 500 would read 11900500.
-    // A base that cannot be read as a figure is no base at all.
-    const n = Number(pinned)
-    if (Number.isFinite(n)) return n
+    const n = recordedBase(inLedgerOrder[i], currency)
+    if (n !== null) return n
   }
   return liveSeed
+}
+
+/**
+ * The base one entry recorded in `currency`, as a figure, or `null` when it
+ * recorded none.
+ *
+ * Coerced, and not for tidiness. Postgres `numeric` reaches some clients as a
+ * string, and a string base would make the first `value += delta` a
+ * concatenation: a base of 11900 and a delta of 500 would read 11900500. A
+ * base that cannot be read as a figure is no base at all.
+ */
+export function recordedBase(a: Adjustment, currency: BudgetCurrency = 'RSD'): number | null {
+  const pinned = (a as any)[`seed_${currency.toLowerCase()}`]
+  if (pinned === null || pinned === undefined) return null
+  const n = Number(pinned)
+  return Number.isFinite(n) ? n : null
 }
 
 /**

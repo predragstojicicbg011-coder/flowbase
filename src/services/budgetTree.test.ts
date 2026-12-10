@@ -165,13 +165,23 @@ describe('a figure pinned before sub-sectors were removed', () => {
     expect(tree.rolledRsd[MONTH][NODE].budget).toBe(500000)
   })
 
-  it('honours a 0 saved after the cut-over on a P&L sub-category too', async () => {
+  /**
+   * A base recorded in the P&L view is the seed of a P&L line, and the tree
+   * now measures every entry on the sector it lands on there (`homeLedger`,
+   * the owner's ruling of 2026-12-10: budget figures are typed in the Sektor
+   * view only). Honoured on the sector, a P&L line's base would replace the
+   * sector's own seed whenever the two differ, so it is set aside like a base
+   * on a removed level: the amount still counts, and the warning counts the
+   * line as moving until it is typed again in the Sektor view.
+   */
+  it('sets aside a base recorded on a P&L sub-category: it is not the sector\'s', async () => {
     const spent = [actual({ id: 'ovh', amount_rsd: 200000 })]
     const { tree } = await load({ v_pl_entries: spent, budget_adjustments: [
       line({ id: 'a1', level: 'pl_subcategory', amount_rsd: 500000, seed_rsd: 0,
         created_at: '2026-11-20T10:00:00Z' }),
     ] })
-    expect(tree.rolledRsd[MONTH][NODE].budget).toBe(500000)
+    expect(tree.rolledRsd[MONTH][NODE].budget).toBe(700000)
+    expect(tree.homeGroups[MONTH]).toEqual([{ loose: true, typedInPl: true }])
   })
 
   it('lets an old 0 on a former parent follow the live seed', async () => {

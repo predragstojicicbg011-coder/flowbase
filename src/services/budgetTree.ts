@@ -10,11 +10,15 @@
 // page's own toggle, writing the queries a second time, or moving the
 // assembly somewhere both can ask. This is the third.
 //
-// NOTHING HERE WAS REWRITTEN. The body is the page's own `run()`, moved line
-// for line: the closure variables became parameters and `supabase` became a
-// client that is handed in. The arithmetic it calls — `seedFromEntries`,
-// `applyLedger`, `rollUp`, `creditScheduleByMonth` — was already in
-// `budgetForecast` and is untouched.
+// The body began as the page's own `run()`, moved line for line: the closure
+// variables became parameters and `supabase` became a client that is handed
+// in. One part has since been rewritten here, on purpose: what a typed figure
+// adds is decided per entry by `homeLedger`, against the Sektor node it was
+// typed on — every budget figure is typed in the Sektor branch — instead of
+// replaying each node's ledger with `applyLedger` on that node's seed. The
+// replay made the two branches total differently (2026-12-10).
+// `seedFromEntries`, `rollUp` and `creditScheduleByMonth` are still
+// `budgetForecast`'s and are called as they were.
 //
 // Taking the client as an argument is what makes it testable at all. The page
 // passes the real one; a test passes something that answers like PostgREST.
@@ -23,11 +27,12 @@ import { fetchAllPages } from '../utils/fetchAllPages'
 import { countOf, plural } from '../utils/plural'
 import { PROJECT_FILTER_OVERHEAD } from './ledgerFilters'
 import {
-  makeClassKey, valueAt, placeEntry, seedForEntry, projectOfKey,
+  makeClassKey, valueAt, placeEntry, seedForEntry, projectOfKey, type ClassifiedEntry,
 } from './budgetKeys'
 import { getBookRates, rateFor, type BookRates } from './bookAmounts'
 import {
-  seedFromEntries, creditScheduleByMonth, applyLedger, rollUp, figureIn, ledgerReadableIn, pinStillHolds,
+  seedFromEntries, creditScheduleByMonth, rollUp, figureIn, ledgerReadableIn, pinStillHolds,
+  recordedBase, inLedgerOrder,
   type Adjustment, type Installment, type BudgetCurrency,
   type ForecastNode, type RolledNode, type Level,
 } from './budgetForecast'
@@ -52,6 +57,20 @@ export const LEVELS: Record<BranchId, Level[]> = {
   department: ['department'],
   pl: ['pl_category', 'pl_subcategory'],
 }
+
+/**
+ * The one branch a budget figure is typed in. The P&L branch shows the same
+ * figures and writes none.
+ *
+ * The owner's ruling of 2026-12-10, after designs that let a figure be typed
+ * in either branch failed review: the same money could then be pinned on two
+ * overlapping nodes, one per branch, and every correction for that broke
+ * another case. With one branch to type in, every ledger row written from now
+ * on was typed on a node of this branch, and that node is where `homeLedger`
+ * measures it. Rows typed in the P&L view before the ruling stay as they are;
+ * see `homeLedger` for what their recorded base still means.
+ */
+export const TYPED_BRANCH: BranchId = 'department'
 
 export interface BudgetRow {
   key: string
@@ -137,9 +156,33 @@ export interface BudgetTree {
   notCarriedEur: number
   /**
    * nodeKey -> month -> the change ledger, exactly as the cell reads it. Each
-   * entry carries its RSD figure and, where it has one, its EUR figure.
+   * entry carries its RSD figure and, where it has one, its EUR figure, a
+   * carried-over `set` shown as the `adjust` it was resolved into, and
+   * `effective_rsd` / `effective_eur`: what it added to the node. The node's
+   * ledger figure is the sum of those.
    */
   ledgerByNode: Record<string, Record<string, Adjustment[]>>
+  /**
+   * currency -> nodeKey -> month -> project ('' for overhead) -> the base a
+   * figure re-typed on this node, for this project, must record as its
+   * `seed_rsd` / `seed_eur`: the newest base recorded on a figure TYPED on
+   * this node. Keyed by Sektor-branch nodes only, whichever branch the tree
+   * is, because that is the only branch a figure is typed in (`TYPED_BRANCH`).
+   * Absent where nothing recorded one, and then the node's own seed for that
+   * project (`seedByNodeProject`) is the base.
+   *
+   * Not the node's live seed. A re-type's delta is taken against the cell as
+   * it reads, which is the old base plus the old deltas, so the new base has
+   * to be the one the cell is replayed on. Recording the live seed instead
+   * made a figure typed 1100 on a seed of 1000, re-typed to 1500 after the
+   * seed moved to 1200, read 1700. See `homeLedger`.
+   */
+  replayBase: Record<BudgetCurrency, Record<string, Record<string, Record<string, number>>>>
+  /**
+   * month -> one entry per group of ledger entries that share a home node and
+   * a project. What the page's drift warning counts; see `HomeGroup`.
+   */
+  homeGroups: Record<string, HomeGroup[]>
   /**
    * currency -> nodeKey -> month -> project ('' for overhead) -> the seed on
    * that node alone, for that project's lines alone.
@@ -250,7 +293,7 @@ export async function loadBudgetTree(
   }
 
   // The change ledger. Append-only, so this is every change ever recorded
-  // against these months, replayed in `created_at` order by `applyLedger`.
+  // against these months, measured in `created_at` order by `homeLedger`.
   const adjustments = await fetchAllPages<any>((from, to) => {
     let q = client.from('budget_adjustments')
       // `company_id` still rides along, and is still not decoration: a
@@ -260,7 +303,9 @@ export async function loadBudgetTree(
       // `budget_entries` and are resolved against that company's seed.
       // `seed_rsd` / `seed_eur` are what stop a typed figure moving when the benchmark
       // month rolls over. Left out of this list, every cell on the page goes
-      // back to drifting and nothing says so. See `pinnedBase`.
+      // back to drifting and nothing says so. Each is the seed of the
+      // Sektor-branch node the figure was typed on, for its project: that is
+      // the only branch a figure is typed in. See `homeLedger`.
       .select('id, company_id, budget_month, level, pl_category, pl_subcategory, department, project_id, kind, amount_rsd, amount_eur, reason, created_at, seed_rsd, seed_eur')
       .gte('budget_month', `${firstMonth}-01`)
       .lte('budget_month', `${lastMonth}-01`)
@@ -276,32 +321,15 @@ export async function loadBudgetTree(
     return q.order('created_at').order('id').range(from, to)
   })
 
-  const ledger: Record<string, Record<string, Adjustment[]>> = {}
-  /** nodeKey -> its path labels, for entries whose node the tree may lack. */
-  const ledgerPaths = new Map<string, string[]>()
+  /** Every ledger row, a carried-over `set` already resolved, with its month. */
+  const resolved: { entry: LedgerRow; mk: string }[] = []
   for (const a of adjustments) {
-    // Every entry is placed. NOTHING is skipped.
-    //
-    // An adjustment stores the classification it was made on and the level
-    // it sits at; `placeEntry` walks this branch's levels down to it, so an
-    // entry lands on the node it was recorded against and not on some
-    // ancestor. An entry recorded at a level this branch does not show — a
-    // P&L sub-category while the department branch is open — is placed at
-    // the deepest level this branch does carry a value for, under
-    // `Unassigned` when it carries none.
-    //
-    // Skipping it, which is what this used to do, left the amount out of
-    // one branch's total and in the other's: the two then disagreed by
-    // exactly the amount skipped, and the spec's core invariant — the same
-    // money in two orders — was broken by the page that displays it.
-    const placed = placeEntry(a, LEVELS[branch])
-    const nodeKey = `${branch}:${placed.key}`
     // Sliced, not parsed: `budget_month` is a date-only string, so
     // `new Date()` reads it as UTC midnight while `getMonth()` reports
     // local time. West of UTC that files the entry a month early.
     const mk = String(a.budget_month).slice(0, 7)
 
-    // A `set` is resolved into a delta before it reaches `applyLedger`.
+    // A `set` is resolved into a delta before anything measures it.
     //
     // Nothing this app writes is a `set`: `BudgetChangeDialog` only ever
     // inserts `adjust`. Every `set` row in existence came from
@@ -336,20 +364,14 @@ export async function loadBudgetTree(
       seed_rsd: pinStillHolds(a, a.seed_rsd) ? a.seed_rsd : null,
       seed_eur: pinStillHolds(a, a.seed_eur) ? a.seed_eur : null,
     }
-    const entry: Adjustment = a.kind !== 'set' ? { ...a, ...pins } : {
+    const entry: LedgerRow = a.kind !== 'set' ? { ...a, ...pins } : {
       ...a,
       ...pins,
       kind: 'adjust',
       amount_rsd: Number(a.amount_rsd) - seedForEntry(a, seeded.RSD.byCompany, mk),
       amount_eur: eur === null ? null : eur - seedForEntry(a, seeded.EUR.byCompany, mk),
     }
-
-    if (!ledger[nodeKey]) ledger[nodeKey] = {}
-    if (!ledger[nodeKey][mk]) ledger[nodeKey][mk] = []
-    ledger[nodeKey][mk].push(entry)
-    // The labels as walked, not re-split out of the key: a classification
-    // value containing a `|` would come back as more labels than levels.
-    ledgerPaths.set(nodeKey, placed.pathLabels)
+    resolved.push({ entry, mk })
   }
 
   // ── What is already owed ──────────────────────────────────────────────
@@ -465,6 +487,48 @@ export async function loadBudgetTree(
     }
   }
 
+  // What every ledger entry adds, decided against the seeds every node is
+  // seeded from — the credit schedule included. See `homeLedger`.
+  const homed = homeLedger(resolved, seeds)
+
+  const ledger: Record<string, Record<string, Adjustment[]>> = {}
+  /** currency -> nodeKey -> month -> what the ledger adds to this node itself. */
+  const ledgerSum: Record<BudgetCurrency, Record<string, Record<string, number>>> = { RSD: {}, EUR: {} }
+  /** nodeKey -> its path labels, for entries whose node the tree may lack. */
+  const ledgerPaths = new Map<string, string[]>()
+  for (const { entry, mk, effective } of homed.entries) {
+    // Every entry is placed. NOTHING is skipped.
+    //
+    // An adjustment stores the classification it was made on and the level
+    // it sits at; `placeEntry` walks this branch's levels down to it, so an
+    // entry lands on the node it was recorded against and not on some
+    // ancestor. An entry recorded at a level this branch does not show — a
+    // P&L sub-category while the department branch is open — is placed at
+    // the deepest level this branch does carry a value for, under
+    // `Unassigned` when it carries none.
+    //
+    // Skipping it, which is what this used to do, left the amount out of
+    // one branch's total and in the other's: the two then disagreed by
+    // exactly the amount skipped, and the spec's core invariant — the same
+    // money in two orders — was broken by the page that displays it.
+    //
+    // What it adds was decided by `homeLedger`, once, whichever branch this
+    // is; placement only decides where that amount is drawn.
+    const placed = placeEntry(entry, LEVELS[branch])
+    const nodeKey = `${branch}:${placed.key}`
+
+    if (!ledger[nodeKey]) ledger[nodeKey] = {}
+    if (!ledger[nodeKey][mk]) ledger[nodeKey][mk] = []
+    ledger[nodeKey][mk].push({ ...entry, effective_rsd: effective.RSD || 0, effective_eur: effective.EUR })
+    for (const c of CURRENCIES) {
+      if (!ledgerSum[c][nodeKey]) ledgerSum[c][nodeKey] = {}
+      ledgerSum[c][nodeKey][mk] = (ledgerSum[c][nodeKey][mk] || 0) + (effective[c] || 0)
+    }
+    // The labels as walked, not re-split out of the key: a classification
+    // value containing a `|` would come back as more labels than levels.
+    ledgerPaths.set(nodeKey, placed.pathLabels)
+  }
+
   // The rows are one tree whichever currency it is read in.
   const allKeys = new Set<string>([
     ...Object.keys(actualMap.RSD), ...Object.keys(actualMap.EUR),
@@ -571,51 +635,29 @@ export async function loadBudgetTree(
     rowMap[key].classKeys = Array.from(keySets[key] || [])
   }
 
-  // ── The arithmetic, once per month, all of it in budgetForecast ───────
+  // ── The arithmetic, once per month ────────────────────────────────────
   //
-  // `applyLedger` is given the seed and the difference taken back out, so
-  // every entry reaches `rollUp` as a delta — which keeps `rollUp`'s single
-  // rule, budget = seed + ledger + every child, intact for every node
-  // alike. By the time the ledger gets here that is all there is: the
-  // assembly loop above has already resolved each carried-over `set` into
-  // its own branch-independent delta.
+  // A node's ledger is the sum of what its entries ADD, each decided by
+  // `homeLedger` against the Sektor node it was typed on — never a replay on
+  // this node's own seed, because in the P&L branch this node is a different
+  // line. Every entry therefore adds the same amount in either branch, so the
+  // two total the same, and in the Sektor branch the node reads its recorded
+  // base plus every delta: as typed. `rollUp`'s single rule, budget = seed +
+  // ledger + every child, then holds for every node alike.
   //
-  // Replayed PER PROJECT. Each entry pins the seed of its own project's lines
-  // on the node (`pinnedBase`), so it has to be replayed on that project's
-  // seed alone: replaying a site's entry on the node's whole seed would put
-  // every other project's money under the site's pinned base and lose it.
-  // A node whose entries are all overhead — every budget before projects —
-  // has one bucket whose seed is the node's own, which is the old replay.
-  const ledgerDelta = (c: BudgetCurrency, nodeKey: string, mk: string): number => {
-    const entries = ledger[nodeKey]?.[mk] || []
-    if (entries.length === 0) return 0
-    const byProject = new Map<string, Adjustment[]>()
-    for (const a of entries) {
-      const pk = (a.project_id || '').trim()
-      const list = byProject.get(pk) || []
-      list.push(a)
-      byProject.set(pk, list)
-    }
-    let delta = 0
-    byProject.forEach((list, pk) => {
-      const seed = seedByNodeProject[c][nodeKey]?.[mk]?.[pk] || 0
-      delta += applyLedger(seed, list, c) - seed
-    })
-    return delta
-  }
-
+  // Still PER PROJECT, inside `homeLedger`: each entry pins the seed of its
+  // own project's lines on its node, so it is measured against that
+  // project's seed alone, and pinning a site's figure cannot swallow the
+  // overhead seed on the same row.
   const rollIn = (c: BudgetCurrency): Record<string, Record<string, RolledNode>> => {
     const rolledByMonth: Record<string, Record<string, RolledNode>> = {}
     for (const mk of cellMonths) {
-      const nodes: ForecastNode[] = Object.values(rowMap).map(r => {
-        const seed = seedByNode[c][r.key]?.[mk] || 0
-        return {
-          key: r.key, label: r.label, level: r.level, parent: r.parent ?? null,
-          seed,
-          ledger: ledgerDelta(c, r.key, mk),
-          actual: actualByNode[c][r.key]?.[mk] || 0,
-        }
-      })
+      const nodes: ForecastNode[] = Object.values(rowMap).map(r => ({
+        key: r.key, label: r.label, level: r.level, parent: r.parent ?? null,
+        seed: seedByNode[c][r.key]?.[mk] || 0,
+        ledger: ledgerSum[c][r.key]?.[mk] || 0,
+        actual: actualByNode[c][r.key]?.[mk] || 0,
+      }))
       rolledByMonth[mk] = Object.fromEntries(rollUp(nodes).map(n => [n.key, n]))
     }
     return rolledByMonth
@@ -665,5 +707,189 @@ export async function loadBudgetTree(
     creditUnclassified: schedule.RSD.unclassified.length,
     ledgerByNode: ledger,
     seedByNodeProject,
+    replayBase: homed.replayBase,
+    homeGroups: homed.homeGroups,
   }
+}
+
+// ─── What each ledger entry adds ──────────────────────────────────────────────
+
+/** A ledger row as `budget_adjustments` serves it, a `set` already resolved. */
+export type LedgerRow = Adjustment & ClassifiedEntry & {
+  company_id?: string | null
+  budget_month?: string
+}
+
+/** One home group, as far as the page's drift warning needs to know it. */
+export interface HomeGroup {
+  /**
+   * The group still moves with the benchmark: no entry in it records a base
+   * (`seed_rsd`) that holds on its home node. The newest recorded base
+   * anchors the whole group, whichever entry carries it.
+   */
+  loose: boolean
+  /**
+   * The group is loose, and at least one entry in it was typed in the P&L
+   * view, before the P&L view stopped recording budget figures. Told apart
+   * because the warning has to say where to type it again: a P&L cell no
+   * longer opens the change dialog.
+   */
+  typedInPl: boolean
+}
+
+/**
+ * What every ledger entry ADDS to the node it lands on, in either branch, in
+ * both currencies.
+ *
+ * ── WHY ONE AMOUNT PER ENTRY, AND NOT ONE REPLAY PER NODE ──────────────────
+ *
+ * A typed figure is stored as a delta and the base it was measured against,
+ * `seed_rsd` / `seed_eur`: the seed of the node it was TYPED on, for its
+ * project, that afternoon. Replaying a node's ledger on that base is what
+ * makes the figure read back as typed (`pinnedBase`). But the two branches are
+ * the same three levels read in two orders, and in the P&L branch the entry
+ * lands on a different node from the Sektor node it was typed on: a sector's
+ * line spans several P&L lines, one P&L line spans several sectors. Replayed
+ * on THAT node, the recorded base was counted against the wrong seed — in
+ * full on a `Nedodeljeno` node seeded 0, and one of several bases lost on a
+ * merged one — and the two branches disagreed.
+ *
+ * So the base is measured once, against the node it was recorded against,
+ * and turned into an amount:
+ *
+ * 1. HOME. Each entry's home is the Sektor-branch node it lands on there
+ *    (`placeEntry`). Every figure is typed in that branch (`TYPED_BRANCH`).
+ * 2. HOME SEED. That node's seed today, for the entry's project, exactly as
+ *    the tree seeds it (`seedByNodeProject`): the seeds of every key whose
+ *    Sektor-branch levels are the home path, `Nedodeljeno` equal to the
+ *    empty value, nothing a wildcard, and the project matched exactly.
+ * 3. GROUPS. Entries with one home, one month and one project are one
+ *    cell's ledger, in `inLedgerOrder`. If any records a base that holds
+ *    here, the newest one is what the cell is replayed on, and the difference
+ *    between it and the home seed today goes on that entry: `lastPinned −
+ *    homeSeed`. Every entry otherwise adds its own delta. Each currency is
+ *    measured on its own base, as `applyLedger` always did.
+ *
+ * In the Sektor branch the node then reads `homeSeed + (lastPinned −
+ * homeSeed) + Σ deltas` = `lastPinned + Σ deltas`, which is the figure typed
+ * and what it read before any of this. In the P&L branch the same amounts
+ * land wherever placement puts them, so the totals agree by construction, and
+ * a group with no recorded base adds its deltas, as an `adjust` always has.
+ *
+ * ── A BASE HOLDS ONLY ON THE NODE IT WAS RECORDED ON ────────────────────────
+ *
+ * An entry recorded at a level that is not its home's — a figure typed in the
+ * P&L view before that view stopped recording, on a P&L sub-category or
+ * category — recorded the seed of a P&L line. That is not the seed of the
+ * Sektor node it is homed on, and measuring one against the other would add
+ * the difference between two unrelated seeds: a `Nedodeljeno` sector would
+ * read the P&L line's figure in place of its own seed. Such a base is set
+ * aside, as `pinStillHolds` sets aside a base taken on a node that no longer
+ * exists; the entry's amount still counts, and the group is counted as moving
+ * (`HomeGroup.typedInPl`) until the figure is typed again in the Sektor view.
+ * The row itself is not changed.
+ *
+ * Also returns what the page needs and cannot rebuild without re-deciding
+ * homes: the base a re-type on each Sektor node must record (`replayBase`),
+ * and each group's drift state (`homeGroups`).
+ */
+export function homeLedger(
+  resolved: { entry: LedgerRow; mk: string }[],
+  seeds: Record<BudgetCurrency, Record<string, Record<string, number>>>,
+): {
+  entries: { entry: LedgerRow; mk: string; effective: Record<BudgetCurrency, number | null> }[]
+  replayBase: BudgetTree['replayBase']
+  homeGroups: Record<string, HomeGroup[]>
+} {
+  const levels = LEVELS[TYPED_BRANCH]
+  const leafLevel = levels[levels.length - 1]
+  const currencies: BudgetCurrency[] = ['RSD', 'EUR']
+
+  // currency -> `department:${leaf path}` -> month -> project -> seed, summed
+  // the way the tree sums `seedByNodeProject`.
+  const leafSeed: Record<BudgetCurrency, Record<string, Record<string, Record<string, number>>>> = { RSD: {}, EUR: {} }
+  for (const c of currencies) {
+    for (const [ck, byMonth] of Object.entries(seeds[c])) {
+      const parts = ck.split('|')
+      const homeKey = `${TYPED_BRANCH}:${levels.map(l => valueAt(parts, l)).join('|')}`
+      const pk = projectOfKey(ck) || ''
+      if (!leafSeed[c][homeKey]) leafSeed[c][homeKey] = {}
+      for (const [mk, amount] of Object.entries(byMonth)) {
+        if (!leafSeed[c][homeKey][mk]) leafSeed[c][homeKey][mk] = {}
+        leafSeed[c][homeKey][mk][pk] = (leafSeed[c][homeKey][mk][pk] || 0) + (amount || 0)
+      }
+    }
+  }
+
+  type Member = { entry: LedgerRow; mk: string; effective: Record<BudgetCurrency, number | null> }
+  interface Group {
+    homeKey: string
+    leaf: boolean
+    mk: string
+    pk: string
+    members: Member[]
+  }
+  const groups = new Map<string, Group>()
+  const entries: Member[] = []
+  for (const { entry, mk } of resolved) {
+    const placed = placeEntry(entry, levels)
+    const homeKey = `${TYPED_BRANCH}:${placed.key}`
+    const pk = (entry.project_id || '').trim()
+    const id = `${homeKey}\u0000${mk}\u0000${pk}`
+    let g = groups.get(id)
+    if (!g) {
+      g = { homeKey, mk, pk, members: [], leaf: placed.level === leafLevel }
+      groups.set(id, g)
+    }
+    const member: Member = {
+      entry, mk,
+      effective: { RSD: Number(entry.amount_rsd) || 0, EUR: figureIn(entry, 'amount', 'EUR') },
+    }
+    g.members.push(member)
+    entries.push(member)
+  }
+
+  /** The base an entry recorded, where it holds on its home: see above. */
+  const baseHere = (g: Group, e: LedgerRow, c: BudgetCurrency): number | null =>
+    (g.leaf && e.level === leafLevel ? recordedBase(e, c) : null)
+
+  const replayBase: BudgetTree['replayBase'] = { RSD: {}, EUR: {} }
+  const homeGroups: Record<string, HomeGroup[]> = {}
+  const plLevels: string[] = LEVELS.pl
+  for (const g of Array.from(groups.values())) {
+    g.members.sort((a, b) => inLedgerOrder(a.entry, b.entry))
+
+    const loose = !g.members.some(m => baseHere(g, m.entry, 'RSD') !== null)
+    if (!homeGroups[g.mk]) homeGroups[g.mk] = []
+    homeGroups[g.mk].push({
+      loose,
+      typedInPl: loose && g.members.some(m => plLevels.includes(m.entry.level)),
+    })
+
+    for (const c of currencies) {
+      let pinnedAt = -1
+      let pinned = 0
+      for (let i = g.members.length - 1; i >= 0; i--) {
+        const base = baseHere(g, g.members[i].entry, c)
+        if (base === null) continue
+        pinnedAt = i
+        pinned = base
+        break
+      }
+      if (pinnedAt < 0) continue
+      const member = g.members[pinnedAt]
+      // An entry with no figure in this currency makes the whole reading
+      // unavailable in it (`ledgerReadableIn`); nothing to correct.
+      if (member.effective[c] === null) continue
+
+      const homeSeed = leafSeed[c][g.homeKey]?.[g.mk]?.[g.pk] || 0
+      member.effective[c] = (member.effective[c] as number) + pinned - homeSeed
+
+      if (!replayBase[c][g.homeKey]) replayBase[c][g.homeKey] = {}
+      if (!replayBase[c][g.homeKey][g.mk]) replayBase[c][g.homeKey][g.mk] = {}
+      replayBase[c][g.homeKey][g.mk][g.pk] = pinned
+    }
+  }
+
+  return { entries, replayBase, homeGroups }
 }
