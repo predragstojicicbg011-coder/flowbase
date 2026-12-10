@@ -147,6 +147,38 @@ describe('what a budget change records', () => {
   })
 })
 
+/**
+ * A base is recorded on a Sektor leaf only. Anywhere else the figure is a
+ * change by an amount, whose rows below go on following the benchmark, and
+ * the dialog says so instead of promising a figure that will not hold. The
+ * page opens this dialog in the Sektor view only, so this is the guard.
+ */
+describe('a figure typed anywhere but a Sektor leaf', () => {
+  const openOn = (level: string) => render(
+    <BudgetChangeDialog
+      month="2026-11" monthLabel="Novembar 2026"
+      level={level} classification={{ ...classification, pl_subcategory: null, department: null }}
+      rowLabel="Payroll" current={11900} seed={0} seedEur={0}
+      onClose={() => {}} onSaved={() => {}} />)
+
+  it('records no base in either currency, and still records the amount', async () => {
+    openOn('pl_category')
+    typeFigure('12400')
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(rows()[0].amount_rsd).toBe(500)
+    expect(rows()[0].seed_rsd).toBeNull()
+    expect(rows()[0].seed_eur).toBeNull()
+    expect(rows()[0].amount_eur).toBe(4.27)
+  })
+
+  it('does not promise the figure will stay as typed, and says why', () => {
+    openOn('pl_category')
+    expect(screen.queryByText(/promena referentnog meseca ga neće pomeriti/i)).toBeNull()
+    expect(screen.getByText(/Ovo je izmena za iznos: stavke ispod nje i dalje prate referentni mesec/))
+      .toBeTruthy()
+  })
+})
+
 describe('which project a budget change is for', () => {
   const openFor = (props: Record<string, any>) => render(
     <BudgetChangeDialog

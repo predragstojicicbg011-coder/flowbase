@@ -691,48 +691,49 @@ describe('adding a budget line nothing has been spent on', () => {
   })
 
   it('writes a new name into the lookup table, not only into the ledger', async () => {
-    // The half that is easy to leave out. A sub-category that exists only as a
+    // The half that is easy to leave out. A sector that exists only as a
     // budget line cannot be picked when the real invoice arrives: the spend is
     // classified elsewhere and the budgeted row sits at zero actual for ever.
     //
     // On the consolidated view, with no company chosen anywhere: these tables
     // have no `company_id`, so the `+` beside a level has never needed one.
-    await renderConsolidatedPL()
+    // In the Sektor view, the only one a budget figure is typed in.
+    await renderConsolidated()
 
     await openAddLine()
-    fireEvent.change(await screen.findByLabelText('P&L kategorija'), { target: { value: 'plc-1' } })
+    await screen.findByLabelText('Sektor')
 
-    // The `+` beside the sub-category — the level with no existing value to pick.
-    const adders = screen.getAllByTitle('Dodaj novu kategoriju')
-    fireEvent.click(adders[adders.length - 1])
-    fireEvent.change(screen.getByPlaceholderText(/Nova P&L potkategorija/i),
-      { target: { value: 'Conference sponsorship' } })
+    // The `+` beside the sector — the one level, and the one to add to.
+    fireEvent.click(screen.getByTitle('Dodaj novu kategoriju'))
+    fireEvent.change(screen.getByPlaceholderText(/Novi sektor/i),
+      { target: { value: 'Research' } })
     fireEvent.click(screen.getByText('✓ Dodaj'))
 
     await waitFor(() =>
-      expect(mockDb.writes.filter(w => w.table === 'pl_subcategories')).toHaveLength(1))
-    expect(mockDb.writes.find(w => w.table === 'pl_subcategories')?.row).toMatchObject({
-      name: 'Conference sponsorship',
-      // Under the category it was created in, or the transaction dialog will
-      // never offer it.
-      category_id: 'plc-1',
+      expect(mockDb.writes.filter(w => w.table === 'departments')).toHaveLength(1))
+    expect(mockDb.writes.find(w => w.table === 'departments')?.row).toMatchObject({
+      name: 'Research',
     })
 
     fireEvent.click(screen.getByText('Dalje'))
     fireEvent.change(await screen.findByLabelText('Novi iznos'), { target: { value: '4000' } })
-    fireEvent.change(screen.getByLabelText('Razlog'), { target: { value: 'Conference sponsorship booked' } })
+    fireEvent.change(screen.getByLabelText('Razlog'), { target: { value: 'Research team planned' } })
     fireEvent.click(screen.getByText('Sačuvaj izmenu'))
 
     await waitFor(() => expect(ledgerWrites()).toHaveLength(1))
     expect(ledgerWrites()[0].row).toMatchObject({
-      level: 'pl_subcategory',
-      pl_category: 'Operating Expenses',
-      pl_subcategory: 'Conference sponsorship',
+      level: 'department',
+      department: 'Research',
+      pl_category: null,
+      pl_subcategory: null,
+      // Nothing seeds a sector nobody has spent on: the base it is measured
+      // against is a recorded 0, not a missing one.
+      seed_rsd: 0,
     })
     // And it is still in the lookup table afterwards — which is what makes the
     // real spend classifiable to the same line months later.
-    expect((mockDb.rows.pl_subcategories || []).map((d: any) => d.name))
-      .toContain('Conference sponsorship')
+    expect((mockDb.rows.departments || []).map((d: any) => d.name))
+      .toContain('Research')
   })
 
   it('puts the new line on the page once it is saved', async () => {
@@ -754,22 +755,44 @@ describe('adding a budget line nothing has been spent on', () => {
     expect(screen.getAllByText('4.000 RSD').length).toBeGreaterThan(0)
   })
 
-  it('asks for no sub-sector and no cost description in either branch', async () => {
+  it('asks for no sub-sector and no cost description', async () => {
     await renderConsolidated()
     await openAddLine()
     await screen.findByLabelText('Sektor')
     expect(screen.queryByLabelText('Podsektor')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Opis troška')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText('Otkaži'))
+  })
+
+  /**
+   * The owner's ruling of 2026-12-10: a budget figure is typed in the Sektor
+   * view only. The button stays where it is in the P&L view, disabled, and
+   * says where lines are added.
+   */
+  it('is disabled in the P&L view, says where lines are added, and opens nothing', async () => {
+    await renderConsolidatedPL()
+
+    const button = screen.getByText('+ Dodaj budžetsku stavku')
+    expect(button).toBeDisabled()
+    expect(button.getAttribute('title')).toBe('Budžet se upisuje u prikazu po departmanima.')
+
+    fireEvent.click(button)
+    await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+    expect(screen.queryByText('Dodaj budžetsku stavku')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('P&L kategorija')).not.toBeInTheDocument()
+  })
+
+  it('closes when the view is switched to P&L, and does not come back with the Sektor view', async () => {
+    await renderConsolidated()
+    await openAddLine()
+    await screen.findByLabelText('Sektor')
 
     fireEvent.click(screen.getByRole('button', { name: 'P&L' }))
     await screen.findByText('Operating Expenses')
-    await openAddLine()
-    fireEvent.change(await screen.findByLabelText('P&L kategorija'), { target: { value: 'plc-1' } })
-    // Two levels, each able to take a new name; nothing below them.
-    expect(screen.getAllByTitle('Dodaj novu kategoriju')).toHaveLength(2)
-    expect(screen.queryByLabelText('Opis troška')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Pređite na granu Sektor/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Dodaj budžetsku stavku')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sektor' }))
+    await screen.findByText('Administration')
+    expect(screen.queryByText('Dodaj budžetsku stavku')).not.toBeInTheDocument()
   })
 })
 
@@ -885,21 +908,21 @@ describe('how much of the table is open when it loads', () => {
 })
 
 describe('which row a budget change is about to land on', () => {
-  // The trap this covers, in full. `Operating Expenses → Telecom` is one
-  // category and one sub-category: `Operating Expenses` has exactly ONE child,
-  // so the two print the SAME figure, one directly above the other, both
-  // green, both clickable. Clicking the parent by mistake is arithmetically
-  // correct and completely silent — the money lands on the category itself
-  // and surfaces afterwards as the direct row, which reads to the owner as "it
-  // went in uncategorised". (The P&L branch: the department branch is one
-  // level and has no parent to mistake.)
+  // `Operating Expenses → Telecom` is one category and one sub-category, so
+  // in the P&L view the two print the SAME figure, one directly above the
+  // other. Clicking the parent by mistake used to land the money on the
+  // category itself, silently.
   //
-  // Nothing here refuses a change on a parent. Budgeting on a parent is a
-  // supported act — "Marketing: $8,000 without itemising sixty lines". What
-  // these pin down is that the dialog SAYS which of the two it is about to
-  // change, before the figure is typed.
+  // Since the owner's ruling of 2026-12-10 neither records anything: a budget
+  // figure is typed in the Sektor view only, where every row is a sector and a
+  // leaf, so there is no parent to mistake. A P&L cell shows the same figure
+  // and opens the explanation of how it was reached — never the change
+  // dialog, and no way into it.
 
   const ledgerWrites = () => mockDb.writes.filter(w => w.table === 'budget_adjustments')
+
+  const PL_CELL_TITLE =
+    'Budžet se upisuje u prikazu po departmanima. Klikni da vidiš kako je ovaj iznos nastao.'
 
   const record = async (to: string) => {
     fireEvent.change(await screen.findByLabelText('Novi iznos'), { target: { value: to } })
@@ -908,8 +931,6 @@ describe('which row a budget change is about to land on', () => {
   }
 
   it('shows the same figure on a parent with one child as on the child itself', async () => {
-    // The premise. If these ever diverge the trap is a different one, and the
-    // tests below are testing something other than what happened.
     await renderConsolidatedPL()
     await expandAll()
     await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
@@ -918,111 +939,82 @@ describe('which row a budget change is about to land on', () => {
       .toBe(budgetFigure('Telecom', 0).textContent)
   })
 
-  it('says the change sits on the parent, and names the line it will not touch', async () => {
+  it.each(['Operating Expenses', 'Telecom'])(
+    'opens the explanation from the P&L row %s, with no way to change the figure',
+    async label => {
+      await renderConsolidatedPL()
+      await expandAll()
+      await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
+
+      fireEvent.click(budgetFigure(label, 0))
+      expect(await screen.findByText('Kako nastaje budžetski iznos')).toBeInTheDocument()
+      expect(screen.getByText('BUDŽETSKA PROCENA')).toBeInTheDocument()
+      expect(screen.queryByText('Izmeni ovaj iznos')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Novi iznos')).not.toBeInTheDocument()
+      expect(ledgerWrites()).toHaveLength(0)
+    })
+
+  it('says so on hover, in the same words on a parent and a leaf, and stays clickable', async () => {
     await renderConsolidatedPL()
     await expandAll()
     await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
 
-    fireEvent.click(budgetFigure('Operating Expenses', 0))
-    await screen.findByLabelText('Novi iznos')
-
-    const notice = screen.getByText(/Ova izmena se beleži na samoj stavci Operating Expenses/i)
-    expect(notice).toBeInTheDocument()
-    // The child is NAMED. "this row has sub-lines" would leave the owner to
-    // work out which of the two identical figures he was looking at.
-    expect(notice.textContent).toMatch(/Telecom/)
-    expect(notice.textContent).toMatch(/ima jednu stavku ispod sebe/i)
+    for (const label of ['Operating Expenses', 'Telecom']) {
+      const figure = budgetFigure(label, 0)
+      expect(figure.getAttribute('title')).toBe(PL_CELL_TITLE)
+      expect(figure.style.cursor).toBe('pointer')
+    }
   })
 
-  it('says nothing of the kind on a leaf, which is the common case', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-    await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
+  it('opens the change dialog on a sector, which is always a leaf, and says nothing of a parent', async () => {
+    await renderConsolidated()
+    await screen.findByText('Administration')
 
-    fireEvent.click(budgetFigure('Telecom', 0))
+    const figure = budgetFigure('Administration', 0)
+    expect(figure.getAttribute('title')).not.toBe(PL_CELL_TITLE)
+    fireEvent.click(figure)
     await screen.findByLabelText('Novi iznos')
-
     expect(screen.queryByText(/Ova izmena se beleži/i)).not.toBeInTheDocument()
-    // It reads differently rather than merely reading less: an absent notice
-    // is not a statement, and the two cases have to be told apart at a glance.
-    expect(screen.getByText(/Telecom nema stavki ispod sebe/i)).toBeInTheDocument()
   })
 
-  it('says nothing of the kind on a sector, which is always a leaf now', async () => {
+  it('writes the sector change with the base it was measured against', async () => {
     await renderConsolidated()
     await screen.findByText('Administration')
 
     fireEvent.click(budgetFigure('Administration', 0))
-    await screen.findByLabelText('Novi iznos')
-    expect(screen.queryByText(/Ova izmena se beleži/i)).not.toBeInTheDocument()
-  })
-
-  it('counts the lines instead of naming them once there are too many to name', async () => {
-    seedDb({
-      v_pl_entries: ['Telecom', 'Internet', 'Mobile', 'Cloud', 'Power'].map((name, i) => expenseRow({
-        id: `tx-${i}`, pl_subcategory: name, amount_rsd: 100,
-      })),
-    })
-    await renderConsolidatedPL()
-    await expandAll()
-    await waitFor(() => expect(screen.getByText('Cloud')).toBeInTheDocument())
-
-    fireEvent.click(budgetFigure('Operating Expenses', 0))
-    await screen.findByLabelText('Novi iznos')
-
-    const notice = screen.getByText(/Ova izmena se beleži na samoj stavci Operating Expenses/i)
-    expect(notice.textContent).toMatch(/ima 5 stavki ispod sebe, između ostalih/i)
-  })
-
-  it('writes the leaf change against the sub-category, and nothing below it', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-    await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
-
-    fireEvent.click(budgetFigure('Telecom', 0))
     await record('1020')
 
     await waitFor(() => expect(ledgerWrites()).toHaveLength(1))
     expect(ledgerWrites()[0].row).toMatchObject({
-      level: 'pl_subcategory',
+      level: 'department',
+      department: 'Administration',
+      // The one P&L line every row under it agrees on.
       pl_category: 'Operating Expenses',
       pl_subcategory: 'Telecom',
-      // The one sector every row under it agrees on.
-      department: 'Administration',
       amount_rsd: 20,
+      // The sector's own seed: what the tree measures this figure against.
+      seed_rsd: 1000,
     })
     expect(ledgerWrites()[0].row).not.toHaveProperty('dept_subcategory')
     expect(ledgerWrites()[0].row).not.toHaveProperty('expense_description')
   })
 
-  it('still writes the parent change with no sub-category, exactly as before', async () => {
-    // The write was never the fault and must not move: a change entered on a
-    // parent belongs to the parent, and `pl_subcategory: null` is what says so.
-    await renderConsolidatedPL()
-    await expandAll()
-    await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
+  it('closes an open change dialog when the view switches to P&L, and does not reopen it on the way back', async () => {
+    await renderConsolidated()
+    await screen.findByText('Administration')
 
-    fireEvent.click(budgetFigure('Operating Expenses', 0))
-    await record('1020')
+    fireEvent.click(budgetFigure('Administration', 0))
+    await screen.findByLabelText('Novi iznos')
 
-    await waitFor(() => expect(ledgerWrites()).toHaveLength(1))
-    expect(ledgerWrites()[0].row).toMatchObject({
-      level: 'pl_category',
-      pl_category: 'Operating Expenses',
-      pl_subcategory: null,
-      amount_rsd: 20,
-    })
-  })
+    fireEvent.click(screen.getByRole('button', { name: 'P&L' }))
+    await screen.findByText('Operating Expenses')
+    expect(screen.queryByLabelText('Novi iznos')).not.toBeInTheDocument()
+    expect(screen.queryByText('Kako nastaje budžetski iznos')).not.toBeInTheDocument()
 
-  it('tells the hover on a parent apart from the hover on a leaf', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-    await waitFor(() => expect(screen.getByText('Telecom')).toBeInTheDocument())
-
-    expect(budgetFigure('Operating Expenses', 0).getAttribute('title'))
-      .toMatch(/beleži na samoj stavci Operating Expenses, ne na stavci ispod nje/i)
-    expect(budgetFigure('Telecom', 0).getAttribute('title'))
-      .not.toMatch(/samoj stavci/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Sektor' }))
+    await screen.findByText('Administration')
+    expect(screen.queryByLabelText('Novi iznos')).not.toBeInTheDocument()
+    expect(ledgerWrites()).toHaveLength(0)
   })
 })
 
@@ -1150,54 +1142,24 @@ describe('the page without tabs', () => {
 })
 
 describe('adding a line from the row it belongs under', () => {
-  // The dialog above exists and works; what it cost was picking a category the
-  // reader was already looking at. The `+` on a category row is the same
-  // dialog with that answer already given.
+  // The `+` stood on a P&L category, the only node that can own a new child
+  // in the database. The P&L view records no budget figure any more (the
+  // owner's ruling of 2026-12-10), and a sector has nothing below it, so no
+  // row offers one. Lines are added from the page's button, in the Sektor view.
 
-  const plusUnder = (label: string) =>
-    screen.queryByRole('button', { name: `Dodaj budžetsku stavku pod ${label}` })
+  const anyPlusUnder = () => screen.queryAllByRole('button', { name: /^Dodaj budžetsku stavku pod / })
 
-  /**
-   * A P&L sub-category belongs to a category in the database, so a category is
-   * the only node in the tree that can own a new child. A sector has nothing
-   * below it any more, and a sub-category would open a dialog with nothing
-   * left to add.
-   */
-  it('offers the plus on a category and nowhere else', async () => {
+  it('offers no plus on any row in the P&L view', async () => {
     await renderConsolidatedPL()
     await expandAll()
-
-    expect(plusUnder('Operating Expenses')).toBeInTheDocument()
-    expect(plusUnder('Telecom')).not.toBeInTheDocument()
+    await screen.findByText('Telecom')
+    expect(anyPlusUnder()).toHaveLength(0)
   })
 
-  it('offers no plus in the department branch, where there is nothing below a sector', async () => {
+  it('offers no plus in the Sektor view, where there is nothing below a sector', async () => {
     await renderConsolidated()
     await screen.findByText('Administration')
-    expect(plusUnder('Administration')).not.toBeInTheDocument()
-  })
-
-  it('opens the dialog with the row already answered', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-
-    fireEvent.click(plusUnder('Operating Expenses')!)
-    await screen.findByText('Dodaj budžetsku stavku')
-
-    expect((await screen.findByLabelText('P&L kategorija') as HTMLSelectElement).value).toBe('plc-1')
-    // The one thing it was opened to say is the one thing left to say.
-    expect((screen.getByLabelText('P&L potkategorija') as HTMLSelectElement).value).toBe('')
-  })
-
-  /** The cell folds the row. A button that folds what it just opened is a
-   *  button nobody presses twice. */
-  it('does not fold the row it was clicked on', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-
-    fireEvent.click(plusUnder('Operating Expenses')!)
-    await screen.findByText('Dodaj budžetsku stavku')
-    expect(screen.getByText('Telecom')).toBeInTheDocument()
+    expect(anyPlusUnder()).toHaveLength(0)
   })
 
   it('leaves the page button opening an empty dialog', async () => {
@@ -1206,36 +1168,6 @@ describe('adding a line from the row it belongs under', () => {
     fireEvent.click(screen.getByText('+ Dodaj budžetsku stavku'))
     await screen.findByText('Dodaj budžetsku stavku')
     expect((await screen.findByLabelText('Sektor') as HTMLSelectElement).value).toBe('')
-  })
-
-  it('records the line under the category it was opened from', async () => {
-    await renderConsolidatedPL()
-    await expandAll()
-
-    fireEvent.click(plusUnder('Operating Expenses')!)
-    await screen.findByText('Dodaj budžetsku stavku')
-    fireEvent.change(await screen.findByLabelText('P&L potkategorija'), { target: { value: 'pls-1' } })
-    fireEvent.change(screen.getByLabelText('Mesec'), { target: { value: horizonMonth(2) } })
-    fireEvent.click(screen.getByText('Dalje'))
-
-    fireEvent.change(await screen.findByLabelText('Novi iznos'), { target: { value: '750' } })
-    fireEvent.change(screen.getByLabelText('Razlog'), { target: { value: 'New retainer' } })
-    fireEvent.click(screen.getByText('Sačuvaj izmenu'))
-
-    await waitFor(() =>
-      expect(mockDb.writes.filter(w => w.table === 'budget_adjustments')).toHaveLength(1))
-    expect(mockDb.writes.filter(w => w.table === 'budget_adjustments')[0].row).toMatchObject({
-      level: 'pl_subcategory',
-      pl_category: 'Operating Expenses',
-      pl_subcategory: 'Telecom',
-      // A DELTA, and this is the assertion worth having. Telecom already
-      // carries a $1,000 seed, so moving it to $750 is −250 — which only
-      // comes out right if the seeded path was handed to `currentFor` and
-      // read its real figure. Had the dialog assumed a pre-filled line starts
-      // at zero it would have written +750 here, and the line would have gone
-      // to $1,750 while the dialog said $750.
-      amount_rsd: -250,
-    })
   })
 })
 
@@ -1402,6 +1334,45 @@ describe('the warning about figures that still move with the benchmark', () => {
     ] })
     await renderConsolidated()
     await screen.findByText('Administration')
+    expect(warning()).not.toBeInTheDocument()
+  })
+
+  /**
+   * A figure typed in the P&L view, before that view stopped recording: its
+   * base is a P&L line's seed, not the sector's, so the tree sets it aside and
+   * the figure moves. Clicking the green figure is not the cure in that view
+   * any more, so it has its own sentence.
+   */
+  const typedInPlWarning = () =>
+    screen.queryByText(/u\s+prikazu P&L, pre nego što se budžet počeo upisivati samo po departmanima/i)
+  const fromPl = entry({
+    level: 'pl_subcategory', pl_category: 'Operating Expenses', pl_subcategory: 'Telecom',
+    seed_rsd: 1000, seed_eur: null,
+  })
+
+  it('counts a figure typed in the P&L view, in its own sentence', async () => {
+    seedDb({ budget_adjustments: [fromPl] })
+    await renderConsolidated()
+    await screen.findByText('Administration')
+    expect(typedInPlWarning()).toBeInTheDocument()
+    expect(typedInPlWarning()!.textContent).toMatch(/Unesite ga ponovo u prikazu po departmanima/)
+    expect(warning()).not.toBeInTheDocument()
+  })
+
+  it('counts it the same in the P&L view', async () => {
+    seedDb({ budget_adjustments: [fromPl] })
+    await renderConsolidatedPL()
+    expect(typedInPlWarning()).toBeInTheDocument()
+  })
+
+  it('is cleared by typing that figure again in the Sektor view', async () => {
+    seedDb({ budget_adjustments: [
+      fromPl,
+      entry({ id: 'adj-2', amount_rsd: 0, seed_rsd: 1000, created_at: '2026-11-21T10:00:00Z' }),
+    ] })
+    await renderConsolidated()
+    await screen.findByText('Administration')
+    expect(typedInPlWarning()).not.toBeInTheDocument()
     expect(warning()).not.toBeInTheDocument()
   })
 })

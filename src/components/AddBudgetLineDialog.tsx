@@ -197,7 +197,11 @@ export default function AddBudgetLineDialog({
   levels, months, currentFor, seedFor, seedEurFor, seedPath, projectId = null, projectLocked = false,
   onClose, onSaved,
 }: {
-  /** The open branch's levels, outermost first. */
+  /**
+   * The Sektor branch's levels, outermost first. The page opens this in the
+   * Sektor view only, which is the one branch a budget figure is typed in
+   * (`TYPED_BRANCH` in `budgetTree`); the levels stay the caller's to hand in.
+   */
   levels: Level[]
   /** The months on screen. A line budgeted outside them would show nowhere. */
   months: { key: string; label: string }[]
@@ -211,8 +215,9 @@ export default function AddBudgetLineDialog({
    */
   currentFor: (pathLabels: string[], month: string) => number
   /**
-   * What the benchmark month seeds that same path with — the row's own seed,
-   * not the rolled-up figure.
+   * The base that same path is replayed on — the row's own, not the rolled-up
+   * figure: the newest base recorded on a figure typed there, else what the
+   * benchmark month seeds it with. The page's `seedForPath`.
    *
    * Recorded with the entry so the figure holds still when the benchmark month
    * rolls over. Usually zero here, since this dialog is for a line nothing has

@@ -8,6 +8,7 @@ import { countOf } from '../utils/plural'
 import ProjectSelect from './ProjectSelect'
 import { useProjects } from '../contexts/ProjectsContext'
 import { projectLabelById } from '../services/projects'
+import { LEVELS, TYPED_BRANCH } from '../services/budgetTree'
 
 // ─── The budget change dialog ────────────────────────────────────────────────
 //
@@ -142,6 +143,13 @@ export interface ChangeScope {
   text: string
 }
 
+/**
+ * The one level a figure records its base on: the leaf of the Sektor branch,
+ * the only branch a figure is typed in (`TYPED_BRANCH` in `budgetTree`). See
+ * the `seed` prop.
+ */
+const BASE_LEVEL = LEVELS[TYPED_BRANCH][LEVELS[TYPED_BRANCH].length - 1]
+
 /** How many children get named before the notice starts counting instead. */
 const NAME_AT_MOST = 3
 
@@ -174,12 +182,22 @@ export default function BudgetChangeDialog({
 }: {
   month: string
   monthLabel: string
+  /**
+   * The level of the Sektor-branch node being typed on. Every budget figure
+   * is typed in the Sektor branch (`TYPED_BRANCH` in `budgetTree`), so `seed`
+   * below is the seed of a sector, and that sector is where the tree
+   * measures it.
+   */
   level: string
   classification: BudgetClassification
   rowLabel: string
   current: number
   /**
-   * What the benchmark month seeds this row with, in this month, right now.
+   * The base this row is replayed on, in this month, right now: the newest
+   * base already recorded on a figure typed on this row, or what the
+   * benchmark month seeds the row with where nothing has recorded one. The
+   * page's `seedOfProject` decides it; see `BudgetTree.replayBase` for why it
+   * is not simply the live seed.
    *
    * Recorded alongside the delta, and it is the whole of why a budgeted figure
    * holds still. The benchmark is the month before today, so it changes by
@@ -191,6 +209,16 @@ export default function BudgetChangeDialog({
    * is its own line plus its children's totals, and the children go on rolling
    * up live — which is right, since a new line appearing under a parent must
    * not vanish into a figure pinned above it.
+   *
+   * ── RECORDED ON A LEAF OF THE SEKTOR BRANCH ONLY ──────────────────────────
+   *
+   * A figure typed on any other level records no base (`seed_rsd` and
+   * `seed_eur` null): it is a change BY an amount on top of whatever lies
+   * under it, whose seeds go on moving with the benchmark. A parent's own seed
+   * is 0, so a base recorded there would hold nothing, and a base recorded on
+   * a P&L line is not the seed of the sector the tree measures it on (the
+   * owner's ruling of 2026-12-10). The page opens this dialog in the Sektor
+   * view only, where every node is a leaf, so this is a guard, not a path.
    */
   seed: number
   /**
@@ -231,6 +259,9 @@ export default function BudgetChangeDialog({
   // identical figures is otherwise invisible until it is done.
   const scope = scopeOfChange(rowLabel, childLabels)
 
+  /** Whether this figure records a base: on a Sektor-branch leaf only. See `seed`. */
+  const recordsBase = level === BASE_LEVEL
+
   const parsed = parseTarget(target)
   const delta = parsed === null ? null : deltaForTarget(current, parsed)
 
@@ -268,9 +299,11 @@ export default function BudgetChangeDialog({
       kind: 'adjust',
       amount_rsd: delta,
       // See the prop. Without this the figure typed above drifts the moment
-      // the month turns over.
-      seed_rsd: pinned.seed,
+      // the month turns over. On a Sektor leaf only; anywhere else no base,
+      // in either currency.
+      seed_rsd: recordsBase ? pinned.seed : null,
       ...eur,
+      ...(recordsBase ? {} : { seed_eur: null }),
       reason: reason.trim(),
     })
     if (insErr) { setError(`Izmena nije sačuvana: ${insErr.message}. Pokušajte ponovo.`); setSaving(false); return }
@@ -342,11 +375,17 @@ export default function BudgetChangeDialog({
 
           {/* What the ledger promises, said once where the change is made: this
               is an entry, not an overwrite, and the way back is another entry.
-              The second sentence is the contract that used not to hold. */}
+              The second sentence is the contract that used not to hold — on a
+              Sektor leaf. Anywhere else it does not hold, and the sentence
+              says so. */}
           <div style={{ fontSize: '11px', color: DIALOG.faint, lineHeight: 1.5 }}>
             Beleži se kao datirani unos sa vašim razlogom. Iznos se ne prepisuje —
-            da poništite izmenu, unesite izmenu u suprotnom smeru. Jednom sačuvan, iznos
-            ostaje kako je unet: promena referentnog meseca ga neće pomeriti.
+            da poništite izmenu, unesite izmenu u suprotnom smeru. {recordsBase
+              ? <>Jednom sačuvan, iznos ostaje kako je unet: promena referentnog meseca ga neće pomeriti.</>
+              // No base is recorded here (see the `seed` prop), so the promise
+              // above would be false. Said instead of left out.
+              : <>Ovo je izmena za iznos: stavke ispod nje i dalje prate referentni mesec, pa se
+                ovaj zbir pomera kad se one pomere.</>}
           </div>
 
           {error && (

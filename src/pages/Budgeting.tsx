@@ -13,18 +13,27 @@ import { useProjects } from '../contexts/ProjectsContext'
 import { OVERHEAD_LABEL, projectLabel } from '../services/projects'
 import { PROJECT_FILTER_OVERHEAD } from '../services/ledgerFilters'
 import {
-  inLedgerOrder, variance, pinStillHolds,
+  inLedgerOrder, variance,
   type Adjustment, type RolledNode, type BudgetCurrency,
 } from '../services/budgetForecast'
 import {
-  loadBudgetTree, LEVELS,
-  type BranchId, type BudgetRow,
+  loadBudgetTree, LEVELS, TYPED_BRANCH,
+  type BranchId, type BudgetRow, type BudgetTree, type HomeGroup,
 } from '../services/budgetTree'
 import BudgetDrillModal, { type DrillState } from '../components/BudgetDrillModal'
 import { SYSTEM_CATEGORIES_HREF } from '../components/SystemCategoryNotice'
 import { DIALOG } from '../components/dialogTheme'
 import BudgetChangeDialog from '../components/BudgetChangeDialog'
 import AddBudgetLineDialog from '../components/AddBudgetLineDialog'
+
+/**
+ * Where a budget figure is typed, said wherever a control in the P&L view
+ * cannot type one. Worded by the owner's ruling of 2026-12-10; see
+ * `whyReadOnly` in the page.
+ */
+const BUDGET_TYPED_IN_DEPARTMENT_VIEW = 'Budžet se upisuje u prikazu po departmanima.'
+/** A P&L budget cell's title: it opens the explanation and nothing else. */
+const PL_CELL_EXPLAINS_ONLY = 'Budžet se upisuje u prikazu po departmanima. Klikni da vidiš kako je ovaj iznos nastao.'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -196,7 +205,7 @@ export default function Budgeting() {
   /**
    * nodeKey -> month -> the change ledger, exactly as the cell read it.
    *
-   * Kept so the drill is handed the entries `applyLedger` moved the figure
+   * Kept so the drill is handed the entries the tree moved the figure
    * with, rather than fetching the ledger a second time with a filter of its
    * own — two readings of one ledger is two chances to disagree.
    *
@@ -211,6 +220,14 @@ export default function Budgeting() {
    * `ledgerUnder`, which is what the drill is handed.
    */
   const [ledgerByNode, setLedgerByNode] = useState<Record<string, Record<string, Adjustment[]>>>({})
+  /**
+   * The base a figure re-typed on a node records, per currency and project.
+   * See `BudgetTree.replayBase`, and `seedOfProject` below, which is the only
+   * reader.
+   */
+  const [replayBase, setReplayBase] = useState<BudgetTree['replayBase']>({ RSD: {}, EUR: {} })
+  /** month -> the tree's ledger groups, for the drift warning. See `drifting`. */
+  const [homeGroups, setHomeGroups] = useState<Record<string, HomeGroup[]>>({})
   /**
    * Credit instalments in the horizon the schedule could not price — a credit
    * in a currency NBS gave no rate for today. Left out of the budget rather
@@ -345,6 +362,8 @@ export default function Budgeting() {
       setEurUnavailable(tree.eurUnavailable)
       setNotCarriedByCurrency({ RSD: tree.notCarried, EUR: tree.notCarriedEur })
       setLedgerByNode(tree.ledgerByNode)
+      setReplayBase(tree.replayBase)
+      setHomeGroups(tree.homeGroups)
       setCreditUnpriced(tree.creditUnpriced)
       setCreditUnclassified(tree.creditUnclassified)
     }
@@ -374,6 +393,8 @@ export default function Budgeting() {
         setSeedByNodeProject({ RSD: {}, EUR: {} })
         setNotCarriedByCurrency({ RSD: 0, EUR: 0 })
         setLedgerByNode({})
+        setReplayBase({ RSD: {}, EUR: {} })
+        setHomeGroups({})
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -457,7 +478,7 @@ export default function Budgeting() {
    * the entries listed did not add up to the difference between the seed shown
    * above them and the figure the drill was opened from.
    *
-   * Sorted by `inLedgerOrder` — the order `applyLedger` replayed them in, read
+   * Sorted by `inLedgerOrder` — the order the ledger is replayed in, read
    * from the same comparator rather than restated here.
    */
   const ledgerUnder = (rowKey: string, month: string): Adjustment[] =>
@@ -468,25 +489,24 @@ export default function Budgeting() {
   /**
    * The classification columns a ledger row stores for this node.
    *
-   * Built from the node's own path down the branch, NOT from `row.classKey`.
-   * A branch shows three of the five levels, so a node is summed from many keys
-   * — Sales and Engineering salaries are one leaf in the P&L branch — and
-   * `classKey` is merely whichever of them reached the node first. Reading it
-   * would record a change to the whole line against one arbitrary department,
-   * and the figure typed would not be the figure that came back.
+   * Built from the node's own path down the Sektor branch — the only branch a
+   * figure is typed in (`TYPED_BRANCH`) — NOT from `row.classKey`. A sector is
+   * summed from many keys — every P&L line it spends on — and `classKey` is
+   * merely whichever of them reached the node first. Reading it would record
+   * a change to the whole sector against one arbitrary P&L line, and the
+   * figure typed would not be the figure that came back.
    *
    * The path is the labels, which are exactly what the node represents.
    *
-   * The levels the branch does NOT show are filled in from the node's
-   * `classKeys` where every one of them agrees, and left null where they
-   * differ — so a P&L node that happens to hold only Sales salaries records
-   * `department: 'Sales'` and lands on the Sales row in the other branch, while
-   * one spanning Sales and Engineering records `department: null` and lands
-   * under `Unassigned`, which is the truthful place for money that belongs to
-   * no single department.
+   * The P&L levels the Sektor branch does NOT show are filled in from the
+   * node's `classKeys` where every one of them agrees, and left null where
+   * they differ — so a sector spending on one P&L line only records that line
+   * and lands on it in the P&L view, while one spanning several records null
+   * and lands under `Nedodeljeno` there. Where it lands in the P&L view moves
+   * no money: `homeLedger` decides what it adds on the sector it was typed on.
    */
   const classificationOf = (row: BudgetRow) =>
-    classificationFor(row.pathLabels, row.level, row.classKeys, LEVELS[branch])
+    classificationFor(row.pathLabels, row.level, row.classKeys, LEVELS[TYPED_BRANCH])
 
   // ── Which project a change is for ───────────────────────────────────────
   //
@@ -502,12 +522,25 @@ export default function Budgeting() {
   const projectFor = (row?: BudgetRow): string | null =>
     projectLocked ? (scopedProject as string | null) : (row ? agreedProject(row.classKeys) : null)
 
-  /** A row's own seed for ONE project's lines, in RSD and (where readable) EUR. */
+  /**
+   * The base a figure typed on this row, for ONE project's lines, must record,
+   * in RSD and (where readable) EUR.
+   *
+   * The newest base already recorded on a figure typed on this row for that
+   * project, where there is one, and the row's own seed for that project where
+   * there is not. NOT the live seed alone: the delta is taken against the cell
+   * as it reads, which is the old base plus the old deltas, so the base
+   * recorded beside it has to be the one the cell is replayed on. With the
+   * live seed, a figure typed 1100 on a seed of 1000 and re-typed to 1500
+   * after the seed moved to 1200 read 1700. See `BudgetTree.replayBase`.
+   */
   const seedOfProject = (rowKey: string, mk: string, projectId: string | null) => {
     const pk = projectId || ''
     return {
-      seed: seedByNodeProject.RSD[rowKey]?.[mk]?.[pk] || 0,
-      seedEur: rolledEur ? (seedByNodeProject.EUR[rowKey]?.[mk]?.[pk] || 0) : null,
+      seed: replayBase.RSD[rowKey]?.[mk]?.[pk] ?? (seedByNodeProject.RSD[rowKey]?.[mk]?.[pk] || 0),
+      seedEur: rolledEur
+        ? (replayBase.EUR[rowKey]?.[mk]?.[pk] ?? (seedByNodeProject.EUR[rowKey]?.[mk]?.[pk] || 0))
+        : null,
     }
   }
 
@@ -549,13 +582,18 @@ export default function Budgeting() {
    * false now: the consolidated figure IS the budget, and a change to it is a
    * group line. The budget cell is only drawn on that view, so nothing else
    * reaches here.
+   *
+   * The one refusal it does have is the view: see `whyReadOnly`.
    */
   const openBudgetCell = (row: BudgetRow, m: MonthMeta) => {
+    // The cell does not offer this wherever it refuses; this is the second
+    // lock on the same door, for any path that reaches here without a click.
+    if (whyReadOnly(row)) return
     // Both figures, and they are not the same one. `current` is what the cell
     // READS — this row plus everything rolled up under it — and is what the
-    // delta is taken against. `seed` is what the benchmark month puts on this
-    // row ALONE, and is recorded so the figure stops moving when the benchmark
-    // does. See `pinnedBase`.
+    // delta is taken against. `seed` is the base this row ALONE is replayed
+    // on, and is recorded so the figure stops moving when the benchmark does.
+    // The dialog asks `seedOfProject` again for whichever project is chosen.
     //
     // Both in RSD whatever the table is showing: budgets are planned in
     // dinars, so the dialog takes the figure in dinars and measures it against
@@ -570,7 +608,67 @@ export default function Budgeting() {
   }
 
   /**
-   * What a path down the open branch already reads in a month.
+   * Opens the explanation behind a budget cell and nothing else: the same
+   * drill `openBudgetCell` offers beside its dialog, with no way on to a
+   * change. What a P&L cell does (the owner's ruling of 2026-12-10).
+   */
+  const openExplain = (row: BudgetRow, m: MonthMeta) => {
+    setBudgetCell({
+      row, m,
+      current: atRsd(row.key, m.key)?.budget || 0,
+      seed: atRsd(row.key, m.key)?.seed || 0,
+      seedEur: seedEurAt(row.key, m.key),
+    })
+    setBudgetView('explain')
+  }
+
+  /**
+   * Why a budget cell on this row cannot be typed on, or `null` when it can.
+   *
+   * THE P&L VIEW WRITES NOTHING. Budget figures are typed in the Sektor view
+   * only (`TYPED_BRANCH`; the owner's ruling of 2026-12-10). When a figure
+   * could be typed in either view, the same money could be pinned on two
+   * overlapping nodes — a sector, and the P&L line its money also sits on —
+   * and the two views stopped totalling the same, or the typed figure moved
+   * by the seed's movement twice over. The P&L view shows the same figures;
+   * it records none.
+   *
+   * Read by `openBudgetCell`, the change dialog's mount and the drill's way
+   * back to it, and by the cell's click, pointer and title — which, in the
+   * P&L view, open the explanation instead (`budgetCellAction`).
+   *
+   * A second reason some apps of this family have — a line whose name is hidden
+   * from a viewer without payroll access — has no counterpart here: this app masks
+   * no names and has no description level.
+   */
+  const whyReadOnly = (_row: BudgetRow): string | null =>
+    (branch !== TYPED_BRANCH ? BUDGET_TYPED_IN_DEPARTMENT_VIEW : null)
+
+  /**
+   * What clicking a budget cell does and how it is titled — decided once,
+   * from `whyReadOnly`. Typable: the change dialog. In the P&L view: the
+   * explanation of how the figure was arrived at, read-only — the drill
+   * offers no way on to a change there, because `whyReadOnly` refuses it.
+   */
+  const budgetCellAction = (row: BudgetRow, m: MonthMeta): { title: string; onClick: () => void } =>
+    (whyReadOnly(row)
+      ? { title: PL_CELL_EXPLAINS_ONLY, onClick: () => openExplain(row, m) }
+      : { title: budgetCellTitle(row), onClick: () => openBudgetCell(row, m) })
+
+  /**
+   * Nothing a budget cell opened outlives a switch of view. The dialogs that
+   * write are mounted on the Sektor view only; this clears the state behind
+   * them, and behind an explanation opened from a P&L cell, so a switch does
+   * not leave one standing over a tree read in the other order.
+   */
+  useEffect(() => {
+    setBudgetCell(null)
+    setAddingLine(null)
+  }, [branch])
+
+  /**
+   * What a path down the Sektor branch already reads in a month. Add-a-line
+   * is opened in that view only (`TYPED_BRANCH`), so it is the open branch.
    *
    * Zero for a line nothing has touched, which is the case the add-a-line
    * dialog exists for — but NOT assumed to be zero. The same dialog can be
@@ -586,25 +684,25 @@ export default function Budgeting() {
    * the figure currently is.
    */
   const currentForPath = (pathLabels: string[], mk: string) =>
-    atRsd(`${branch}:${pathLabels.join('|')}`, mk)?.budget || 0
+    atRsd(`${TYPED_BRANCH}:${pathLabels.join('|')}`, mk)?.budget || 0
 
   /**
-   * What the benchmark month seeds that path with, on that row alone.
+   * The base a figure typed on that path records, on that row alone.
    *
    * The other half of what an entry records: `currentForPath` is the figure the
-   * delta is measured from, this is the moving part it has to be anchored
-   * against. Zero for a line nothing has spent on, which is the usual case
-   * here — but read rather than assumed, for the same reason the figure above
-   * it is.
+   * delta is measured from, this is the base it has to be anchored against —
+   * `seedOfProject`, the same one a clicked cell records. Zero for a line
+   * nothing has spent on, which is the usual case here — but read rather than
+   * assumed, for the same reason the figure above it is.
    */
   //
-  // For one project's lines on that path: the seed a change pins is its own
+  // For one project's lines on that path: the base a change pins is its own
   // project's, see `seedOfProject`. With no projects on the path that is the
   // path's whole seed, as it always was.
   const seedForPath = (pathLabels: string[], mk: string, projectId: string | null) =>
-    seedOfProject(`${branch}:${pathLabels.join('|')}`, mk, projectId).seed
+    seedOfProject(`${TYPED_BRANCH}:${pathLabels.join('|')}`, mk, projectId).seed
   const seedEurForPath = (pathLabels: string[], mk: string, projectId: string | null) =>
-    seedOfProject(`${branch}:${pathLabels.join('|')}`, mk, projectId).seedEur
+    seedOfProject(`${TYPED_BRANCH}:${pathLabels.join('|')}`, mk, projectId).seedEur
 
   /**
    * The drill that is open: an actual cell's, or the explanation behind the
@@ -682,24 +780,35 @@ export default function Budgeting() {
    * Counted over the months DRAWN rather than all twelve: a warning about a
    * figure in a month the table is not showing has nothing on screen to act
    * on.
+   *
+   * Counted per GROUP — the entries typed on one sector, for one project, in
+   * one month — and not per node. A group is what is replayed on one base
+   * (`homeLedger`), and in the P&L view a node can hold several: counted per
+   * node, the count changed with the toggle. The groups come from the tree,
+   * which decided them.
+   *
+   * A group whose figure was typed in the P&L view, before that view stopped
+   * recording budget figures, is counted apart: its recorded base was the
+   * seed of a P&L line, which does not hold on the sector it is measured on
+   * now, and the cure is typing it again in the Sektor view, which the
+   * warning has to say.
    */
-  const driftingCount = useMemo(() => {
+  const drifting = useMemo(() => {
     const drawn = new Set(visibleMonths.map(m => m.key))
-    let n = 0
-    for (const byMonth of Object.values(ledgerByNode)) {
-      for (const [mk, entries] of Object.entries(byMonth)) {
-        if (!drawn.has(mk)) continue
-        // One loose line, however many entries are on it: the newest recorded
-        // base anchors the whole replay, so a line whose LAST entry carries
-        // one is already anchored however many older ones do not.
-        // Anchored means the same as in `pinnedBase`: a pin `pinStillHolds`
-        // honours. The tree has already set the others aside.
-        const last = [...entries].sort(inLedgerOrder).pop()
-        if (last && !pinStillHolds(last, last.seed_rsd)) n++
+    let unpinned = 0
+    let typedInPl = 0
+    for (const [mk, groups] of Object.entries(homeGroups)) {
+      if (!drawn.has(mk)) continue
+      for (const g of groups) {
+        // Anchored means a base that holds on the group's own sector — a pin
+        // `pinStillHolds` honours, recorded on that sector. The newest one
+        // anchors the whole group however many entries in it carry none.
+        if (g.loose && g.typedInPl) typedInPl++
+        else if (g.loose) unpinned++
       }
     }
-    return n
-  }, [ledgerByNode, visibleMonths])
+    return { unpinned, typedInPl, total: unpinned + typedInPl }
+  }, [homeGroups, visibleMonths])
 
   /**
    * How a figure is printed, decided once from the horizon and used by every
@@ -798,7 +907,8 @@ export default function Budgeting() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          {/* The same money, read two ways. The total must not move. */}
+          {/* The same money, read two ways. The total must not move, and a
+              budget figure is typed in the Sektor view only (`TYPED_BRANCH`). */}
           <div style={pg.toggle}>
             {([['department', 'Sektor'], ['pl', 'P&L']] as const).map(([id, label]) => (
               <button key={id}
@@ -858,12 +968,20 @@ export default function Budgeting() {
               Group view only, like the budget columns it writes into: the line
               it adds is the group's, so offering it beside one company's
               actuals would promise a per-company budget that is not a thing. */}
-          {consolidated && companies.length > 0 && (
+          {consolidated && companies.length > 0 && (branch === TYPED_BRANCH ? (
             <button style={pg.addLineBtn} onClick={() => setAddingLine({ seed: [] })}
               title="Budžetirajte nešto na šta još ništa nije potrošeno">
               + Dodaj budžetsku stavku
             </button>
-          )}
+          ) : (
+            // Sektor view only, like every budget figure. In the P&L view it
+            // stays where it is, disabled, and says where lines are added: a
+            // control that vanishes on the toggle reads as a lost feature.
+            <button style={{ ...pg.addLineBtn, opacity: 0.5, cursor: 'default' }} disabled
+              title={BUDGET_TYPED_IN_DEPARTMENT_VIEW}>
+              + Dodaj budžetsku stavku
+            </button>
+          ))}
           {(companyId !== '' || companies.length > 0) && (
             <button style={pg.refreshBtn} onClick={refresh}>↻ Osveži</button>
           )}
@@ -1060,31 +1178,17 @@ export default function Budgeting() {
                           {row.label}
                         </span>
 
-                        {/* ADD A LINE UNDER THIS CATEGORY.
-                            Only here, and not because it is tidier: a P&L
-                            sub-category belongs to a category in the database
-                            — `pl_subcategories.category_id` — so a category is
-                            the only node in either branch that can own a new
-                            child. The department branch has one level and
-                            nothing below it; sub-sectors and cost descriptions
-                            are no longer budgeted.
-
-                            It stops the click: the cell itself folds the row,
-                            and a button that folds what it just opened is a
-                            button nobody trusts twice. */}
-                        {row.level === 'pl_category' && (
-                          <button
-                            className="mf-add-under"
-                            style={pg.addUnder}
-                            title={`Budžetirajte potkategoriju pod ${row.label} na koju još ništa nije potrošeno`}
-                            aria-label={`Dodaj budžetsku stavku pod ${row.label}`}
-                            onClick={ev => {
-                              ev.stopPropagation()
-                              setAddingLine({ seed: row.pathLabels })
-                            }}>
-                            +
-                          </button>
-                        )}
+                        {/* NO `+` ADD-UNDER ON ANY ROW.
+                            It stood on a P&L category, the only node in either
+                            branch that can own a new child in the database
+                            (`pl_subcategories.category_id`). The P&L view
+                            records no budget figure any more (the owner's
+                            ruling of 2026-12-10, see `whyReadOnly`), and the
+                            Sektor branch has one level with nothing below a
+                            sector, so no row offers one. A line is added from
+                            the page's own button, in the Sektor view.
+                            `pg.addUnder` and the `ADD_SLOT` room are kept for
+                            the day a Sektor row owns children again. */}
                       </div>
                     </td>
 
@@ -1113,6 +1217,7 @@ export default function Budgeting() {
                       const budget = node?.budget || 0
                       const edited = (node?.ledger || 0) !== 0
                       const varAmt = variance(budget, actual)
+                      const cellAction = budgetCellAction(row, m)
 
                       return (
                         <React.Fragment key={m.key}>
@@ -1130,8 +1235,11 @@ export default function Budgeting() {
                           </td>
 
                           {/* BUDGET — seed plus ledger plus every child.
-                              Clickable again: the figure it shows is the group's
-                              budget and a change to it is a group line. */}
+                              Clickable in the Sektor view: the figure it shows
+                              is the group's budget and a change to it is a
+                              group line. In the P&L view it shows the same
+                              figure and colour and opens the explanation only.
+                              See `budgetCellAction`. */}
                           {consolidated && (
                             <td style={{ ...pg.td, ...nowCell(m.key), textAlign: 'right', paddingRight: '8px', fontVariantNumeric: 'tabular-nums', fontFamily: "'DM Mono', 'Fira Mono', monospace" }}>
                               <span
@@ -1148,8 +1256,8 @@ export default function Budgeting() {
                                   // empty and a fourth would say nothing.
                                   fontWeight: isCollapsible ? '600' : '400',
                                 }}
-                                title={budgetCellTitle(row)}
-                                onClick={() => openBudgetCell(row, m)}
+                                title={cellAction.title}
+                                onClick={cellAction.onClick}
                               >
                                 {budget !== 0 ? fmtFigure(budget) : '—'}
                                 {edited && <span style={{ fontSize: '8px', color: 'var(--blue)' }}>✎</span>}
@@ -1277,16 +1385,28 @@ export default function Budgeting() {
           Named rather than silently fixed: nothing in this database says what
           the seed was when they were typed, so they cannot be anchored for the
           owner — only by the owner, by recording the figure again. */}
-      {consolidated && !loading && driftingCount > 0 && (
+      {consolidated && !loading && drifting.total > 0 && (
         <div style={{
           marginTop: '14px', padding: '10px 14px',
           background: 'var(--amber-a12)', border: '0.5px solid var(--amber-a30)',
           borderRadius: '8px', fontSize: '12px', color: 'var(--amber)', lineHeight: 1.6,
         }}>
-          ⚠ {countOf(driftingCount, 'budžetski iznos', 'budžetska iznosa', 'budžetskih iznosa')} {plural(driftingCount, 'je unet', 'su uneta', 'je uneto')} pre
-          nego što su budžeti fiksirani, pa se još {plural(driftingCount, 'pomera', 'pomeraju', 'pomera')} sa
-          referentnim mesecom i više {plural(driftingCount, 'nije', 'nisu', 'nije')} ono što je uneto.
-          Kliknite svaki zeleni iznos i unesite koliki treba da bude — jedan unos ga trajno fiksira.
+          ⚠ {drifting.unpinned > 0 && (
+            <>{countOf(drifting.unpinned, 'budžetski iznos', 'budžetska iznosa', 'budžetskih iznosa')} {plural(drifting.unpinned, 'je unet', 'su uneta', 'je uneto')} pre
+            nego što su budžeti fiksirani, pa se još {plural(drifting.unpinned, 'pomera', 'pomeraju', 'pomera')} sa
+            referentnim mesecom i više {plural(drifting.unpinned, 'nije', 'nisu', 'nije')} ono što je uneto.
+            Kliknite svaki zeleni iznos i unesite koliki treba da bude — jedan unos ga trajno fiksira.{' '}</>
+          )}
+          {/* Its own sentence: "click each green figure" is not the cure for
+              these, because a P&L cell no longer opens the change dialog. */}
+          {drifting.typedInPl > 0 && (
+            <>{countOf(drifting.typedInPl, 'budžetski iznos', 'budžetska iznosa', 'budžetskih iznosa')} {plural(drifting.typedInPl, 'je unet', 'su uneta', 'je uneto')} u
+            prikazu P&amp;L, pre nego što se budžet počeo upisivati samo po departmanima. Osnovica
+            uz {plural(drifting.typedInPl, 'njega', 'njih', 'njih')} zabeležena je za red P&amp;L-a, a ne za departman,
+            pa se {plural(drifting.typedInPl, 'pomera', 'pomeraju', 'pomera')} sa referentnim mesecom.
+            Unesite {plural(drifting.typedInPl, 'ga', 'ih', 'ih')} ponovo u prikazu po departmanima — jedan
+            unos {plural(drifting.typedInPl, 'ga', 'ih', 'ih')} trajno fiksira.</>
+          )}
         </div>
       )}
 
@@ -1328,7 +1448,7 @@ export default function Budgeting() {
               the group. Left standing on one company it would name three
               colours that are not on screen. */}
           {consolidated && <>
-            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--green)' }} /> Budžet — preuzet iz referentnog meseca, kliknite da ga izmenite</div>
+            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--green)' }} /> Budžet — preuzet iz referentnog meseca; {branch === TYPED_BRANCH ? 'kliknite da ga izmenite' : 'menja se u prikazu po departmanima, kliknite da vidite kako je nastao'}</div>
             <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--blue)' }} /> <span style={{ fontSize: '9px' }}>✎</span> Promenjeno izmenom budžeta</div>
             <div style={pg.legendItem}><span style={{ color: 'var(--green)', fontWeight: '600' }}>+</span> Ispod budžeta · <span style={{ color: 'var(--red)', fontWeight: '600' }}>−</span> Iznad budžeta</div>
           </>}
@@ -1349,7 +1469,10 @@ export default function Budgeting() {
           // The horizon's formatter, so the drill prints the figure it was
           // opened from exactly as the cell printed it.
           format={fmtFigure}
-          onChange={budgetCell ? () => setBudgetView('change') : undefined}
+          // The way back from the explanation to the change dialog, offered
+          // only where the cell may be typed on at all.
+          onChange={budgetCell && !whyReadOnly(budgetCell.row)
+            ? () => setBudgetView('change') : undefined}
           onClose={() => { setDrill(null); setBudgetCell(null) }}
           onEditDone={() => { setDrill(null); setBudgetCell(null); refresh() }}
         />
@@ -1357,8 +1480,10 @@ export default function Budgeting() {
 
       {/* A change is an entry in an append-only ledger, so this dialog is the
           only thing on the page that writes a budget figure — and it writes a
-          difference with a reason, never a value over a value. */}
-      {budgetCell && budgetView === 'change' && (
+          difference with a reason, never a value over a value. Mounted only
+          where `whyReadOnly` lets the row be typed on, whatever state a stray
+          `setBudgetCell` left behind. */}
+      {budgetCell && budgetView === 'change' && !whyReadOnly(budgetCell.row) && (
         <BudgetChangeDialog
           month={budgetCell.m.key}
           monthLabel={budgetCell.m.label}
@@ -1388,10 +1513,12 @@ export default function Budgeting() {
           The months offered are the ones DRAWN, not all twelve: a figure
           budgeted into a month the table is not showing would appear to have
           done nothing but move the Year total. Widening the horizon widens
-          this too. */}
-      {addingLine && (
+          this too.
+
+          Sektor view only, like every budget figure (`TYPED_BRANCH`). */}
+      {addingLine && branch === TYPED_BRANCH && (
         <AddBudgetLineDialog
-          levels={LEVELS[branch]}
+          levels={LEVELS[TYPED_BRANCH]}
           months={visibleMonths}
           currentFor={currentForPath}
           seedFor={seedForPath}
