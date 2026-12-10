@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 
@@ -48,38 +48,114 @@ export interface CreditInstallment {
   paid_amount?: number | null
 }
 
-export function useCreditPayment() {
+/**
+ * A saved credit payment opened in the entry dialog: the credit it paid, the
+ * instalments it paid, and what it paid on each (its legs, in the credit's
+ * own currency). See `useCreditPayment`.
+ */
+export interface OwnPayment {
+  creditId: string
+  installmentIds: string[]
+  paidHere: Record<string, number>
+}
+
+/**
+ * The columns of a credit a payment is offered against. Named once, because
+ * two reads use them (the active list, and a saved payment's own credit read
+ * by id); `creditPayment.callers.test.ts` reads this constant to hold that
+ * `currency` is among them.
+ */
+const CREDIT_COLUMNS = 'id, name, bank, rate_description, currency, kind, disbursement_date, maturity_date, credit_limit, principal_amount'
+const INSTALMENT_COLUMNS = 'id, installment_no, due_date, principal_amount, interest_amount, total_amount, status, paid_amount'
+
+/** A credit as the picker holds it: a credit with no currency is a dinar credit. */
+const asOption = (c: any): CreditOption => ({ ...c, currency: c.currency || 'RSD' })
+
+/**
+ * The credits a payment may pay, and the outstanding instalments of the one
+ * picked.
+ *
+ * `own` is a saved credit payment being changed (Mintflow delivery 2, Task 8).
+ * Its credit is offered even when it is no longer active -- the payment may
+ * be what closed it -- and when that credit is picked its list also holds the
+ * instalments the payment paid, PAID OR NOT, shown as they will stand once
+ * the payment is removed (its own amount off, never below zero), and those
+ * are the ones ticked instead of the first outstanding one -- except one the
+ * owner marked unpaid by hand (outstanding, nothing paid), which is listed
+ * unticked (Mintflow final review M2). Picking another credit lists that one
+ * as always.
+ */
+export function useCreditPayment(own?: OwnPayment | null) {
   const [credits, setCredits] = useState<CreditOption[]>([])
   const [selectedCreditId, setSelectedCreditId] = useState('')
   const [creditInstallments, setCreditInstallments] = useState<CreditInstallment[]>([])
   const [selectedInstallmentIds, setSelectedInstallmentIds] = useState<string[]>([])
+  // Read when the lists load, not a reason to load them again.
+  const ownRef = useRef(own)
+  ownRef.current = own
 
   useEffect(() => {
-    supabase
-      .from('credits')
-      .select('id, name, bank, rate_description, currency, kind, disbursement_date, maturity_date, credit_limit, principal_amount')
-      .eq('status', 'active')
-      .order('name')
-      .then(({ data }) => {
-        if (data) setCredits(data.map((c: any) => ({ ...c, currency: c.currency || 'RSD' })))
-      })
+    let cancelled = false
+    const load = async () => {
+      const { data } = await supabase.from('credits').select(CREDIT_COLUMNS).eq('status', 'active').order('name')
+      if (cancelled || !data) return
+      const mine = ownRef.current?.creditId
+      if (mine && !data.some((c: any) => c.id === mine)) {
+        const { data: closed } = await supabase.from('credits').select(CREDIT_COLUMNS).eq('id', mine)
+        if (cancelled) return
+        setCredits([...data, ...(closed || [])].map(asOption))
+        return
+      }
+      setCredits(data.map(asOption))
+    }
+    load()
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
     if (!selectedCreditId) { setCreditInstallments([]); setSelectedInstallmentIds([]); return }
-    supabase
-      .from('credit_installments')
-      .select('id, installment_no, due_date, principal_amount, interest_amount, total_amount, status, paid_amount')
-      .eq('credit_id', selectedCreditId)
-      .eq('status', 'outstanding')
-      .order('due_date')
-      .then(({ data }) => {
-        if (data) {
-          setCreditInstallments(data)
-          // Auto-select first outstanding installment
-          if (data.length > 0) setSelectedInstallmentIds([data[0].id])
-        }
-      })
+    const mine = ownRef.current && ownRef.current.creditId === selectedCreditId
+      && ownRef.current.installmentIds.length > 0 ? ownRef.current : null
+    const load = async () => {
+      const { data } = await supabase
+        .from('credit_installments')
+        .select(INSTALMENT_COLUMNS)
+        .eq('credit_id', selectedCreditId)
+        .eq('status', 'outstanding')
+        .order('due_date')
+      if (!data) return
+      if (!mine) {
+        setCreditInstallments(data)
+        // Auto-select first outstanding installment
+        if (data.length > 0) setSelectedInstallmentIds([data[0].id])
+        return
+      }
+      // The payment's own instalments, as its removal will leave them: its
+      // own amount off, to the cent, and paid only when what is left still
+      // covers the instalment (the dialog's own 0,01 tolerance; nothing paid
+      // covers nothing, as Mintflow's `isCovered` has it).
+      const { data: paid } = await supabase.from('credit_installments').select(INSTALMENT_COLUMNS).in('id', mine.installmentIds)
+      const asRemoved = (i: CreditInstallment): CreditInstallment => {
+        if (!mine.installmentIds.includes(i.id)) return i
+        const left = Math.max(0, Math.round(((Number(i.paid_amount) || 0) - (mine.paidHere[i.id] || 0)) * 100) / 100)
+        const total = Number(i.total_amount) || 0
+        return { ...i, paid_amount: left, status: left > 0 && left >= total - 0.01 ? 'paid' : 'outstanding' }
+      }
+      const asRead = [...data, ...((paid || []) as CreditInstallment[]).filter(p => !data.some((o: CreditInstallment) => o.id === p.id))]
+      // Marked unpaid by hand on Krediti (`credit_installment_mark_unpaid`):
+      // outstanding with nothing paid while this payment's rows still name it.
+      // It is listed but not ticked, so pressing Save does not pay it again
+      // behind the owner's back; he ticks it himself if he wants it paid.
+      const unpaidByHand = new Set(asRead
+        .filter(i => mine.installmentIds.includes(i.id) && i.status === 'outstanding' && !((Number(i.paid_amount) || 0) > 0))
+        .map(i => i.id))
+      const merged = asRead
+        .map(asRemoved)
+        .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
+      setCreditInstallments(merged)
+      setSelectedInstallmentIds(mine.installmentIds.filter(id => merged.some(i => i.id === id) && !unpaidByHand.has(id)))
+    }
+    load()
   }, [selectedCreditId])
 
   const toggleInstallment = (id: string) =>

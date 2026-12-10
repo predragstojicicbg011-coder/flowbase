@@ -3,6 +3,7 @@ import {
   DELETE_STEP_ORDER, LINK_STEP_ORDER,
   deleteTransactionSafely, deleteTransactionInSteps, reallocateInvoiceLink, reallocateInvoiceLinks,
   reportPostFailure, softDeleteRow, runWrite, CREDIT_ROW_NEEDS_CASCADE,
+  linkedPaymentRemovesText,
   type SupabaseLike,
 } from './writeOrder'
 
@@ -708,5 +709,28 @@ describe('reallocateInvoiceLinks', () => {
     expect(out.message).toContain('Ništa nije uklonjeno')
     expect(db.rows.invoice_transaction_links.map(l => l.id)).toEqual(['l-old', 'l-keep', 'l-other'])
     expect(db.calls.some(c => c.op === 'delete')).toBe(false)
+  })
+})
+
+// ─── The dialog's line before a linked credit payment is changed ────────────
+
+describe("the dialog line naming what a linked payment's removal takes (Mintflow final review M7)", () => {
+  it('counts as a person reads them', () => {
+    expect(linkedPaymentRemovesText({ rows: 2, instalments: 1 }))
+      .toBe('Uklanja se ova otplata: njeni redovi glavnice i kamate (2), a njen iznos skida se sa jedne rate.')
+    expect(linkedPaymentRemovesText({ rows: 4, instalments: 2 }))
+      .toBe('Uklanja se ova otplata: njeni redovi glavnice i kamate (4), a njen iznos skida se sa 2 rate.')
+    expect(linkedPaymentRemovesText({ rows: 10, instalments: 5 }))
+      .toBe('Uklanja se ova otplata: njeni redovi glavnice i kamate (10), a njen iznos skida se sa 5 rata.')
+    expect(linkedPaymentRemovesText({ rows: 1, instalments: 1 }))
+      .toBe('Uklanja se ova otplata: njen red glavnice ili kamate, a njen iznos skida se sa jedne rate.')
+  })
+
+  it('names no instalment for a revolving repayment, and never "(1)"', () => {
+    const said = linkedPaymentRemovesText({ rows: 1, instalments: 0, revolvingRepayment: true })
+    expect(said).toBe('Uklanja se ova otplata: njen red glavnice, i povraćaj koji je upisala na liniji.')
+    expect(said).not.toMatch(/\(1\)|\b0 rat|kamat/)
+    expect(linkedPaymentRemovesText({ rows: 2, instalments: 0, revolvingRepayment: true }))
+      .toBe('Uklanja se ova otplata: njeni redovi glavnice (2), i povraćaj koji je upisala na liniji.')
   })
 })

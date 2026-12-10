@@ -17,7 +17,7 @@ import { saveSplits, loadSplits } from '../services/saveSplits'
 import InlineCategoryAdd from './InlineCategoryAdd'
 
 import CreditInstallmentSelector from './CreditInstallmentSelector'
-import { useCreditPayment } from './useCreditPayment'
+import { useCreditPayment, type OwnPayment, type CreditInstallment } from './useCreditPayment'
 import { chooseAccount, carriedAccountOf, defaultAccount, accountSuffix } from '../services/partnerAccountChoice'
 import { DIALOG, chrome } from './dialogTheme'
 import SearchableSelect from './SearchableSelect'
@@ -47,9 +47,16 @@ import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { fmtDate } from './RevolvingCredits'
 import {
-  planSave, isCrossTableMove, typeChangeReleaseNotice, typeChangePairNotice, type TxTable, type TxType,
+  planSave, isCrossTableMove, typeChangeReleaseNotice, typeChangePairNotice, TYPE_LABELS,
+  type TxTable, type TxType,
 } from '../services/transactionMove'
-import { deleteTransactionSafely } from '../services/writeOrder'
+import { deleteTransactionSafely, softDeleteRow, linkedPaymentRemovesText } from '../services/writeOrder'
+import {
+  NOT_LINKED, removeCreditPayment, readCreditPayment, type CreditPaymentRead,
+} from '../services/creditPaymentRemoval'
+import { postCreditPayment } from '../services/creditPosting'
+import { readRowForEdit } from '../services/editRow'
+import { useAuth } from '../contexts/AuthContext'
 import {
   moveRow, releaseSource, restoreSource, sourceRowOf, type Released,
 } from '../services/rowMove'
@@ -105,6 +112,90 @@ interface Props {
    * row keeps too (the statement line is kept in it).
    */
   lockAccount?: { currency: string | null }
+  /**
+   * The credit payment `transaction` belongs to, as `readRowForEdit` read it
+   * -- only for a credit-payment row. A LINKED payment opens as one: the
+   * credit and its instalments, or its revolving repayment, are preselected,
+   * and saving it either makes it another type (`fromCredit`) or posts it
+   * again (`recredit`), both by removing the whole payment first. Absent, or
+   * read as not linked, a credit payment's type cannot be changed here.
+   */
+  creditPayment?: CreditPaymentRead
+}
+
+// ─── A linked credit payment changed here: what is said ─────────────────────
+//
+// Each sentence is said where the change stopped, and says what stands
+// (Mintflow delivery 2, Task 8, through e0fe7bd).
+
+/** A payment the dialog cannot show as one entry (Mintflow ruling T6a). */
+const MANY_CREDITS = 'Ova otplata kredita plaća više od jednog kredita, pa ovde ne može da se izmeni kao jedna stavka. '
+  + 'Obrišite je u Glavnoj knjizi i proknjižite je ponovo.'
+const MIXED_CURRENCY = 'Redovi ove otplate kredita su u različitim valutama, pa ovde ne može da se izmeni kao jedna stavka. '
+  + 'Obrišite je u Glavnoj knjizi i proknjižite je ponovo.'
+/** After a removal whose answer was lost, beside its own sentence. */
+const NEW_ROW_STANDS = 'Nova stavka je upisana i nije povučena.'
+/** A re-post that settled nothing, as the reason it was not posted. */
+const SETTLED_NOTHING = 'ništa nije platila — svaka rata koju navodi već je bila plaćena, '
+  + 'ili je iznos premali da bi se stavio na neku od njih'
+
+/** A sentence's text without its full stop, for use inside another. */
+const bare = (said: string) => String(said).trim().replace(/\.+$/, '')
+const notRemoved = (reason: string) =>
+  `Otplata kredita nije mogla da se ukloni (${bare(reason)}), pa je nova stavka povučena. Ništa nije promenjeno.`
+const bothStand = (reason: string, reason2: string) =>
+  `Otplata kredita nije mogla da se ukloni (${bare(reason)}), a nova stavka nije mogla da se povuče `
+  + `(${bare(reason2)}). Sada postoje obe: obrišite novu stavku u Glavnoj knjizi.`
+const notReposted = (reason: string) =>
+  `Stara otplata je uklonjena, a nova nije proknjižena: ${bare(reason)}. `
+  + 'Proknjižite je ponovo: od stare otplate nije ostalo ništa što bi trebalo poništiti.'
+/**
+ * Where the owner goes next: Glavna knjiga -- unless the reason already sent
+ * him there, which is said once.
+ */
+const toLedger = (reason: string) =>
+  (/obrišite (ga|je|ih) u Glavnoj knjizi/i.test(reason)
+    ? 'Zatim je proknjižite ponovo.'
+    : 'Obrišite je u Glavnoj knjizi i proknjižite je ponovo.')
+/**
+ * A re-post without a stavka izvoda that stopped after part of the new
+ * payment was written (the fresh path has no undo). "Proknjižite je ponovo"
+ * would pay the written part twice, so what stands is named and Glavna
+ * knjiga is where it goes.
+ */
+const partlyPosted = (reason: string, stands: string) =>
+  `Stara otplata je uklonjena, a nova je proknjižena samo delimično: ${bare(reason)}. `
+  + `Od nove stoji: ${stands}. ${toLedger(reason)}`
+/** A re-post on a stavka izvoda that stopped, and whose undo left some of it standing. */
+const partlyUndone = (reason: string) =>
+  `Stara otplata je uklonjena, a nova je stala na pola puta: ${bare(reason)}. `
+  + `Deo nje i dalje stoji, pa je ovde ne knjižite ponovo. ${toLedger(reason)}`
+/**
+ * A re-post on a stavka izvoda that stopped, after which the line cannot be
+ * posted again here: an unlinked credit row of the same day may be its own
+ * (Mintflow ruling T8c), so it reads as not linked.
+ */
+const notRepostedHere = (reason: string) =>
+  `Stara otplata je uklonjena, a nova nije proknjižena: ${bare(reason)}. `
+  + 'Njena stavka izvoda ovde ne može ponovo da se proknjiži, jer drugi redovi kredita tog dana mogu biti njeni: '
+  + 'obrišite je u Glavnoj knjizi i proknjižite je ponovo.'
+/** Ruling C1, asked before the first write: both plans remove the old payment's rows. */
+export const ROLE_REFUSED = 'Samo administrator ili vlasnik može da izmeni otplatu kredita, '
+  + 'jer se time uklanjaju redovi stare otplate.'
+/** An empty stavka izvoda that was posted elsewhere between opening and Save (T8a, asked again). */
+export const POSTED_ELSEWHERE = 'Ova stavka izvoda je u međuvremenu proknjižena kao otplata kredita na drugom mestu, '
+  + 'pa ništa nije upisano. Zatvorite dijalog i otvorite stavku ponovo.'
+
+/**
+ * A stop whose sentence is already the whole answer, thrown out of the save:
+ * said as it is, and `hold` keeps the dialog open with its button off.
+ */
+class Said extends Error {
+  hold: boolean
+  constructor(message: string, hold: boolean) {
+    super(message)
+    this.hold = hold
+  }
 }
 
 /**
@@ -113,8 +204,19 @@ interface Props {
  * corrected: the statement editor keeps such a row locked whatever its
  * read-back finds, because removing it is Krediti's cascade and never a
  * plain soft delete.
+ *
+ * `removed` when NOTHING of the row stands any more and nothing replaced it:
+ * a credit payment with no bank line, removed to be posted again, whose new
+ * posting stopped before its first row stood (Mintflow ruling T8b). The list
+ * behind drops it, so it never shows a row that is gone.
+ *
+ * `alongside` when the row is NEW and the row the dialog opened may still
+ * stand beside it: a credit payment made another type whose removal was
+ * refused and not taken back, or whose answer was lost. The list keeps the
+ * opened row and adds this one; a row is replaced only when its removal is
+ * known done.
  */
-export interface SavedRow { table: TxTable; id: string; creditPayment?: true }
+export interface SavedRow { table: TxTable; id: string; creditPayment?: true; removed?: true; alongside?: true }
 
 interface LinkedInvoice {
   invoice_id: string
@@ -165,7 +267,12 @@ interface ValidationErrors { [key: string]: string }
 const PAIR_COLUMNS = 'id, company_id, direction, status, pair_id, transaction_date, period_month, '
   + 'currency, amount, amount_rsd, partners(name), banks(name)'
 
-export default function TransactionDialog({ onClose, transaction, sourceTable = 'transactions', onSaved, lockAccount }: Props) {
+export default function TransactionDialog({
+  onClose, transaction, sourceTable = 'transactions', onSaved, lockAccount, creditPayment,
+}: Props) {
+  // Ruling C1: removing a credit payment's rows is a delete, which only an
+  // administrator or an owner may do; `user` signs the take-back.
+  const { user, canDelete } = useAuth()
   // The row being edited, and where it lives. Null on both counts for a new
   // transaction, which is an insert and can never be a move.
   const rowId: string | null = transaction?.id ?? null
@@ -199,8 +306,61 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
    * leg: a leg is what a repayment PRODUCES, and recording a repayment from a
    * principal leg writes a second movement for money already off the balance.
    */
-  const rowIsCreditLeg: boolean =
-    !!rowId && rowType === 'credit_payment' && transaction?.pl_impact === true
+  /**
+   * The payment as last read: as handed in, then as read again after a
+   * re-post that stopped (Mintflow ruling T8a), so the next press acts on
+   * what the database holds.
+   */
+  const [paymentRead, setPaymentRead] = useState<CreditPaymentRead | undefined>(creditPayment)
+  /**
+   * The linked credit payment this row belongs to, or null. Opening any row
+   * of one opens the whole payment (`readRowForEdit`), so a linked leg is
+   * not a leg here: `rowIsCreditLeg` is false for it.
+   */
+  const linkedPayment = paymentRead && paymentRead.ok && paymentRead.linked ? paymentRead : null
+  /**
+   * An EMPTY credit-payment stavka izvoda (ruling T8a): nothing of a payment
+   * is left on it, so it is posted on as it stands, or saved as another type
+   * like any row of its table.
+   */
+  const emptyLine = !!paymentRead && paymentRead.ok && !paymentRead.linked && paymentRead.empty === true
+  /**
+   * Why this linked payment cannot be changed here as one entry, or null: it
+   * pays several credits, or its rows are in several currencies. Its delete
+   * works (ruling T6a); its change of type and its re-post are refused.
+   */
+  const notOneEntry: string | null = !linkedPayment ? null
+    : linkedPayment.creditIds.length > 1 ? MANY_CREDITS
+      : linkedPayment.mixedCurrency ? MIXED_CURRENCY : null
+  const rowIsCreditLeg: boolean = !linkedPayment
+    && !!rowId && rowType === 'credit_payment' && transaction?.pl_impact === true
+  /**
+   * What the payment paid, for the credit picker: its credit, its
+   * instalments, and its own amount on each, so they are listed as its
+   * removal will leave them and ticked. None for a payment that cannot be
+   * shown as one.
+   */
+  const ownPayment: OwnPayment | null = useMemo(() => {
+    if (!linkedPayment || notOneEntry || linkedPayment.creditIds.length === 0) return null
+    const paidHere: Record<string, number> = {}
+    for (const l of linkedPayment.legs) {
+      const inst = l.credit_installment_id
+      if (inst) paidHere[inst] = (paidHere[inst] || 0) + (Number(l.amount) || 0)
+    }
+    return { creditId: linkedPayment.creditIds[0], installmentIds: linkedPayment.installmentIds, paidHere }
+  }, [linkedPayment, notOneEntry])
+  /**
+   * What the payment's stavka izvoda carries over to the row that replaces
+   * it: its import batch, and its statement line (FlowBase). The removal
+   * hands over only the fingerprint (`import_hash`), and the stavka izvoda
+   * it soft-deletes keeps its `statement_line_id` -- so without this the new
+   * row would book money the account's balance no longer counts. A payment
+   * typed without a stavka izvoda carries neither.
+   */
+  const statementBatch: { import_batch_id?: string; statement_line_id?: string } = linkedPayment?.bankLine ? {
+    ...(transaction?.import_batch_id ? { import_batch_id: transaction.import_batch_id } : {}),
+    ...(transaction?.statement_line_id ? { statement_line_id: transaction.statement_line_id } : {}),
+  } : {}
 
   /**
    * The import batch of the bank line being corrected, carried onto every leg
@@ -347,7 +507,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     creditInstallments, selectedInstallmentIds,
     toggleInstallment, toggleAll: toggleAllInstallments, clearInstallments,
     selectedTotal: creditSelectedTotal, selectedCurrency: creditCurrency, reset: resetCredit,
-  } = useCreditPayment()
+  } = useCreditPayment(ownPayment)
 
   /**
    * What a payment against a REVOLVING line is paying (Mintflow 3cba289).
@@ -362,6 +522,14 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
   const isRevolving = (creditId: string) =>
     !!creditId && credits.some(c => c.id === creditId && c.kind === 'revolving')
+
+  // A linked payment opens on what it paid: its credit -- whose list then
+  // ticks its instalments -- and, for a revolving repayment, the principal.
+  useEffect(() => {
+    if (!ownPayment) return
+    setSelectedCreditId(ownPayment.creditId)
+    if (linkedPayment?.revolvingRepayment) setCreditLeg('principal')
+  }, [ownPayment]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Does this payment repay a revolving line's principal rather than an instalment? */
   const paysPrincipal =
@@ -431,7 +599,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
    */
   const movementsOf = (creditId: string) => fetchAllPages<CreditMovement>((from, to) =>
     supabase.from('credit_movements')
-      .select('id, moved_on, kind, amount')
+      // `transaction_id`, so a payment posted again can be weighed without
+      // the movement its removal takes off.
+      .select('id, moved_on, kind, amount, transaction_id')
       .eq('credit_id', creditId)
       .order('moved_on').order('id')
       .range(from, to))
@@ -1348,8 +1518,22 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     const upFront = planSave({
       rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
+      creditPaymentLinked: !!linkedPayment, creditPaymentHasBankLine: !!linkedPayment?.bankLine,
+      creditPaymentEmpty: emptyLine,
     })
     if (upFront.kind === 'refuse') { setShowValidationSummary(false); setPostError(upFront.reason); return }
+    // Ruling C1, refined: removing the old payment is a delete, which only an
+    // administrator or an owner may do. Asked HERE, before the first write --
+    // asked by the database, it came after the new row was inserted, and the
+    // take-back is a delete too: both rows stood. An empty stavka izvoda
+    // removes nothing, so it is not asked.
+    const removes = upFront.kind === 'fromCredit' || (upFront.kind === 'recredit' && !upFront.nothingToRemove)
+    if (removes && !canDelete) { setShowValidationSummary(false); setPostError(ROLE_REFUSED); return }
+    // A linked payment over several credits, or in several currencies, is
+    // not one entry here: neither changed nor posted again (ruling T6a).
+    if ((upFront.kind === 'fromCredit' || upFront.kind === 'recredit') && notOneEntry) {
+      setShowValidationSummary(false); setPostError(notOneEntry); return
+    }
 
     // What this row closes has to be known before it is saved: the links
     // released by a change of type, and the starting point an invoice
@@ -1458,8 +1642,34 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
       rowId, sourceTable: rowTable, currentType: rowType, nextType: txType,
       settledInstallmentCount: instalments, movementCount: movements, splitLineCount,
       paysRevolvingPrincipal: paysPrincipal, rowIsCreditLeg,
+      creditPaymentLinked: !!linkedPayment, creditPaymentHasBankLine: !!linkedPayment?.bankLine,
+      creditPaymentEmpty: emptyLine,
     })
     if (plan.kind === 'refuse') { setPostError(plan.reason); return }
+    // An empty stavka izvoda is posted on as it stands -- as it stands NOW.
+    // It was read when the dialog opened; posted elsewhere since, a press here
+    // would post it twice. So it is asked again, fresh, before anything is
+    // written (rulings T8a, T8c).
+    //
+    // The same on a change of type: an empty line saved as another type is an
+    // update or a move with nothing to unwind -- only while it is empty. The
+    // revolving door (an empty line kept a credit payment, repaying the
+    // principal) is not asked: it finds its own movement on a second save.
+    const emptyAtSave = (plan.kind === 'recredit' && plan.nothingToRemove)
+      || (emptyLine && txType !== 'credit_payment' && (plan.kind === 'update' || plan.kind === 'move'))
+    if (emptyAtSave && rowId) {
+      const now = await readCreditPayment(supabase, rowId)
+      if (!now.ok) { setPostError(now.message); return }
+      if (now.linked || !now.empty) { setPostError(POSTED_ELSEWHERE); return }
+    }
+    /**
+     * A linked payment posted again. It is removed before it is posted, so
+     * what it holds now -- its movement on the line, the instalments it
+     * settled today -- is not weighed against the new posting.
+     */
+    const recrediting = plan.kind === 'recredit'
+    const paymentRowIds = new Set<string>(linkedPayment
+      ? [linkedPayment.paymentId, ...linkedPayment.legs.map(l => String(l.id))] : [])
 
     // The book columns of the payment, checked BEFORE anything is written. A
     // credit's instalments are in the credit's own currency (RSD or EUR), and
@@ -1530,8 +1740,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // THE ROW IS STILL SAVED (Mintflow d521bb0). Refusing the whole save
         // left the corrected row editable exactly once and for ever. Only the
         // MOVEMENT and its leg are skipped, and what that leaves behind is
-        // said out loud.
-        if (rowId) {
+        // said out loud. Posted again, the old payment's movement goes with
+        // its removal, so it is not this row's movement any more.
+        if (rowId && !recrediting) {
           const { data: already, error: alreadyErr } = await supabase
             .from('credit_movements')
             .select('id, credit_id, moved_on, kind, amount')
@@ -1546,7 +1757,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // and `refuseMovement` would refuse the repayment for being larger
         // than a balance this save is not going to lower.
         if (!alreadyRecorded) {
-          const ledger = await movementsOf(selectedCreditId)
+          // Posted again: weighed without the movement the removal takes off.
+          const ledger = (await movementsOf(selectedCreditId)).filter(m =>
+            !recrediting || !paymentRowIds.has(String((m as { transaction_id?: string | null }).transaction_id)))
           // A principal with no movement behind it (Ruling R14): the mirror
           // would overwrite it with this repayment's net, unsaid.
           const unopened = refuseUnopenedLine(theCredit || {}, ledger)
@@ -1586,12 +1799,16 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           // nothing yet, so the question would be noise on every repayment
           // entered on an instalment's due date.
           if (rowId) {
-            const { data: sameDay, error: sameDayErr } = await supabase
+            const { data: sameDayRead, error: sameDayErr } = await supabase
               .from('credit_installments')
               .select('id, installment_no')
               .eq('credit_id', selectedCreditId)
               .eq('paid_date', txDate)
             if (sameDayErr) throw sameDayErr
+            // Posted again: the instalments the old payment settled are put
+            // back by its removal, so they are no question about this one.
+            const sameDay = (sameDayRead || []).filter((i: { id: string }) =>
+              !recrediting || !linkedPayment?.installmentIds.includes(i.id))
             const settledSignature = `${selectedCreditId}|${txDate}|`
               + (sameDay || []).map((i: any) => i.id).sort().join(',')
             if (sameDay && sameDay.length > 0 && acknowledgedSameDay.current !== settledSignature) {
@@ -1656,6 +1873,57 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
     const reportSaved = () => { if (savedRow && rowId && onSaved) onSaved(savedRow) }
     /** Set when a pass-through was saved but its pair could not be written. */
     let pairNote = ''
+
+    /** A re-post: true from the removal of the old payment until the new one is posted. */
+    let recreditPending = false
+    /** What the removal said of the lines it repriced, said with whatever follows. */
+    let removalNotes: string[] = []
+    /**
+     * What a re-post without a stavka izvoda has written of the new payment,
+     * so a failure can say what stands: its first leg (`anchorPayment`) while
+     * it stands, the principal and interest rows standing, and the
+     * instalments it put its amount on. The fresh path has no undo.
+     */
+    const fresh: { anchorId: string | null; rows: number; marked: number[] } = { anchorId: null, rows: 0, marked: [] }
+    /** A re-post on a stavka izvoda whose undo left some of its writes standing. */
+    let postLeft = false
+
+    /**
+     * `fromCredit`, after the new row is written: the old payment removed,
+     * its stavka izvoda's fingerprint handed to the new row when it has one --
+     * so the statement line imports exactly once -- and the new row taken
+     * back when the removal is refused. Every stop is a `Said`.
+     *
+     * NOT KNOWN IS NOT A REFUSAL. The removal may have committed, so the new
+     * row is not taken back (it may be all that stands for the money) and is
+     * reported, so the statement editor reads it again.
+     */
+    const takeOver = async (to: TxTable, newId: string) => {
+      if (!linkedPayment) throw new Said(NOT_LINKED, false)
+      const hand = linkedPayment.bankLine && transaction?.import_hash ? { table: to, id: newId } : undefined
+      const removed = await removeCreditPayment(supabase, linkedPayment.paymentId, { handHashTo: hand, by: 'edit' })
+      if (removed.ok) {
+        // Also kept apart, so a step after this that fails still says them.
+        removalNotes = removed.repriceNotes
+        creditNotes.push(...removed.repriceNotes)
+        // Its invoice links went with it; their stored status follows.
+        if (removed.invoiceLinksRemoved > 0 && originalLinks.length > 0) {
+          const staleErr = await refreshInvoiceStatuses(originalLinks.map(l => l.invoice_id))
+          if (staleErr) creditNotes.push(releasedButStale(staleErr))
+        }
+        return
+      }
+      // The old payment may stand beside the new row: reported `alongside`,
+      // so a list shows both rather than one in the other's place.
+      if (removed.notKnown) {
+        savedRow = { table: to, id: newId, alongside: true }
+        throw new Said(`${removed.message} ${NEW_ROW_STANDS}`, true)
+      }
+      const back = await softDeleteRow(supabase, to, newId, user?.id ?? null)
+      if (back.ok) throw new Said(removed.notLinked ? NOT_LINKED : notRemoved(removed.message), false)
+      savedRow = { table: to, id: newId, alongside: true }
+      throw new Said(bothStand(removed.message, back.message), true)
+    }
 
     setSaving(true)
     try {
@@ -1830,6 +2098,20 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           savedRow = { table: 'passthrough', id: moved.newId }
           const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
           if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
+        } else if (plan.kind === 'fromCredit') {
+          // ── A linked credit payment made a pass-through ───────────────────
+          //
+          // The new entry first, with the statement's batch and statement
+          // line and none of the fingerprint; then the payment removed,
+          // handing it the fingerprint (`takeOver`). Written unpaired, as a
+          // moved row is.
+          const { data: made, error: ptErr } = await supabase.from('passthrough')
+            .insert({ ...ptPayload, ...statementBatch, pair_id: null, status: 'unpaired' }).select('id').single()
+          if (ptErr) throw ptErr
+          if (!made?.id) throw new Error('Prolazna stavka nije vratila ID — možda nije sačuvana.')
+          await takeOver('passthrough', made.id)
+          savedRow = { table: 'passthrough', id: made.id }
+          setPtSavedStatus('unpaired')
         } else {
           // ── The pair, read fresh before anything is written ───────────────
           //
@@ -1932,10 +2214,11 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         const anchorPayment = async (legId: string, what: 'glavnice' | 'kamate', amountCcy: number) => {
           const { data: linked, error: linkErr } = await supabase
             .from('transactions').update({ credit_payment_id: legId }).eq('id', legId).select('id')
-          if (!linkErr && linked && linked.length > 0) return
+          if (!linkErr && linked && linked.length > 0) { fresh.anchorId = legId; return }
           const why = (linkErr?.message || 'nijedan red nije izmenjen').replace(/\.+$/, '')
           const back = await deleteTransactionSafely(supabase, { transactionId: legId })
           if (back.ok) {
+            fresh.rows = Math.max(0, fresh.rows - 1)
             throw new Error(`${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}), `
               + 'pa je povučen. Ništa nije proknjiženo.')
           }
@@ -1963,7 +2246,97 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // belongs to no row is one no delete can ever remove: deleting the leg
         // left the line owing less for good (final review I3). Refused, the
         // leg is taken back.
-        if (repayment) {
+        //
+        // ── Posted again: the old payment removed first ─────────────────
+        //
+        // A linked credit payment kept as one is removed whole -- its legs,
+        // its amounts on its instalments, its movements -- and posted again
+        // as the form now reads (Mintflow delivery 2, Task 8). With a stavka
+        // izvoda the line is KEPT (its id, its fingerprint, its statement and
+        // statement line) and posted on; without one the payment is posted as
+        // a fresh one, which writes a new anchor.
+        //
+        // A refusal has changed nothing and is said as the database said it.
+        // A lost answer is said as not known and nothing more is written: the
+        // payment may be gone or may stand, and only a fresh read says. From
+        // the removal on, a failure says the old payment is gone.
+        /** The posted row this save corrects; none when the payment is posted afresh. */
+        const postedRowId = recrediting ? null : rowId
+        if (plan.kind === 'recredit' && plan.nothingToRemove) {
+          // An empty stavka izvoda (ruling T8a): its old payment was removed
+          // by an earlier save, so a failure from here is said the same way.
+          recreditPending = true
+          if (rowId) savedRow = { table: 'transactions', id: rowId, creditPayment: true }
+        } else if (plan.kind === 'recredit') {
+          if (!linkedPayment) throw new Said(NOT_LINKED, false)
+          const removed = await removeCreditPayment(supabase, linkedPayment.paymentId,
+            { keepBankLine: plan.keepBankLine, by: 'edit' })
+          if (!removed.ok) {
+            if (removed.notKnown && linkedPayment.bankLine) {
+              savedRow = { table: 'transactions', id: linkedPayment.paymentId, creditPayment: true }
+            }
+            throw new Said(removed.message, !!removed.notKnown)
+          }
+          recreditPending = true
+          removalNotes = removed.repriceNotes
+          if (plan.keepBankLine) savedRow = { table: 'transactions', id: linkedPayment.paymentId, creditPayment: true }
+        }
+
+        /** The stavka izvoda a re-post is posted on: the kept one, or an empty one. */
+        const bankLineId: string | null = plan.kind !== 'recredit' || !plan.keepBankLine ? null
+          : plan.nothingToRemove ? rowId : linkedPayment?.paymentId ?? null
+        if (bankLineId) {
+          // ── Posted again on its own stavka izvoda ──────────────────────
+          //
+          // The line's own fields first, as the form holds them, in one
+          // checked update; then the statement's posting on it, in 'undo'
+          // mode, which takes back its own writes if it stops. The legs are
+          // booked off the form's book columns (`booked`), as a statement
+          // books them off the line's.
+          const { data: updated, error: updErr } = await supabase
+            .from('transactions').update(payload).eq('id', bankLineId).select('id')
+          if (updErr || !updated || updated.length === 0) {
+            throw new Error(`stavka izvoda nije mogla da se izmeni (${bare(updErr?.message || 'nijedan red nije izmenjen')})`)
+          }
+          const sortedInstIds = [...selectedInstallmentIds].sort((a, b) => {
+            const ia = creditInstallments.find(i => i.id === a)
+            const ib = creditInstallments.find(i => i.id === b)
+            return (ia?.due_date || '').localeCompare(ib?.due_date || '')
+          })
+          const done = await postCreditPayment(supabase, {
+            bankLineId,
+            importBatchId: transaction?.import_batch_id ?? null,
+            companyId: companyId || null,
+            bankId: bankId || null,
+            partnerId: finalPartnerId || null,
+            date: txDate,
+            statementNumber: statement || null,
+            payment: booked,
+            credit: { id: selectedCreditId, name: creditName, currency: legs.currency },
+            creditHeads: creditHeads!,
+            installmentIds: sortedInstIds,
+            repayment,
+            noteText: note || null,
+            label: creditName,
+          }, 'undo')
+          if (!done.ok) {
+            postLeft = done.writes.legIds.length > 0 || done.writes.installments.length > 0 || done.writes.movementRecorded
+            throw new Error(done.message)
+          }
+          if (!repayment && done.settled <= 0) throw new Error(SETTLED_NOTHING)
+          recreditPending = false
+          // A revolving line is never closed by a balance; see
+          // `closeCreditIfSettled`. Only the instalment path can finish a credit.
+          if (!repayment) {
+            const { error: closeErr } = await closeCreditIfSettled(selectedCreditId)
+            if (closeErr) {
+              creditNotes.push(
+                `${creditName}: plaćanje je proknjiženo, ali kredit nije mogao da se zatvori: ${closeErr.message}`)
+            }
+          }
+          creditNotes.push(...done.notes)
+          scheduleWrote.push(...done.scheduleWrote)
+        } else if (repayment) {
           // The leg: the same figure the movement carries, the line's share of
           // the payment, read off the same book columns.
           const legRow = {
@@ -1978,8 +2351,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             // itself, the bank line this correction makes it. Typed in fresh
             // there is no bank line: the leg is written with none and made
             // its own payment right after (`anchorPayment`). A facility has
-            // no scheduled principal, so no instalment is named.
-            credit_payment_id: rowId,
+            // no scheduled principal, so no instalment is named. Posted
+            // again without a stavka izvoda, it is a fresh payment too.
+            credit_payment_id: postedRowId,
             type: 'credit_payment',
             tx_subtype: 'expense',
             ...legs.book(legs.payable),
@@ -2040,12 +2414,12 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
                   + ` na dan ${fmtDate(repayment.moved_on)}, a dug i plan otplate kamate prate`
                   + ' kretanje, ne stavku. To dvoje se može uporediti ispod linije na stranici Krediti.'
                 : ''))
-          } else if (rowId) {
+          } else if (postedRowId) {
             const done = await recordCreditMovement(
               // The posted row this correction is being made on, carried onto
               // the movement so the two can be read together — and so saving it
               // again finds the movement rather than writing a second.
-              supabase, { ...repayment, transaction_id: rowId })
+              supabase, { ...repayment, transaction_id: postedRowId })
             // Not stored: nothing is, and the save stops before the row or
             // the leg.
             if (!done.ok && !done.recorded) throw new Error(`${creditName}: ${done.message}`)
@@ -2057,6 +2431,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               throw new Error(`${creditName}: red glavnice nije mogao da se upiše `
                 + `(${legErr?.message || 'baza nije vratila red'}), pa ni povraćaj nije upisan.`)
             }
+            fresh.rows += 1
             // Its own payment, before the movement is written against it.
             await anchorPayment(leg.id, 'glavnice', legs.payable)
             const done = await recordCreditMovement(supabase, { ...repayment, transaction_id: leg.id })
@@ -2066,6 +2441,8 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               // that landed while the answer did not ("ne zna se da li je
               // kretanje upisano"): it points at this leg.
               const back = await deleteTransactionSafely(supabase, { transactionId: leg.id })
+              // Taken back: nothing of the new payment stands, its anchor neither.
+              if (back.ok) { fresh.anchorId = null; fresh.rows = 0 }
               if (back.ok) throw new Error(`${creditName}: ${done.message}`)
               throw new Error(`${creditName}: ${done.message.replace(/\.+$/, '')}. `
                 + `Red glavnice od ${fmtMoney(legs.payable, legs.currency)} JE upisan, a nije mogao da se povuče: `
@@ -2073,6 +2450,10 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             }
             sayRecorded(done)
           }
+          // Posted again: what fails from here is not the re-post. A movement
+          // recorded with only its schedule rewrite failed is no partial
+          // re-post either: `sayRecorded` said it as a note.
+          recreditPending = false
 
           // ── The posted row, corrected ────────────────────────────────
           //
@@ -2100,7 +2481,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
 
           // On a posted row the leg follows the movement; typed in fresh it
           // was written above, before it.
-          if (!alreadyRecorded && rowId) {
+          if (!alreadyRecorded && postedRowId) {
             const { error: legErr } = await supabase.from('transactions').insert(legRow)
             // NOT thrown. By now the movement IS recorded (and, on a posted
             // row, the row saved), so "Transakcija nije proknjižena" would be
@@ -2147,6 +2528,24 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           .order('due_date')
         if (nextErr) throw nextErr
 
+        // Posted again: the instalments it names as the removal left them,
+        // read now. The list on screen was read before the removal.
+        let freshSelected: CreditInstallment[] = []
+        if (recrediting && sortedInstIds.length > 0) {
+          const { data: again, error: againErr } = await supabase.from('credit_installments')
+            .select('id, installment_no, due_date, principal_amount, interest_amount, total_amount, status, paid_amount')
+            .in('id', sortedInstIds)
+          if (againErr) throw againErr
+          // `numeric` may arrive as a string; added to a number it would concatenate.
+          freshSelected = ((again || []) as CreditInstallment[]).map(i => ({
+            ...i,
+            principal_amount: Number(i.principal_amount) || 0,
+            interest_amount: Number(i.interest_amount) || 0,
+            total_amount: Number(i.total_amount) || 0,
+            paid_amount: Number(i.paid_amount) || 0,
+          }))
+        }
+
         // Build full ordered list: selected first (sorted), then remaining for overflow
         const selectedSet = new Set(sortedInstIds)
         const overflowIds = (nextInsts || [])
@@ -2170,8 +2569,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           if (remaining <= 0.01) break
 
           // Get installment data
-          const inst = creditInstallments.find(i => i.id === instId)
-            || (nextInsts || []).find(i => i.id === instId)
+          const inst = recrediting
+            ? freshSelected.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId)
+            : creditInstallments.find(i => i.id === instId) || (nextInsts || []).find(i => i.id === instId)
           if (!inst) continue
 
           // Account for already paid amount (partial from previous payment)
@@ -2222,6 +2622,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             // A leg that came back with no id could not be linked: a stop,
             // never a leg left out of its payment.
             if (!txP?.id) throw new Error(`${creditName}: red glavnice nije mogao da se upiše (baza nije vratila red).`)
+            if (postedRowId === null) fresh.rows += 1
             firstTxId.push(txP.id)
             instLegIds.push(txP.id)
             if (!anchorId) {
@@ -2260,6 +2661,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
             }).select('id').single()
             if (txIErr) throw txIErr
             if (!txI?.id) throw new Error(`${creditName}: red kamate nije mogao da se upiše (baza nije vratila red).`)
+            if (postedRowId === null) fresh.rows += 1
             instLegIds.push(txI.id)
             // An interest-only payment starts with this leg.
             if (!anchorId) {
@@ -2285,6 +2687,7 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           if (instErr) throw instErr
           if (!instRows || instRows.length === 0)
             throw new Error(`Rata ${inst.installment_no} nije mogla da primi iznos ovog plaćanja — stavke plaćanja za nju su već proknjižene, pa kredit treba ručno proveriti.`)
+          fresh.marked.push(inst.installment_no)
 
           // Last: the instalment, named on exactly its own legs of this
           // payment. Every leg must answer, or it is a failure. Not "označena
@@ -2317,6 +2720,12 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         //
         // AND THE CLOSE IS SKIPPED WITH IT, so the sentence is true of every
         // write this branch makes and not only of most of them.
+        //
+        // POSTED AGAIN AND NOTHING SETTLED IS NOT THIS: the old payment is
+        // gone and no new one stands, so "nothing changed" would be false. It
+        // is a failure, said as one (Mintflow delivery 2, Task 8).
+        if (recrediting && settledHere <= 0) throw new Error(SETTLED_NOTHING)
+        recreditPending = false
         if (settledHere <= 0) {
           paidNothing =
             `${creditName}: ništa nije sačuvano i na kreditu se ništa nije promenilo — svaka rata `
@@ -2364,6 +2773,20 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           savedRow = { table: 'transactions', id: txId }
           const refreshErr = await refreshInvoiceStatuses(moved.releasedInvoiceIds)
           if (refreshErr) creditNotes.push(releasedButStale(refreshErr))
+        } else if (plan.kind === 'fromCredit') {
+          // ── A linked credit payment made another type ─────────────────
+          //
+          // The order is fixed: the new row, with every field the form holds
+          // and the statement's batch and statement line but no fingerprint;
+          // then the payment removed, handing the fingerprint to it; then, if
+          // that is refused, the new row taken back (`takeOver`).
+          const { data: made, error: insErr } = await supabase.from('transactions')
+            .insert({ ...payload, ...statementBatch }).select('id').single()
+          if (insErr) throw insErr
+          if (!made?.id) throw new Error('Transakcija nije vratila ID — možda nije sačuvana.')
+          txId = made.id
+          await takeOver('transactions', made.id)
+          savedRow = { table: 'transactions', id: made.id }
         } else if (plan.kind === 'update') {
           // ── A payment that is no longer an invoice payment ──────────────
           //
@@ -2452,13 +2875,18 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           }
         }
 
+        // A credit payment made an invoice payment is a NEW row: it closed
+        // nothing before, whatever its stavka izvoda did (the removal took
+        // those), so it has no link to release. The order of its writes may
+        // still be weighed against the old links: every one of them is new.
+        const linksBefore = plan.kind === 'fromCredit' ? [] : originalLinkIds
         if (txType === 'invoice_payment' && txId) {
           // What changed, not what is on screen. A link that was here and is
           // not any more has a row to delete AND an invoice to put back to
           // unpaid — the half of the edit with nothing left on screen to
           // stand for it. See services/linkPlan.ts.
           const plan = planLinkChanges(
-            originalLinkIds,
+            linksBefore,
             // By what it settles, in the bill's own currency: an allocation
             // worth less than a cent is still an allocation, and dropping it
             // for reading as zero in the book would release the invoice.
@@ -2628,6 +3056,15 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
           setLinkSummary(describeChanges(plan))
         }
       }
+      // A re-post finished: it reports its stavka izvoda (set at the removal)
+      // or its new anchor, and what the removal's reprice said comes first.
+      if (plan.kind === 'recredit') {
+        if (!plan.keepBankLine && fresh.anchorId) {
+          savedRow = { table: 'transactions', id: fresh.anchorId, creditPayment: true }
+        }
+        creditNotes.unshift(...removalNotes)
+      }
+
       // ── Saved, and something still has to be said ────────────────────
       //
       // A credit payment that settled nothing, a movement that left a stale
@@ -2663,8 +3100,73 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         if (!settlementWarning) setTimeout(() => { setSuccess(false); onClose() }, 1500)
       }
     } catch (err: any) {
-      console.error(err)
-      if (savedRow) {
+      if (!(err instanceof Said)) console.error(err)
+      // A re-post without a stavka izvoda whose first leg stands: that leg is
+      // the new payment, and it is what is reported.
+      if (plan.kind === 'recredit' && !plan.keepBankLine && fresh.anchorId) {
+        savedRow = { table: 'transactions', id: fresh.anchorId, creditPayment: true }
+      }
+      if (err instanceof Said) {
+        // Already the whole answer, in its own words.
+        setPostError(err.message)
+        if (err.hold) setHeldOpen(true)
+      } else if (recreditPending) {
+        // The old payment is removed and the new one did not post, or posted
+        // only in part: said as exactly that, with what the removal's reprice
+        // said. "Proknjižite je ponovo" only where nothing of the new one
+        // stands.
+        const why = err?.message || String(err)
+        const say = (sentence: string) => setPostError([sentence, ...removalNotes].join(' '))
+        const lineId = plan.kind === 'recredit' && plan.keepBankLine
+          ? (plan.nothingToRemove ? rowId : linkedPayment?.paymentId ?? null) : null
+        if (lineId && postLeft) {
+          // Its undo could not take all of it back: what stands is in Glavna
+          // knjiga, and posting again would pay it twice.
+          say(partlyUndone(why))
+          setHeldOpen(true)
+        } else if (lineId) {
+          // ON A STAVKA IZVODA it is no dead end (ruling T8a): the line is
+          // read again, so the next press acts on what the database holds --
+          // an empty line, posted on with nothing to remove. A line that is
+          // not empty (an unlinked credit row beside it, T8c) cannot be
+          // posted here, and a read that fails leaves nothing known to act
+          // on: the dialog holds.
+          const again = await readRowForEdit(supabase, 'transactions', lineId)
+          const read = again.ok ? again.creditPayment : undefined
+          if (read && read.ok && !read.linked && read.empty) {
+            say(notReposted(why))
+            setPaymentRead(read)
+          } else if (read && read.ok) {
+            say(notRepostedHere(why))
+            setPaymentRead(read)
+            setHeldOpen(true)
+          } else {
+            say(notReposted(why))
+            setHeldOpen(true)
+          }
+        } else if (fresh.rows > 0 || fresh.marked.length > 0) {
+          // Without a stavka izvoda, and part of the new payment written:
+          // there is no undo on this path, so what stands is named.
+          const n = fresh.rows
+          const stands = [
+            n > 0 ? (n === 1 ? 'jedan red glavnice ili kamate' : `redovi glavnice i kamate (${n})`) : null,
+            fresh.marked.length > 0
+              ? `njen iznos na ${fresh.marked.length === 1 ? 'rati' : 'ratama'} #${fresh.marked.join(', #')}` : null,
+          ].filter(Boolean).join(' i ')
+          say(partlyPosted(why, stands))
+          // With no anchor standing there is no new payment to report, but the
+          // old one is gone all the same: the list is told so (ruling T8b).
+          if (!fresh.anchorId && linkedPayment) savedRow = { table: 'transactions', id: linkedPayment.paymentId, removed: true }
+          setHeldOpen(true)
+        } else {
+          // Nothing of the new one stands -- its anchor, if written, was taken
+          // back -- and the old payment's rows are gone: the list behind is
+          // told the row is gone (ruling T8b).
+          say(notReposted(why))
+          if (linkedPayment) savedRow = { table: 'transactions', id: linkedPayment.paymentId, removed: true }
+          setHeldOpen(true)
+        }
+      } else if (savedRow) {
         // THE ROW ITSELF WAS WRITTEN — moved, converted, updated — and
         // something after it was not (a link, a status refresh, a currency
         // difference). "Nije proknjižena" would be false, and would invite the
@@ -2672,7 +3174,9 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
         // said as saved, and the button goes off: pressed again it would act
         // on a source that may already be soft-deleted, or post a credit
         // payment a second time (Mintflow 4cc380e). `onSaved` reports it below.
-        setPostError(`Stavka je sačuvana, ali čuvanje nije završeno: ${err?.message || err}`)
+        // What the removal's reprice said is still true, and nowhere else.
+        const head = `Stavka je sačuvana, ali čuvanje nije završeno: ${err?.message || err}`
+        setPostError(removalNotes.length > 0 ? [`${bare(head)}.`, ...removalNotes].join(' ') : head)
         setHeldOpen(true)
       } else {
         setPostError(`Transakcija nije proknjižena: ${err?.message || err}`)
@@ -3784,6 +4288,19 @@ export default function TransactionDialog({ onClose, transaction, sourceTable = 
               ].filter((n): n is string => !!n).map(n => (
                 <div key={n} style={{ ...s.releaseNotice, marginBottom: '14px' }}>{n}</div>
               ))}
+              {/* A LINKED CREDIT PAYMENT IS REMOVED BEFORE ANYTHING IS
+                * WRITTEN, whether it becomes another type or is posted again:
+                * both halves are said, one line each, before it is pressed. */}
+              {linkedPayment && !notOneEntry && (
+                <div style={{ ...s.releaseNotice, marginBottom: '14px' }}>
+                  <div>{linkedPaymentRemovesText({
+                    rows: linkedPayment.legs.length,
+                    instalments: linkedPayment.installmentIds.length,
+                    revolvingRepayment: linkedPayment.revolvingRepayment,
+                  })}</div>
+                  <div>{`Upisuje se: ${TYPE_LABELS[txType]} od ${fmtMoney(parseFloat(amount), currency)}.`}</div>
+                </div>
+              )}
           {isValid ? (
                 <div style={{ ...s.infoBox, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span>✅</span>

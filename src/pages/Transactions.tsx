@@ -36,7 +36,7 @@ import {
 } from '../services/ledgerFilters'
 import { deleteTransactionSafely, confirmDeleteText, deletedMovementsNotice } from '../services/writeOrder'
 import {
-  readCreditPayment, summarizeForDelete, removeCreditPayment, repriceAndSay,
+  readCreditPayment, summarizeForDelete, removeCreditPayment, repriceAndSay, type CreditPaymentRead,
 } from '../services/creditPaymentRemoval'
 import { countOf, plural } from '../utils/plural'
 
@@ -110,6 +110,8 @@ export default function Transactions() {
   const [editTransaction, setEditTransaction] = useState<any>(null)
   /** The table the row in `editTransaction` was read from; a new one is a transaction. */
   const [editSource, setEditSource] = useState<TxTable>('transactions')
+  /** The credit payment the row in `editTransaction` belongs to, read as one; only for a credit row. */
+  const [editCreditPayment, setEditCreditPayment] = useState<CreditPaymentRead | undefined>(undefined)
   const [reconcileSource, setReconcileSource] = useState<{ type: 'transaction' | 'invoice'; id: string } | null>(null)
 
   // ── Filteri ───────────────────────────────────────────────────────────────
@@ -320,6 +322,7 @@ export default function Transactions() {
     if (!res.ok) { window.alert(res.message); return }
     setEditSource(table)
     setEditTransaction(res.row)
+    setEditCreditPayment(res.creditPayment)
     setShowTransactionDialog(true)
   }
 
@@ -1027,7 +1030,11 @@ export default function Transactions() {
         <InvoiceDialog onClose={() => { setShowInvoiceDialog(false); setEditInvoice(null); refresh() }} invoice={editInvoice} />
       )}
       {(showTransactionDialog || editTransaction) && (
-        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} />
+        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} creditPayment={editTransaction ? editCreditPayment : undefined}
+          // A row the dialog reports as gone -- removed to be posted again,
+          // nothing posted in its place -- is read away at once, not when the
+          // dialog closes (Mintflow ruling T8b).
+          onSaved={saved => { if (saved.removed) refresh() }} />
       )}
       {reconcileSource && (
         <ReconcilePanel sourceType={reconcileSource.type} sourceId={reconcileSource.id} onClose={() => setReconcileSource(null)} onReconciled={() => fetchAll()} />

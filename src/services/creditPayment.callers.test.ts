@@ -272,16 +272,38 @@ describe('the rule itself', () => {
     // A rule asked about a currency that was never selected gets `undefined`
     // and refuses every payment. Every select that feeds a payment picker
     // must carry it.
+    //
+    // The hook names its columns once (`CREDIT_COLUMNS`, Mintflow delivery 2
+    // Task 8: the credit a saved payment paid is read again by id when it is
+    // closed), so a select is read as its literal OR as the string constant
+    // of this file it names. A select naming anything else cannot be read
+    // here and fails, rather than passing unexamined.
     const PICKERS = [
       'src/components/useCreditPayment.ts',
       'src/components/BankStatementDialog.tsx',
       'src/components/BulkImport.tsx',
     ]
+    const columnsOf = (src: string, file: string): string[] => {
+      const consts = new Map<string, string>()
+      for (const m of Array.from(src.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*'([^']*)'/g))) consts.set(m[1], m[2])
+      const out: string[] = []
+      for (const m of Array.from(src.matchAll(/\.select\(\s*(?:'([^']*)'|([A-Za-z_$][\w$]*)\s*\))/g))) {
+        if (m[1] !== undefined) { out.push(m[1]); continue }
+        const named = consts.get(m[2])
+        if (named === undefined) throw new Error(`${file}: .select(${m[2]}) names no string constant of this file`)
+        out.push(named)
+      }
+      return out
+    }
     for (const file of PICKERS) {
-      const src = read(file)
-      const selects = src.match(/\.select\('[^']*rate_description[^']*'\)/g) || []
+      const selects = columnsOf(read(file), file).filter(s => s.includes('rate_description'))
       expect(selects.length).toBeGreaterThan(0)
       for (const s of selects) expect(s).toContain('currency')
     }
+    // The hook's credit list and its read of a closed credit both go through
+    // the constant, so the constant is what carries the currency.
+    const hook = read('src/components/useCreditPayment.ts')
+    expect(hook.match(/\.from\('credits'\)\.select\(CREDIT_COLUMNS\)/g)).toHaveLength(2)
+    expect(hook).not.toMatch(/\.from\('credits'\)\.select\((?!CREDIT_COLUMNS\))/)
   })
 })

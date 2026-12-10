@@ -601,6 +601,26 @@ export function linkedPaymentConfirmText(f: LinkedPaymentFacts): string {
 }
 
 /**
+ * The entry dialog's line before a linked credit payment is changed -- made
+ * another type, or posted again: what its removal takes away, counted the
+ * way a person reads it. The principal-only rule is `linkedPaymentConfirmText`'s,
+ * and a revolving repayment, which paid no instalment, is given no instalment
+ * count (Mintflow final review M7).
+ */
+export function linkedPaymentRemovesText(f: { rows: number; instalments: number; revolvingRepayment?: boolean }): string {
+  const principalOnly = f.revolvingRepayment === true && f.instalments === 0
+  const rows = f.rows === 0
+    ? (principalOnly ? 'nijedan red glavnice' : 'nijedan red glavnice ili kamate')
+    : f.rows === 1
+      ? (principalOnly ? 'njen red glavnice' : 'njen red glavnice ili kamate')
+      : (principalOnly ? `njeni redovi glavnice (${f.rows})` : `njeni redovi glavnice i kamate (${f.rows})`)
+  const tail = f.instalments > 0
+    ? `, a njen iznos skida se sa ${f.instalments === 1 ? 'jedne rate' : countOf(f.instalments, 'rate', 'rate', 'rata')}.`
+    : f.revolvingRepayment ? ', i povraćaj koji je upisala na liniji.' : '.'
+  return `Uklanja se ova otplata: ${rows}${tail}`
+}
+
+/**
  * `deleteConfirmText` for a ledger row, asking the database what it settled
  * and how many principal/interest legs it left beside it.
  *

@@ -31,6 +31,8 @@ jest.mock('./TransactionDialog', () => {
     default: function TransactionDialogStub(p: any) {
       return R.createElement('div', {
         'data-testid': 'transaction-dialog', 'data-source': p.sourceTable, 'data-id': p.transaction?.id,
+        // The credit payment it was handed: 'none', or whether it is linked.
+        'data-linked': p.creditPayment ? String(p.creditPayment.ok && p.creditPayment.linked) : 'none',
       },
       R.createElement('button', {
         onClick: () => { p.onSaved((globalThis as any).__nextSave); p.onClose() },
@@ -389,6 +391,105 @@ describe('a saved statement row opens in the entry dialog', () => {
     fireEvent.click(screen.getByText('Sačuvaj izmene'))
     await screen.findByText(/^Izvod je sačuvan/)
     expect(softDeleted()).toEqual([])
+  })
+
+  // ── A linked credit payment changed in the dialog (Mintflow delivery 2, Task 8) ──
+
+  it('hands the dialog the credit payment the row belongs to, read as one', async () => {
+    // A leg of the credit line's payment: it carries the batch, and is not a
+    // line of the statement.
+    db().rows.transactions.push(stored({
+      id: 'tx-c-leg', import_batch_id: BATCH, type: 'credit_payment', tx_subtype: 'expense', pl_impact: true,
+      transaction_date: '2026-11-03', amount: 1000, amount_rsd: 1000, amount_eur: 8.53, credit_payment_id: 'tx-c',
+      credit_installment_id: 'inst-x', note: 'Glavnica — Kredit Primer #1 (1.000,00 RSD)',
+    }))
+    await openEditor()
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    const d = await screen.findByTestId('transaction-dialog')
+    expect(d.getAttribute('data-id')).toBe('tx-c')
+    expect(d.getAttribute('data-linked')).toBe('true')
+
+    // A row that is no credit payment is handed none.
+    fireEvent.click(screen.getByText('stub-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('transaction-dialog')).toBeNull())
+    clickRowSummary(0)
+    expect((await screen.findByTestId('transaction-dialog')).getAttribute('data-linked')).toBe('none')
+  })
+
+  it('a credit row changed to an expense unlocks in the grid', async () => {
+    await openEditor()
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    await screen.findByTestId('transaction-dialog')
+    // Even when the row cannot be read back: what the dialog reported is
+    // enough to know it is no longer a credit payment.
+    db().failSelect = 'transactions'
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-new' }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(warning()).toBe(SAVED_BUT_NOT_SHOWN))
+
+    expect(screen.queryAllByText(CREDIT_BADGE)).toHaveLength(0)
+    expect(screen.getAllByPlaceholderText('Opis')).toHaveLength(2)
+    // A row of the grid like any other: × is offered, and removes it by its new id.
+    db().failSelect = null
+    fireEvent.click(removeButton(1))
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await screen.findByText(/^Izvod je sačuvan/)
+    expect(softDeleted()).toEqual([{ p_table: 'transactions', p_id: 'tx-new', p_deleted_by: null }])
+  })
+
+  it('a credit payment re-posted on its stavka izvoda stays locked, and × still cannot remove it', async () => {
+    await openEditor()
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-c', creditPayment: true }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(wrote('import_logs', 'update')).toHaveLength(1))
+
+    expect(screen.getAllByText(CREDIT_BADGE)).toHaveLength(1)
+    expect(screen.getAllByPlaceholderText('Opis')).toHaveLength(1)
+    fireEvent.click(screen.getByText('Sačuvaj izmene'))
+    await screen.findByText(/^Izvod je sačuvan/)
+    expect(softDeleted()).toEqual([])
+  })
+
+  it('a new row saved beside a credit payment that may still stand is added, not put in its place', async () => {
+    // The dialog made the credit line a direct expense, and its removal was
+    // refused and not taken back (or its answer lost): both rows stand.
+    db().rows.transactions.push(stored({
+      // On another batch, so it is not a line of this statement until the
+      // dialog says it is.
+      id: 'tx-new', import_batch_id: 'b-other', type: 'direct', tx_subtype: 'expense', pl_impact: true,
+      transaction_date: '2026-11-03', amount: 1000, amount_rsd: 1000, amount_eur: 8.53, note: 'Nov opis',
+    }))
+    await openEditor()
+    const before = screen.getAllByPlaceholderText('Opis').length
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-new', alongside: true }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.getAllByPlaceholderText('Opis')).toHaveLength(before + 1))
+
+    // The credit line keeps its place, locked, and still opens as itself.
+    expect(screen.getAllByText(CREDIT_BADGE)).toHaveLength(1)
+    expect(cell('Opis', before).value).toBe('Nov opis')
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    expect((await screen.findByTestId('transaction-dialog')).getAttribute('data-id')).toBe('tx-c')
+  })
+
+  it('a row the dialog reports as removed leaves the grid, and the dates follow (Mintflow ruling T8b)', async () => {
+    await openEditor()
+    fireEvent.click(screen.getByText(CREDIT_BADGE))
+    await screen.findByTestId('transaction-dialog')
+    // Not read back: it is gone. A read here would fail and be said.
+    db().failSelect = 'transactions'
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-c', removed: true }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.queryAllByText(CREDIT_BADGE)).toHaveLength(0))
+
+    // The statement's dates are those of what is left.
+    expect(screen.getAllByPlaceholderText('Opis')).toHaveLength(1)
+    await waitFor(() => expect(wrote('import_logs', 'update')).toHaveLength(1))
+    expect(warning()).toBe('')
   })
 
   it('a pass-through added here carries the statement number, as a transactions row does (follow-up, Minor 2)', async () => {
