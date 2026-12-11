@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useCompanies } from '../contexts/CompaniesContext'
 import { supabase } from '../supabase'
@@ -39,6 +39,15 @@ import {
   readCreditPayment, summarizeForDelete, removeCreditPayment, repriceAndSay, type CreditPaymentRead,
 } from '../services/creditPaymentRemoval'
 import { countOf, plural } from '../utils/plural'
+import { canDuplicate, draftFromInvoice } from '../services/duplicateInvoice'
+import { loadSplits } from '../services/saveSplits'
+import type { SplitRow } from '../services/expenseSplit'
+
+/** Today on the user's own calendar, as `YYYY-MM-DD`: the date a duplicate gets. */
+function todayISO(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 // Which table each tab reads, and with which embeds. The filter itself is not
 // here — it comes from `buildPredicates`, which is under test — so this stays
@@ -104,6 +113,13 @@ export default function Transactions() {
   const [showPayrollImport, setShowPayrollImport] = useState(false)
   const [showAutoMatch, setShowAutoMatch] = useState(false)
   const [editInvoice, setEditInvoice] = useState<any>(null)
+  /**
+   * The duplicate open in the invoice dialog: its original's split lines, and
+   * a number that gives each duplicate a dialog of its own, so a second one
+   * never starts from the first one's state. Null for a new invoice or an edit.
+   */
+  const [duplicate, setDuplicate] = useState<{ seq: number; splits: SplitRow[] } | null>(null)
+  const duplicateSeq = useRef(0)
   // The invoice whose SEF documents are open, and which shown invoices have them.
   const [docsInvoiceId, setDocsInvoiceId] = useState<string | null>(null)
   const [withSef, setWithSef] = useState<Set<string>>(new Set())
@@ -310,6 +326,26 @@ export default function Transactions() {
     const { data } = await supabase.from('invoices').select('*, companies(name,currencies), partners(name)').eq('id', inv.id).single()
     if (data) { setEditInvoice(data); setShowInvoiceDialog(true) }
     setShowMenu(null)
+  }
+
+  // Dupliraj opens the original, read in full as Izmeni reads it, as a NEW
+  // invoice dated today (`services/duplicateInvoice.ts`). The split lines load
+  // only by id, which the draft has none of, so they are read here and handed
+  // in beside it; today's NBS rates are fetched when the dialog opens.
+  const handleDuplicateInvoice = async (inv: any) => {
+    setShowMenu(null)
+    const { data } = await supabase.from('invoices').select('*, companies(name,currencies), partners(name)').eq('id', inv.id).single()
+    if (!data) return
+    // The list may be older than the row: the full row decides.
+    if (!canDuplicate(data)) {
+      window.alert('Fakture za plate se ne dupliraju. Proknjiži sledeći obračun plata.')
+      return
+    }
+    const splits = await loadSplits(supabase, 'invoice', data.id) as SplitRow[]
+    duplicateSeq.current += 1
+    setDuplicate({ seq: duplicateSeq.current, splits })
+    setEditInvoice(draftFromInvoice(data, todayISO()))
+    setShowInvoiceDialog(true)
   }
 
   // Both open the entry dialog, on the table the row lives in. The row is read
@@ -874,6 +910,9 @@ export default function Transactions() {
                             {showMenu === inv.id && (
                               <div style={s.contextMenu}>
                                 <div style={s.contextItem} onClick={() => handleEditInvoice(inv)}>✏️ Izmeni</div>
+                                {canDuplicate(inv) && (
+                                  <div style={s.contextItem} onClick={() => handleDuplicateInvoice(inv)}>📋 Dupliraj</div>
+                                )}
                                 <div style={s.contextItem} onClick={() => { setDocsInvoiceId(inv.id); setShowMenu(null) }}>📎 Dokumenti</div>
                                 <div style={s.contextItem} onClick={() => { setReconcileSource({ type: 'invoice', id: inv.id }); setShowMenu(null) }}>🔗 Upari</div>
                                 <div style={{ ...s.contextItem, color: 'var(--red)' }} onClick={() => deleteInvoice(inv.id)}>🗑 Obriši</div>
@@ -1027,7 +1066,9 @@ export default function Transactions() {
           onLinked={() => setWithSef(prev => new Set(prev).add(docsInvoiceId))} />
       )}
       {(showInvoiceDialog || editInvoice) && (
-        <InvoiceDialog onClose={() => { setShowInvoiceDialog(false); setEditInvoice(null); refresh() }} invoice={editInvoice} />
+        <InvoiceDialog key={duplicate ? `duplicate-${duplicate.seq}` : 'invoice'}
+          onClose={() => { setShowInvoiceDialog(false); setEditInvoice(null); setDuplicate(null); refresh() }} invoice={editInvoice}
+          initialSplits={duplicate?.splits} fetchRateOnOpen={!!duplicate} />
       )}
       {(showTransactionDialog || editTransaction) && (
         <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} creditPayment={editTransaction ? editCreditPayment : undefined}

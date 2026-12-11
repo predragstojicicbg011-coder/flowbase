@@ -6,7 +6,7 @@ import { useCompanies } from '../contexts/CompaniesContext'
 import { fetchScripts, saveScript, whyNotSavable } from '../services/quickFillStore'
 import SplitEditor from './SplitEditor'
 import {
-  linesFrom, whySplitNotSavable, classificationFromSplit, splitProjectChange, type SplitLine,
+  linesFrom, whySplitNotSavable, classificationFromSplit, splitProjectChange, type SplitLine, type SplitRow,
 } from '../services/expenseSplit'
 import ProjectSelect from './ProjectSelect'
 import { useProjects } from '../contexts/ProjectsContext'
@@ -88,12 +88,24 @@ interface Props {
    *  created with its PIB, registration number and address, and a partner
    *  the document is saved against is given the identifiers it lacks. */
   sefSupplier?: SefSupplier
+  /** The P&L split lines a draft WITHOUT an id starts from: a duplicate's,
+   *  which cannot be loaded by an id the draft does not have. Read once, when
+   *  the dialog opens on the draft; a saved invoice loads its own. */
+  initialSplits?: SplitRow[]
+  /** Fetch the NBS rates for the draft's date as soon as the dialog opens,
+   *  once. For a duplicate, whose original rates are never carried over.
+   *  Ignored for an edit. */
+  fetchRateOnOpen?: boolean
 }
 
 interface ValidationErrors { [key: string]: string }
 
-export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, creditNote, sourceDocuments, sefSupplier }: Props) {
+export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, creditNote, sourceDocuments, sefSupplier, initialSplits, fetchRateOnOpen }: Props) {
   const [docsOpen, setDocsOpen] = useState(false)
+  // A draft handed in WITHOUT an id is a new invoice, as a SEF booking or a
+  // duplicate is. Only a saved one is being edited, and the labels must not
+  // say otherwise.
+  const isEdit = !!invoice?.id
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
   /** The id of the invoice this dialog inserted, once it has. Post is disabled
@@ -293,13 +305,16 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   const [splitLines, setSplitLines] = useState<SplitLine[]>([])
 
   useEffect(() => {
-    if (!invoice?.id) { setSplitLines([]); return }
+    // A draft has no id to load a split by: a duplicate hands its original's
+    // lines in instead. Not a dependency: a parent re-rendering with a new
+    // array must not wipe the lines being edited.
+    if (!invoice?.id) { setSplitLines(initialSplits ? linesFrom(initialSplits, n => `line-${n}`) : []); return }
     let cancelled = false
     loadSplits(supabase, 'invoice', invoice.id).then(rows => {
       if (!cancelled) setSplitLines(linesFrom(rows as any, n => `line-${n}`))
     })
     return () => { cancelled = true }
-  }, [invoice?.id])
+  }, [invoice?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [qfSearch, setQfSearch] = useState('')
   const [qfOpen, setQfOpen] = useState(false)
 
@@ -1106,6 +1121,18 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     setFetchingRate(false)
   }
 
+  // A duplicate's rates are today's, never its original's: fetched once, as
+  // soon as the draft's currency and date are in the form. Once, so a
+  // currency or date changed by hand afterwards is fetched by hand, as on any
+  // new invoice.
+  const rateFetchedOnOpen = useRef(false)
+  useEffect(() => {
+    if (!fetchRateOnOpen || isEdit || rateFetchedOnOpen.current) return
+    if (!currency || !invoiceDate) return
+    rateFetchedOnOpen.current = true
+    fetchRate()
+  }, [fetchRateOnOpen, isEdit, currency, invoiceDate]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const toggleTag = (t: string) => setTags(prev => prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t])
 
   const cfLabel = () => {
@@ -1381,7 +1408,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: DIALOG.accentFill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style={{ stroke: DIALOG.accent }} strokeWidth="2"><path d="M5 13l4 4L19 7" /></svg>
         </div>
-        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{invoice ? 'Faktura je izmenjena.' : 'Faktura je proknjižena.'}</div>
+        <div style={{ fontFamily: 'Georgia,serif', fontSize: '20px', color: DIALOG.text }}>{isEdit ? 'Faktura je izmenjena.' : 'Faktura je proknjižena.'}</div>
         <div style={{ fontSize: '13px', color: DIALOG.dim }}>{linkedTxId ? 'Uparena — P&L je usklađen sa direktnom transakcijom.' : 'Uspešno sačuvano u P&L.'}</div>
       </div>
     </div>
@@ -1598,7 +1625,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
       <div style={s.dialog}>
         <div style={s.header}>
           <div>
-            <div style={s.headerTitle}>{invoice ? 'Izmena fakture' : 'Nova faktura'}</div>
+            <div style={s.headerTitle}>{isEdit ? 'Izmena fakture' : 'Nova faktura'}</div>
             <div style={s.headerSub}>Korak {step} od 4 — {stepTitles[step - 1]}</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -2436,7 +2463,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                 onClick={handlePost}
                 disabled={saving || !!whySplit || !!insertedId}
                 title={whySplit || (insertedId ? 'Faktura je već sačuvana. Ponovno knjiženje bi dodalo drugu.' : undefined)}>
-                {saving ? 'Čuvanje…' : invoice ? 'Sačuvaj izmene' : 'Proknjiži fakturu'}
+                {saving ? 'Čuvanje…' : isEdit ? 'Sačuvaj izmene' : 'Proknjiži fakturu'}
               </button>
             )}
           </div>
