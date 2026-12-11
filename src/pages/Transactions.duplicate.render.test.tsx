@@ -201,14 +201,13 @@ const open = async () => {
 
 /** Opens the row menu of the invoice with this number; returns its row. */
 const menuOf = async (number: string) => {
-  const tr = (await screen.findByText(number)).closest('tr') as HTMLElement
+  const name = new RegExp(number.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
+  const tr = await screen.findByRole('row', { name })
   fireEvent.click(within(tr).getByText('···'))
   return tr
 }
 
 const next = () => fireEvent.click(screen.getByText('Dalje'))
-const dateInput = () =>
-  screen.getByText(/^Datum fakture/, { selector: 'label' }).parentElement!.querySelector('input') as HTMLInputElement
 
 describe('Dupliraj in the invoice row menu', () => {
   it('offers Dupliraj on a plain invoice and opens a new invoice dated today', async () => {
@@ -224,7 +223,9 @@ describe('Dupliraj in the invoice row menu', () => {
     await screen.findAllByText(/Korak 1 od 4/)
 
     expect((screen.getByPlaceholderText('npr. F-001/2026') as HTMLInputElement).value).toBe('')
-    expect(dateInput().value).toBe(TODAY)
+    // The invoice date is today's; the due date keeps the original's 15 days.
+    expect(screen.getByDisplayValue(TODAY)).toBeInTheDocument()
+    expect(screen.getByDisplayValue('2027-03-30')).toBeInTheDocument()
     // The original's split lines are read by its id, for the draft that has
     // none, and a failed read is told rather than read as "no split".
     expect(splits().loadSplits).toHaveBeenCalledWith(expect.anything(), 'invoice', 'i1', { strict: true })
