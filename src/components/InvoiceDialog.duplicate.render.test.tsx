@@ -164,16 +164,65 @@ describe('the invoice dialog, opened on a duplicate', () => {
     // The partner's name arrives with the loaded lists, after every effect of
     // the draft's own values has run.
     await screen.findByDisplayValue('Lipa Primer doo')
+    // Nor when the date changes: a plain new invoice is fetched by hand.
+    fireEvent.change(screen.getByDisplayValue('2026-12-11'), { target: { value: '2026-12-01' } })
     next()
     await screen.findAllByText(/Korak 2 od 4/)
     expect(getBookRates()).not.toHaveBeenCalled()
     expect(screen.queryByDisplayValue('117.2')).toBeNull()
   })
 
+  /** NBS rates by date: the day asked for is the one shown. */
+  const ratesByDate = () => getBookRates().mockImplementation(async (date: string) => ({
+    date, eurRate: date === '2026-12-01' ? 117.5 : 117.2, usdRate: 100.5, source: 'NBS',
+  }))
+
+  it('fetches again for a date changed after the open', async () => {
+    ratesByDate()
+    render(<InvoiceDialog invoice={duplicate()} fetchRateOnOpen onClose={() => {}} />)
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(1))
+    fireEvent.change(await screen.findByDisplayValue('2026-12-11'), { target: { value: '2026-12-01' } })
+
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(2))
+    expect(getBookRates()).toHaveBeenLastCalledWith('2026-12-01')
+    next()
+    expect(await screen.findByDisplayValue('117.5')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('117.2')).toBeNull()
+  })
+
+  it('fetches again for a currency changed after the open', async () => {
+    ratesByDate()
+    render(<InvoiceDialog invoice={duplicate()} fetchRateOnOpen onClose={() => {}} />)
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(1))
+    await screen.findByDisplayValue('Lipa Primer doo')
+    fireEvent.change(screen.getByDisplayValue('RSD'), { target: { value: 'EUR' } })
+
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(2))
+    expect(getBookRates()).toHaveBeenLastCalledWith('2026-12-11')
+    next()
+    // The RSD draft's own rate was 1: the EUR box holds the EUR rate instead.
+    expect((screen.getByPlaceholderText('Kliknite Preuzmi') as HTMLInputElement).value).toBe('117.2')
+  })
+
+  it('leaves a rate typed by hand alone when the date changes', async () => {
+    ratesByDate()
+    render(<InvoiceDialog invoice={duplicate()} fetchRateOnOpen onClose={() => {}} />)
+    await screen.findByDisplayValue('Lipa Primer doo')
+    next()
+    fireEvent.change(await screen.findByDisplayValue('117.2'), { target: { value: '118.4' } })
+    fireEvent.click(screen.getByText('Nazad'))
+    fireEvent.change(await screen.findByDisplayValue('2026-12-11'), { target: { value: '2026-12-01' } })
+    next()
+
+    expect(await screen.findByDisplayValue('118.4')).toBeInTheDocument()
+    expect(getBookRates()).toHaveBeenCalledTimes(1)
+  })
+
   it('does not fetch on open for an edit, even when asked', async () => {
     render(<InvoiceDialog invoice={original({ currency: 'EUR', exchange_rate: 117.1, eur_rate: 117.1 })} fetchRateOnOpen onClose={() => {}} />)
     expect(await screen.findByText('Izmena fakture')).toBeInTheDocument()
     await screen.findByDisplayValue('Lipa Primer doo')
+    fireEvent.change(screen.getByDisplayValue('2026-11-11'), { target: { value: '2026-11-12' } })
     next()
     expect(await screen.findByDisplayValue('117.1')).toBeInTheDocument()
     expect(getBookRates()).not.toHaveBeenCalled()
