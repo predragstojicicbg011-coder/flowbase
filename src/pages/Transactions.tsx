@@ -341,7 +341,15 @@ export default function Transactions() {
       window.alert('Fakture za plate se ne dupliraju. Proknjiži sledeći obračun plata.')
       return
     }
-    const splits = await loadSplits(supabase, 'invoice', data.id) as SplitRow[]
+    // Strict: a refused read would otherwise look like "no split", and the copy
+    // would open with the whole bill in one category.
+    let splits: SplitRow[]
+    try {
+      splits = await loadSplits(supabase, 'invoice', data.id, { strict: true }) as SplitRow[]
+    } catch {
+      window.alert('Nije uspelo čitanje stavki podele ove fakture. Pokušaj ponovo.')
+      return
+    }
     duplicateSeq.current += 1
     setDuplicate({ seq: duplicateSeq.current, splits })
     setEditInvoice(draftFromInvoice(data, todayISO()))

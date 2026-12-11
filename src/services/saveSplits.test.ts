@@ -161,6 +161,22 @@ describe('reading a split back', () => {
     expect(await loadSplits(empty, 'invoice', 'inv-1')).toEqual([])
   })
 
+  const refusing = { from: () => ({
+    select: () => ({ eq: () => ({ eq: () => ({ order: () =>
+      Promise.resolve({ data: null, error: { message: 'permission denied' } }) }) }) }),
+  }) }
+
+  /** Unchanged for the dialogs that read a split to edit it. */
+  it('still gives an empty list for a refused read, by default', async () => {
+    expect(await loadSplits(refusing, 'invoice', 'inv-1')).toEqual([])
+  })
+
+  /** A duplicate must not mistake a refused read for "no split". */
+  it('throws a refused read when asked to be strict', async () => {
+    await expect(loadSplits(refusing, 'invoice', 'inv-1', { strict: true }))
+      .rejects.toThrow(/permission denied/)
+  })
+
   it('gives back the projects it was saved with', async () => {
     const { client, calls } = fakeClient()
     await saveSplits(client, 'transaction', 'tx-1', parent, [

@@ -225,8 +225,9 @@ describe('Dupliraj in the invoice row menu', () => {
 
     expect((screen.getByPlaceholderText('npr. F-001/2026') as HTMLInputElement).value).toBe('')
     expect(dateInput().value).toBe(TODAY)
-    // The original's split lines are read by its id, for the draft that has none.
-    expect(splits().loadSplits).toHaveBeenCalledWith(expect.anything(), 'invoice', 'i1')
+    // The original's split lines are read by its id, for the draft that has
+    // none, and a failed read is told rather than read as "no split".
+    expect(splits().loadSplits).toHaveBeenCalledWith(expect.anything(), 'invoice', 'i1', { strict: true })
     // Today's NBS rates, for today's date.
     await waitFor(() => expect(getBookRates()).toHaveBeenCalledWith(TODAY))
   })
@@ -260,6 +261,23 @@ describe('Dupliraj in the invoice row menu', () => {
       'Fakture za plate se ne dupliraju. Proknjiži sledeći obračun plata.'))
     expect(screen.queryByText(/Korak 1 od 4/)).toBeNull()
     expect(splits().loadSplits).not.toHaveBeenCalled()
+    alert.mockRestore()
+  })
+
+  // Opened without its lines, the copy would book the whole bill in its
+  // biggest line's category, and nothing would say the split was lost.
+  it('opens nothing when the split lines cannot be read, and says so', async () => {
+    const alert = jest.spyOn(window, 'alert').mockImplementation(() => {})
+    db().invoices = [listed('i1', 'LP-118/26')]
+    db().full = { i1: full('i1', 'LP-118/26') }
+    splits().loadSplits.mockRejectedValue(new Error('network down'))
+    await open()
+    const row = await menuOf('LP-118/26')
+    fireEvent.click(within(row).getByText('📋 Dupliraj'))
+
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('Nije uspelo čitanje stavki podele ove fakture. Pokušaj ponovo.'))
+    expect(screen.queryByText('Nova faktura', { selector: 'div' })).toBeNull()
+    expect(screen.queryByText(/Korak 1 od 4/)).toBeNull()
     alert.mockRestore()
   })
 

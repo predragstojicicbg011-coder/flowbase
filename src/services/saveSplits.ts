@@ -106,13 +106,21 @@ export async function saveSplits(
   }
 }
 
-/** The split a payment already carries, or an empty list. */
+/**
+ * The split a payment already carries, or an empty list.
+ *
+ * A refused read also gives an empty list, unless `strict` is asked for: then
+ * it throws. Duplicate asks, because a copy opened on an empty list would
+ * book the whole bill in one category with nothing to say the split was lost.
+ */
 export async function loadSplits(
   client: any, source: SplitSource, sourceId: string,
+  opts: { strict?: boolean } = {},
 ): Promise<any[]> {
-  const { data } = await client
+  const { data, error } = await client
     .from('pl_splits').select('*')
     .eq('source', source).eq('source_id', sourceId)
     .order('sort_order')
+  if (error && opts.strict) throw new Error(error.message)
   return data || []
 }
