@@ -773,7 +773,7 @@ describe('adding a budget line nothing has been spent on', () => {
 
     const button = screen.getByText('+ Dodaj budžetsku stavku')
     expect(button).toBeDisabled()
-    expect(button.getAttribute('title')).toBe('Budžet se upisuje u prikazu po departmanima.')
+    expect(button.getAttribute('title')).toBe('Budžet se upisuje u prikazu po sektorima.')
 
     fireEvent.click(button)
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
@@ -922,7 +922,7 @@ describe('which row a budget change is about to land on', () => {
   const ledgerWrites = () => mockDb.writes.filter(w => w.table === 'budget_adjustments')
 
   const PL_CELL_TITLE =
-    'Budžet se upisuje u prikazu po departmanima. Klikni da vidiš kako je ovaj iznos nastao.'
+    'Budžet se upisuje u prikazu po sektorima. Klikni da vidiš kako je ovaj iznos nastao.'
 
   const record = async (to: string) => {
     fireEvent.change(await screen.findByLabelText('Novi iznos'), { target: { value: to } })
@@ -1344,7 +1344,7 @@ describe('the warning about figures that still move with the benchmark', () => {
    * any more, so it has its own sentence.
    */
   const typedInPlWarning = () =>
-    screen.queryByText(/u\s+prikazu P&L, pre nego što se budžet počeo upisivati samo po departmanima/i)
+    screen.queryByText(/u\s+prikazu P&L, pre nego što se budžet počeo upisivati samo po sektorima/i)
   const fromPl = entry({
     level: 'pl_subcategory', pl_category: 'Operating Expenses', pl_subcategory: 'Telecom',
     seed_rsd: 1000, seed_eur: null,
@@ -1355,7 +1355,7 @@ describe('the warning about figures that still move with the benchmark', () => {
     await renderConsolidated()
     await screen.findByText('Administration')
     expect(typedInPlWarning()).toBeInTheDocument()
-    expect(typedInPlWarning()!.textContent).toMatch(/Unesite ga ponovo u prikazu po departmanima/)
+    expect(typedInPlWarning()!.textContent).toMatch(/Unesite ga ponovo u prikazu po sektorima/)
     expect(warning()).not.toBeInTheDocument()
   })
 

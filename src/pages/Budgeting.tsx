@@ -31,9 +31,9 @@ import AddBudgetLineDialog from '../components/AddBudgetLineDialog'
  * cannot type one. Worded by the owner's ruling of 2026-12-10; see
  * `whyReadOnly` in the page.
  */
-const BUDGET_TYPED_IN_DEPARTMENT_VIEW = 'Budžet se upisuje u prikazu po departmanima.'
+const BUDGET_TYPED_IN_DEPARTMENT_VIEW = 'Budžet se upisuje u prikazu po sektorima.'
 /** A P&L budget cell's title: it opens the explanation and nothing else. */
-const PL_CELL_EXPLAINS_ONLY = 'Budžet se upisuje u prikazu po departmanima. Klikni da vidiš kako je ovaj iznos nastao.'
+const PL_CELL_EXPLAINS_ONLY = 'Budžet se upisuje u prikazu po sektorima. Klikni da vidiš kako je ovaj iznos nastao.'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -1401,10 +1401,10 @@ export default function Budgeting() {
               these, because a P&L cell no longer opens the change dialog. */}
           {drifting.typedInPl > 0 && (
             <>{countOf(drifting.typedInPl, 'budžetski iznos', 'budžetska iznosa', 'budžetskih iznosa')} {plural(drifting.typedInPl, 'je unet', 'su uneta', 'je uneto')} u
-            prikazu P&amp;L, pre nego što se budžet počeo upisivati samo po departmanima. Osnovica
-            uz {plural(drifting.typedInPl, 'njega', 'njih', 'njih')} zabeležena je za red P&amp;L-a, a ne za departman,
+            prikazu P&amp;L, pre nego što se budžet počeo upisivati samo po sektorima. Osnovica
+            uz {plural(drifting.typedInPl, 'njega', 'njih', 'njih')} zabeležena je za red P&amp;L-a, a ne za sektor,
             pa se {plural(drifting.typedInPl, 'pomera', 'pomeraju', 'pomera')} sa referentnim mesecom.
-            Unesite {plural(drifting.typedInPl, 'ga', 'ih', 'ih')} ponovo u prikazu po departmanima — jedan
+            Unesite {plural(drifting.typedInPl, 'ga', 'ih', 'ih')} ponovo u prikazu po sektorima — jedan
             unos {plural(drifting.typedInPl, 'ga', 'ih', 'ih')} trajno fiksira.</>
           )}
         </div>
@@ -1448,7 +1448,7 @@ export default function Budgeting() {
               the group. Left standing on one company it would name three
               colours that are not on screen. */}
           {consolidated && <>
-            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--green)' }} /> Budžet — preuzet iz referentnog meseca; {branch === TYPED_BRANCH ? 'kliknite da ga izmenite' : 'menja se u prikazu po departmanima, kliknite da vidite kako je nastao'}</div>
+            <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--green)' }} /> Budžet — preuzet iz referentnog meseca; {branch === TYPED_BRANCH ? 'kliknite da ga izmenite' : 'menja se u prikazu po sektorima, kliknite da vidite kako je nastao'}</div>
             <div style={pg.legendItem}><span style={{ ...pg.legendDot, background: 'var(--blue)' }} /> <span style={{ fontSize: '9px' }}>✎</span> Promenjeno izmenom budžeta</div>
             <div style={pg.legendItem}><span style={{ color: 'var(--green)', fontWeight: '600' }}>+</span> Ispod budžeta · <span style={{ color: 'var(--red)', fontWeight: '600' }}>−</span> Iznad budžeta</div>
           </>}
