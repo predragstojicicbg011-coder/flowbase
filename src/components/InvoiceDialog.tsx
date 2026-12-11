@@ -93,7 +93,10 @@ interface Props {
    *  the dialog opens on the draft; a saved invoice loads its own. */
   initialSplits?: SplitRow[]
   /** Fetch the NBS rates for the draft's date as soon as the dialog opens,
-   *  once. For a duplicate, whose original rates are never carried over.
+   *  and again on each change of its date or currency, until a rate box is
+   *  typed by hand: from then on that box keeps what was typed, and the other
+   *  still follows. A fetch that fails empties the boxes it would have
+   *  filled. For a duplicate, whose original rates are never carried over.
    *  Ignored for an edit. */
   fetchRateOnOpen?: boolean
 }
@@ -1105,24 +1108,44 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
    *  slow fetch for the old date or currency must not land over the new one,
    *  nor over a rate typed by hand while it was on its way. */
   const rateRequest = useRef(0)
-  /** On a duplicate, a rate was typed by hand: nothing fetches over it. */
-  const rateTyped = useRef(false)
+  /** On a duplicate, each rate box typed by hand: the invoice currency's
+   *  (`exRate`) and the EUR one (`eurRate`). A fetch on its own never writes
+   *  over a box typed into; the other box still follows the date. */
+  const exRateTyped = useRef(false)
+  const eurRateTyped = useRef(false)
+  /** The rates are fetched on their own: a duplicate's. */
+  const followsDate = !!fetchRateOnOpen && !isEdit
+  /** Every box this currency shows is typed by hand: nothing left to fetch.
+   *  An RSD invoice shows only the EUR box, a EUR invoice only its own. */
+  const allRatesTyped = () => currency === 'RSD' ? eurRateTyped.current
+    : currency === 'EUR' ? exRateTyped.current
+    : exRateTyped.current && eurRateTyped.current
 
   // Both NBS rates for the invoice date. An RSD invoice still needs the EUR
-  // rate, for amount_eur.
-  const fetchRate = async () => {
+  // rate, for amount_eur. `auto` is a fetch on its own (a duplicate's date or
+  // currency changed); the Preuzmi button is the person asking, so it fills
+  // both boxes and they follow the date again.
+  const fetchRate = async (auto = false) => {
     const request = ++rateRequest.current
     if (!currency) return
+    if (!auto && followsDate) { exRateTyped.current = false; eurRateTyped.current = false }
     setFetchingRate(true)
     try {
       const rates = await getBookRates(invoiceDate)
       if (request !== rateRequest.current) return
-      setExRate(String(rateFor(currency, rates)))
-      setEurRate(String(rates.eurRate))
+      // A box typed into while the fetch was on its way keeps what was typed.
+      if (!exRateTyped.current) setExRate(String(rateFor(currency, rates)))
+      if (!eurRateTyped.current) setEurRate(String(rates.eurRate))
       setRateSource(rates.source)
       setRateMissing(false)
     } catch (err) {
       if (request !== rateRequest.current) return
+      // On a duplicate the boxes hold another date's rates: kept, they would
+      // be booked as this date's. Emptied, validation asks for the rate.
+      if (followsDate) {
+        if (!exRateTyped.current) setExRate('')
+        if (!eurRateTyped.current) setEurRate('')
+      }
       // RateUnavailableError, in its own words. Nothing is guessed; the
       // person can retry or type the rate.
       setRateSource(err instanceof Error ? `${err.message} — unesite ga ručno` : 'Nema zvaničnog kursa — unesite ga ručno')
@@ -1137,21 +1160,17 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   // hand: a date moved to the one printed on the bill must not keep today's
   // rates without a word. A plain new invoice and an edit are fetched by hand.
   useEffect(() => {
-    if (!fetchRateOnOpen || isEdit || rateTyped.current) return
+    if (!followsDate || allRatesTyped()) return
     if (!currency || !invoiceDate) return
-    fetchRate()
-  }, [fetchRateOnOpen, isEdit, currency, invoiceDate]) // eslint-disable-line react-hooks/exhaustive-deps
+    fetchRate(true)
+  }, [followsDate, currency, invoiceDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** A rate box (the invoice currency's or the EUR one), typed into. On a
-   *  duplicate this ends the fetching on its own, and drops any fetch still
-   *  on its way. */
-  const typeRate = (set: (value: string) => void, value: string) => {
-    if (fetchRateOnOpen && !isEdit) {
-      rateTyped.current = true
-      rateRequest.current += 1
-      setFetchingRate(false)
-    }
-    set(value)
+  /** A rate box typed into: the invoice currency's (`ex`) or the EUR one
+   *  (`eur`). On a duplicate this ends the fetching of THAT box only. */
+  const typeRate = (box: 'ex' | 'eur', value: string) => {
+    if (followsDate) (box === 'ex' ? exRateTyped : eurRateTyped).current = true
+    if (box === 'ex') setExRate(value)
+    else setEurRate(value)
     touch('exRate')
   }
 
@@ -2087,18 +2106,18 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                   <div style={{ display: 'flex', gap: '6px' }}>
                     {currency && currency !== 'RSD' ? (
                       <input type="number" style={{ ...s.input, flex: 1, ...(fieldErr('exRate') ? s.inputError : {}) }} value={exRate}
-                        onChange={e => typeRate(setExRate, e.target.value)} onBlur={() => touch('exRate')}
+                        onChange={e => typeRate('ex', e.target.value)} onBlur={() => touch('exRate')}
                         placeholder="Kliknite Preuzmi" />
                     ) : (
                       <input type="number" style={{ ...s.input, flex: 1, ...(fieldErr('exRate') ? s.inputError : {}) }} value={eurRate}
-                        onChange={e => typeRate(setEurRate, e.target.value)} onBlur={() => touch('exRate')}
+                        onChange={e => typeRate('eur', e.target.value)} onBlur={() => touch('exRate')}
                         placeholder="Kliknite Preuzmi" />
                     )}
-                    <button style={s.fetchBtn} onClick={fetchRate} disabled={fetchingRate || !currency}>{fetchingRate ? '...' : 'Preuzmi'}</button>
+                    <button style={s.fetchBtn} onClick={() => fetchRate()} disabled={fetchingRate || !currency}>{fetchingRate ? '...' : 'Preuzmi'}</button>
                   </div>
                   {currency === 'USD' && (
                     <input type="number" style={{ ...s.input, marginTop: '6px' }} value={eurRate}
-                      onChange={e => typeRate(setEurRate, e.target.value)} onBlur={() => touch('exRate')}
+                      onChange={e => typeRate('eur', e.target.value)} onBlur={() => touch('exRate')}
                       placeholder="RSD za 1 EUR" aria-label="RSD za 1 EUR" />
                   )}
                   {rateSource && <div style={{ fontSize: '11px', color: rateMissing ? 'var(--red)' : DIALOG.accent, fontWeight: rateMissing ? 600 : 400, marginTop: '4px' }}>Izvor: {rateSource}</div>}

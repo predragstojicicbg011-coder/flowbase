@@ -44,7 +44,7 @@ jest.mock('../supabase', () => ({
   supabase: { from: (t: string) => mockQuery(t), rpc: () => Promise.resolve({ data: null, error: null }) },
 }))
 jest.mock('../contexts/CompaniesContext', () => ({
-  useCompanies: () => ({ companies: [{ id: 'co1', name: 'Firma', currencies: ['RSD', 'EUR'] }], defaultCompany: { id: 'co1', name: 'Firma' }, showPicker: false }),
+  useCompanies: () => ({ companies: [{ id: 'co1', name: 'Firma', currencies: ['RSD', 'EUR', 'USD'] }], defaultCompany: { id: 'co1', name: 'Firma' }, showPicker: false }),
 }))
 jest.mock('../contexts/ProjectsContext', () => ({ useProjects: () => ({ projects: [] }) }))
 jest.mock('../services/allPartners', () => ({ fetchAllPartners: async () => [{ id: 'p1', name: 'Lipa Primer doo' }] }))
@@ -174,8 +174,47 @@ describe('the invoice dialog, opened on a duplicate', () => {
 
   /** NBS rates by date: the day asked for is the one shown. */
   const ratesByDate = () => getBookRates().mockImplementation(async (date: string) => ({
-    date, eurRate: date === '2026-12-01' ? 117.5 : 117.2, usdRate: 100.5, source: 'NBS',
+    date, eurRate: date === '2026-12-01' ? 117.5 : 117.2, usdRate: date === '2026-12-01' ? 101.5 : 100.5, source: 'NBS',
   }))
+
+  /** A USD invoice shows two rate boxes: its own, and the EUR one. */
+  const usdBox = () => screen.getByPlaceholderText('Kliknite Preuzmi') as HTMLInputElement
+  const eurBox = () => screen.getByLabelText('RSD za 1 EUR') as HTMLInputElement
+
+  it('empties both rate boxes when a re-fetch for a changed date fails', async () => {
+    ratesByDate()
+    getBookRates().mockImplementationOnce(async (date: string) => ({ date, eurRate: 117.2, usdRate: 100.5, source: 'NBS' }))
+    getBookRates().mockRejectedValueOnce(new Error('Nema kursa NBS za 2026-12-01'))
+    render(<InvoiceDialog invoice={duplicate({ currency: 'USD' })} fetchRateOnOpen onClose={() => {}} />)
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(1))
+    fireEvent.change(await screen.findByDisplayValue('2026-12-11'), { target: { value: '2026-12-01' } })
+
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(2))
+    next()
+    await screen.findAllByText(/Korak 2 od 4/)
+    // The earlier date's rates are not kept: validation asks for the rate.
+    await waitFor(() => expect(usdBox().value).toBe(''))
+    expect(eurBox().value).toBe('')
+  })
+
+  it('stops only the re-fetch of the box typed by hand', async () => {
+    ratesByDate()
+    render(<InvoiceDialog invoice={duplicate({ currency: 'USD' })} fetchRateOnOpen onClose={() => {}} />)
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(1))
+    await screen.findByDisplayValue('Lipa Primer doo')
+    next()
+    await waitFor(() => expect(usdBox().value).toBe('100.5'))
+    fireEvent.change(eurBox(), { target: { value: '118.4' } })
+    fireEvent.click(screen.getByText('Nazad'))
+    fireEvent.change(await screen.findByDisplayValue('2026-12-11'), { target: { value: '2026-12-01' } })
+
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalledTimes(2))
+    expect(getBookRates()).toHaveBeenLastCalledWith('2026-12-01')
+    next()
+    // The USD rate follows the new date; the EUR rate stays as typed.
+    await waitFor(() => expect(usdBox().value).toBe('101.5'))
+    expect(eurBox().value).toBe('118.4')
+  })
 
   it('fetches again for a date changed after the open', async () => {
     ratesByDate()
