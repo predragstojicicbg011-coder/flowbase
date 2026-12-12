@@ -313,3 +313,52 @@ describe('the card’s SEF invoices from before books start still in the inbox (
     expect(d.archiveError).toBe('Fakture sa SEF-a pre početka knjiga nisu mogle da se učitaju: permission denied')
   })
 })
+
+/** The "part paid" plan of 120.000,00 RSD in 12 instalments of 10.000,00 (v_invoice_status, 20261212110000): #1 paid, #2 half paid. */
+const partPaidPlan = () => Array.from({ length: 12 }, (_, i) => {
+  const seq = i + 1
+  const open = seq === 1 ? 0 : seq === 2 ? 5000 : 10000
+  return {
+    seq, due_date: `2027-${String(seq).padStart(2, '0')}-15`, amount: 10000, amount_rsd: 10000, amount_eur: 85.47,
+    owed: 10000, covered: 10000 - open, open, open_rsd: open, open_eur: round2(open / 117), status: seq === 1 ? 'paid' : 'upcoming',
+  }
+})
+function round2(n: number) { return Math.round(n * 100) / 100 }
+const planned = (over: any) => ({ ...docs(1)[0], id: 'i9', invoice_number: 'F-77', has_plan: true, plan_count: 12, plan_paid_count: 1, ...over })
+
+describe('the instalment plans on a partner card', () => {
+  it('reads each plan\'s next instalment and what remains, in dinars', async () => {
+    const selects: Record<string, string> = {}
+    const base = fakeClient({ v_invoice_status: [...docs(1), planned({ plan_instalments: partPaidPlan() })] }, [])
+    const client = {
+      ...base,
+      from: (t: string) => {
+        const q = base.from(t)
+        const select = q.select
+        q.select = (cols: string) => { selects[t] = cols; return select(cols) }
+        return q
+      },
+    }
+    const d = await loadPartnerCard(client, 'p1', 'co')
+    expect(selects.v_invoice_status).toContain('plan_instalments')
+    expect(d.plans).toEqual([{
+      invoice_id: 'i9', invoice_number: 'F-77', count: 12, paid_count: 1, next_due_date: '2027-02-15', next_amount: 5000, remaining: 105000,
+    }])
+  })
+
+  it('reads them from the euro book in a euro card', async () => {
+    const d = await loadPartnerCard(fakeClient({ v_invoice_status: [planned({ plan_instalments: partPaidPlan() })] }, []), 'p1', 'co', 'EUR')
+    expect(d.plans[0]).toMatchObject({ count: 12, paid_count: 1, next_due_date: '2027-02-15', next_amount: 42.74, remaining: 897.44 })
+  })
+
+  it('has no next instalment for a plan with nothing open', async () => {
+    const paid = partPaidPlan().map(r => ({ ...r, open: 0, open_rsd: 0, open_eur: 0 }))
+    const d = await loadPartnerCard(fakeClient({ v_invoice_status: [planned({ plan_instalments: paid, plan_paid_count: 12 })] }, []), 'p1', 'co')
+    expect(d.plans[0]).toMatchObject({ next_due_date: null, next_amount: 0, remaining: 0 })
+  })
+
+  it('lists no plan for a bill without one', async () => {
+    const d = await loadPartnerCard(fakeClient({ v_invoice_status: docs(2) }, []), 'p1', 'co')
+    expect(d.plans).toEqual([])
+  })
+})

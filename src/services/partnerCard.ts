@@ -46,6 +46,18 @@ export interface CardDocument {
   voided?: string | null
 }
 
+/** One instalment plan of a bill: what is next and what remains, in the card's book. */
+export interface CardPlan {
+  invoice_id: string
+  invoice_number: string | null
+  count: number
+  paid_count: number
+  /** Due date of the first instalment with something open; null when all are paid. */
+  next_due_date: string | null
+  next_amount: number
+  remaining: number
+}
+
 export interface CardPayment {
   invoice_id: string
   transaction_id: string

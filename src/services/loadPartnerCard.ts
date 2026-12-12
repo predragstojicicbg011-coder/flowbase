@@ -32,7 +32,8 @@
 import { fetchAllPages, fetchByIds } from '../utils/fetchAllPages'
 import { invoicesWithDocuments } from './sef/invoiceDocuments'
 import { voidedLabel } from './sef/salesDraft'
-import type { CardCoverage, CardDirect, CardDocument, CardPayment, CardUsage } from './partnerCard'
+import type { CardCoverage, CardDirect, CardDocument, CardPayment, CardPlan, CardUsage } from './partnerCard'
+import type { PlanInstalment } from './spreadPlan'
 import { isRefundRow } from './refund'
 import { loadBooksStart, srDate } from './sef/archiveClient'
 
@@ -69,6 +70,8 @@ export interface PartnerCardData {
   usage: CardUsage[]
   coverage: CardCoverage[]
   direct: CardDirect[]
+  /** The documents' instalment plans: next payment and what remains. */
+  plans: CardPlan[]
   withDocs: Set<string>
   /** Books start (YYYY-MM-DD), or null when it is not set (no archive section then). */
   booksStart: string | null
@@ -187,7 +190,7 @@ export async function loadPartnerCard(client: any, partnerId: string, companyId:
 
   const documents = await fetchAllPages<any>((from, to) =>
     scoped(client.from('v_invoice_status')
-      .select(`id, invoice_number, invoice_date, due_date, type, document_type, currency, amount, amount_${c}, adjusts_invoice_id, prior_period, advance_open, advance_deducted_${c}`)
+      .select(`id, invoice_number, invoice_date, due_date, type, document_type, currency, amount, amount_${c}, adjusts_invoice_id, prior_period, advance_open, advance_deducted_${c}, has_plan, plan_instalments, plan_count, plan_paid_count`)
       .eq('partner_id', partnerId))
       .order('invoice_date', { ascending: true }).order('id').range(from, to))
   const ids = documents.map(d => d.id)
@@ -253,6 +256,19 @@ export async function loadPartnerCard(client: any, partnerId: string, companyId:
         id: t.id, date: t.transaction_date, amount_rsd: Math.abs(figure),
         bank: t.banks?.name ?? null, note: t.note ?? null,
         direction: t.tx_subtype === 'revenue' || isRefund ? 'in' : 'out',
+      }
+    }),
+    // A plan's next instalment is the first with something open; what
+    // remains is every instalment's open part, in the card's book.
+    plans: documents.filter(d => d.has_plan).map(d => {
+      const rows: PlanInstalment[] = Array.isArray(d.plan_instalments) ? d.plan_instalments : []
+      const open = (r: PlanInstalment) => Number((r as any)[`open_${c}`]) || 0
+      const next = rows.find(r => (Number(r.open) || 0) > 0.01)
+      return {
+        invoice_id: d.id, invoice_number: d.invoice_number ?? null,
+        count: Number(d.plan_count) || rows.length, paid_count: Number(d.plan_paid_count) || 0,
+        next_due_date: next ? next.due_date : null, next_amount: next ? open(next) : 0,
+        remaining: Math.round(rows.reduce((sum, r) => sum + open(r), 0) * 100) / 100,
       }
     }),
     withDocs,

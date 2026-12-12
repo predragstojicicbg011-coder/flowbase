@@ -316,6 +316,19 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
                 </div>
               )}
 
+              {data && data.plans.length > 0 && (
+                <div style={box}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: DIALOG.text, marginBottom: '6px' }}>Računi na rate</div>
+                  {data.plans.map(p => (
+                    <div key={p.invoice_id} style={{ fontSize: '12px', color: DIALOG.text, padding: '2px 0' }}>
+                      {p.next_due_date
+                        ? `Račun ${p.invoice_number || 'bez broja'} · sledeća rata ${dateSr(p.next_due_date)} ${money(p.next_amount)} · ${p.paid_count}/${p.count} plaćeno · preostalo ${money(p.remaining)}`
+                        : `Račun ${p.invoice_number || 'bez broja'} · plaćen u celosti · ${p.paid_count}/${p.count} plaćeno`}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {card.direct.length > 0 && (
                 <div style={box}>
                   <div style={{ fontSize: '12px', fontWeight: 600, color: DIALOG.text, marginBottom: '6px' }}>Direktna plaćanja bez računa (ne menjaju saldo)</div>

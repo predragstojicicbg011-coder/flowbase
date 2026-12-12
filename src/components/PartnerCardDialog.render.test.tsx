@@ -54,6 +54,7 @@ beforeEach(() => {
     usage: [{ final_invoice_id: 'f745', advance_invoice_id: 'av1', amount_rsd: 323125.57 }], coverage: [],
     direct: [{ id: 'd1', date: '2026-10-15', amount_rsd: 8400, bank: 'Banca Intesa', note: 'prevoz robe', direction: 'out' }],
     withDocs: new Set(['f412']),
+    plans: [],
     booksStart: null, archive: [], archiveError: null,
   })
   mockInvoke.answers.length = 0
@@ -66,6 +67,22 @@ const open = async () => {
 }
 
 describe('the partner card', () => {
+  it('shows each instalment plan with its next payment and what remains', async () => {
+    mockData.plans = [
+      { invoice_id: 'f412', invoice_number: 'F-412/26', count: 12, paid_count: 1, next_due_date: '2027-02-15', next_amount: 5000, remaining: 105000 },
+      { invoice_id: 'f745', invoice_number: '745/2026', count: 3, paid_count: 3, next_due_date: null, next_amount: 0, remaining: 0 },
+    ]
+    await open()
+    expect(screen.getByText('Računi na rate')).toBeInTheDocument()
+    expect(screen.getByText('Račun F-412/26 · sledeća rata 15.02.2027 5.000,00 RSD · 1/12 plaćeno · preostalo 105.000,00 RSD')).toBeInTheDocument()
+    expect(screen.getByText('Račun 745/2026 · plaćen u celosti · 3/3 plaćeno')).toBeInTheDocument()
+  })
+
+  it('shows no plans box when there are none', async () => {
+    await open()
+    expect(screen.queryByText('Računi na rate')).not.toBeInTheDocument()
+  })
+
   it('shows each change with the running balance and who owes whom', async () => {
     await open()
     expect(screen.getByText(/^Isplata — OTP banka/)).toBeInTheDocument()
