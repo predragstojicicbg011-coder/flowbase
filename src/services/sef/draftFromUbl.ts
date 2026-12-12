@@ -65,6 +65,26 @@ export function isIndexed(ubl: Pick<UblInvoice, 'currency' | 'documentCurrency'>
   return !!ubl.documentCurrency && !!ubl.currency && ubl.documentCurrency !== ubl.currency
 }
 
+/**
+ * `index_currency` and `index_amount` for the draft: the document's currency
+ * and total on an indexed bill, the total given the sign of the booked amount.
+ * Both null where the bill is not indexed or gives no usable figure; it is
+ * then still marked indexed, and the amount waits for a person to enter it.
+ */
+export function indexOf(ubl: Pick<UblInvoice, 'currency' | 'documentCurrency' | 'total' | 'documentTotal'>): {
+  index_currency: string | null
+  index_amount: number | null
+} {
+  const none = { index_currency: null, index_amount: null }
+  if (!isIndexed(ubl)) return none
+  const code = String(ubl.documentCurrency || '').toUpperCase()
+  const total = ubl.total
+  const written = ubl.documentTotal
+  if (!/^[A-Z]{3}$/.test(code) || code === String(ubl.currency || '').toUpperCase()) return none
+  if (typeof total !== 'number' || typeof written !== 'number' || !total || !written) return none
+  return { index_currency: code, index_amount: Math.sign(total) * Math.round(Math.abs(written) * 100) / 100 }
+}
+
 export function bookedDateOf(ubl: Pick<UblInvoice, 'deliveryDate' | 'issueDate'>): string | null {
   return ubl.deliveryDate || ubl.issueDate || null
 }
@@ -114,6 +134,10 @@ export function draftFromUbl(
     // exists for exactly this, and an indexed bill left unmarked looks like
     // an ordinary one at a strange rate.
     is_indexed: isIndexed(ubl),
+    // What it is indexed to, and its figure there (plan 2026-12-12): the
+    // currency and the total the supplier wrote, with the sign the booked
+    // amount carries. Both or neither (20261212120000).
+    ...indexOf(ubl),
     // Both the currency and the date the rate is read on come off the
     // document, so there is nothing here for the owner to decide and no
     // reason to make him press Fetch for an answer already determined.

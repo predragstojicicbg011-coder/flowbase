@@ -55,6 +55,12 @@ import { toleranceFor } from '../services/settleInvoice'
 import { instalmentPreview, spreadRefusal, spreadSummary, type PlanInstalment } from '../services/spreadPlan'
 import { hasPostingTag } from '../services/payroll/partnerMatch'
 import InstalmentTable from './InstalmentTable'
+import {
+  defaultIndexCurrency, indexCurrencyOptions, proposeIndexAmount, signedIndexAmount, todayLine, RATE_UNAVAILABLE,
+  NO_INDEX_AMOUNT,
+} from '../services/indexedInvoice'
+import { NO_PL_DOCUMENTS } from '../services/indexedPayment'
+import { indexRateOn, RateUnavailable } from '../services/indexRates'
 
 /** Display labels for the stored tag keys; the keys stay as they are in the data. */
 const TAG_LABEL: Record<string, string> = {
@@ -274,6 +280,21 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   const [exRate, setExRate] = useState('')
   const [eurRate, setEurRate] = useState('')
   const [isIndexed, setIsIndexed] = useState(false)
+  // ── Vezano za stranu valutu (plan 2026-12-12) ──
+  // The currency and the amount the bill is worth in it. The amount is
+  // proposed from the invoice-date rate until a figure is typed or loaded;
+  // `indexTyped` says which, so a proposal never lands over a person's figure.
+  const [indexCurrency, setIndexCurrency] = useState('')
+  const [indexAmount, setIndexAmount] = useState('')
+  const indexTyped = useRef(false)
+  /** The currency whose invoice-date rate could not be read: nothing is proposed. */
+  const [indexRateMissing, setIndexRateMissing] = useState<string | null>(null)
+  /** A proposal is on its way: the field is empty because it has not arrived, not because none can be made. */
+  const [indexProposing, setIndexProposing] = useState(false)
+  /** What the index amount is worth today, or that today's rate is missing. */
+  const [indexToday, setIndexToday] = useState<{ value: number; rate: number } | 'missing' | null>(null)
+  const indexRequest = useRef(0)
+  const todayRequest = useRef(0)
   const [rateSource, setRateSource] = useState('')
   const [rateMissing, setRateMissing] = useState(false)
   const [fetchingRate, setFetchingRate] = useState(false)
@@ -1139,6 +1160,12 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     if (invoice.document_type) { setDocType(invoice.document_type); setDocTypeChosen(true) }
     setAdjustsId(invoice.adjusts_invoice_id || '')
     setExRate(invoice.exchange_rate?.toString() || ''); setIsIndexed(invoice.is_indexed || false)
+    // An amount already saved is the person's: shown, never proposed over. A
+    // legacy row (indexed, no amount) gets a proposal, written only on save.
+    const savedIndex = invoice.index_amount !== null && invoice.index_amount !== undefined && invoice.index_currency
+    setIndexCurrency(invoice.index_currency || '')
+    setIndexAmount(savedIndex ? String(invoice.index_amount) : '')
+    indexTyped.current = !!savedIndex
     setEurRate(invoice.eur_rate?.toString() || '')
     // A spread bill's own P&L was switched off BY its spread (set_invoice_spread),
     // not by the person: its update leaves pl_impact to the database, and a
@@ -1194,6 +1221,27 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
       matchesAmount(reconcileSearch, tx.amount, tx.amount_rsd)
   })
   const linkedTxs = linkedTxIds.map(id => directTransactions.find(t => t.id === id)).filter(Boolean) as any[]
+  /**
+   * An invoice indexed to a currency is not linked to direct transactions here.
+   *
+   * This step leaves the P&L on the transactions, which already hold what was
+   * paid. An indexed invoice is settled at the payment date's rate with its
+   * currency difference booked as an entry of its own (plan 2026-12-12):
+   * booked here it would count the difference twice, and not booked the
+   * invoice would be linked without it. Reconciling the payment with the
+   * invoice moves the P&L onto the invoice and books the difference
+   * (ReconcilePanel). A legacy row with no index amount, a credit note, and a
+   * document with no P&L of its own (a proforma, an advance invoice:
+   * NO_PL_DOCUMENTS) link as before.
+   */
+  const indexedLinkRefusal = linkedTxIds.length > 0 && isIndexed && !!indexCurrency && indexCurrency !== (currency || 'RSD')
+    && !NO_PL_DOCUMENTS.includes(docType)
+    && (parseFloat(amount) || 0) > 0 && signedIndexAmount(parseFloat(amount), parseFloat(indexAmount)) !== null
+    ? `Faktura ${invoiceNumber || 'bez broja'} je vezana za ${indexCurrency}: povezana ovde, P&L ostaje na transakciji, `
+      + 'koja već sadrži ono što je plaćeno, pa bi se njena kursna razlika računala dva puta. Uklonite transakciju i '
+      + 'sačuvajte fakturu, pa plaćanje uparite sa njom iz Transakcija: tako se zatvara po kursu na dan plaćanja '
+      + 'i knjiži se razlika.'
+    : ''
   /** How the bill is shared over the linked transactions, at its own rates. */
   const linkAllocation = (bookedAmounts: BookAmounts | null) => bookedAmounts && linkedTxs.length > 0
     ? allocateAcross(
@@ -1283,6 +1331,69 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     fetchRate(true)
   }, [followsDate, currency, invoiceDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The index currency is never the invoice's own: EUR, or USD on a euro bill.
+  useEffect(() => {
+    if (!isIndexed) return
+    if (!indexCurrency) setIndexCurrency(defaultIndexCurrency(currency))
+    // The invoice was moved into the index currency itself: a figure in that
+    // currency no longer means anything, so it is proposed again.
+    if (indexCurrency && indexCurrency === (currency || 'RSD')) {
+      indexTyped.current = false
+      setIndexAmount('')
+      setIndexCurrency(defaultIndexCurrency(currency))
+    }
+  }, [isIndexed, indexCurrency, currency])
+
+  // The proposal: the amount at the invoice-date rate, to the cent, until a
+  // figure is typed. Only the latest request writes. No rate, no proposal.
+  useEffect(() => {
+    const request = ++indexRequest.current
+    setIndexRateMissing(null)
+    setIndexProposing(false)
+    if (!isIndexed || indexTyped.current) return
+    const amt = parseFloat(amount)
+    if (!indexCurrency || indexCurrency === currency || !currency || !invoiceDate || !Number.isFinite(amt) || amt === 0) return
+    setIndexProposing(true)
+    indexRateOn(indexCurrency, currency, invoiceDate)
+      .then(rate => {
+        if (request !== indexRequest.current) return
+        setIndexProposing(false)
+        if (!indexTyped.current) setIndexAmount(proposeIndexAmount(amt, rate).toFixed(2))
+      })
+      .catch(e => {
+        if (request !== indexRequest.current) return
+        setIndexProposing(false)
+        if (indexTyped.current) return
+        setIndexAmount('')
+        // Whichever leg is missing: the index currency's, or the invoice's own.
+        setIndexRateMissing(e instanceof RateUnavailable ? e.currency : indexCurrency)
+      })
+  }, [isIndexed, indexCurrency, currency, invoiceDate, amount])
+
+  // What it is worth today, said beside it. A missing rate is said, not guessed.
+  useEffect(() => {
+    const request = ++todayRequest.current
+    const idx = parseFloat(indexAmount)
+    if (!isIndexed || !indexCurrency || indexCurrency === currency || !currency || !Number.isFinite(idx) || idx === 0) {
+      setIndexToday(null)
+      return
+    }
+    const d = new Date()
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    indexRateOn(indexCurrency, currency, today)
+      .then(rate => { if (request === todayRequest.current) setIndexToday({ value: round2(idx * rate), rate }) })
+      .catch(() => { if (request === todayRequest.current) setIndexToday('missing') })
+  }, [isIndexed, indexCurrency, indexAmount, currency])
+
+  /** The toggle. Off clears both fields, and the next on proposes afresh. */
+  const switchIndexed = (on: boolean) => {
+    setIsIndexed(on)
+    if (!on) {
+      setIndexCurrency(''); setIndexAmount(''); setIndexRateMissing(null)
+      indexTyped.current = false
+    }
+  }
+
   /** A rate box typed into: the invoice currency's (`ex`) or the EUR one
    *  (`eur`). On a duplicate this ends the fetching of THAT box only. */
   const typeRate = (box: 'ex' | 'eur', value: string) => {
@@ -1314,6 +1425,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     if (!booked) { setSaveError(book.error || 'Kurs je obavezan'); return }
     setSaveError('')
     setFillRefused(null)
+    if (indexedLinkRefusal) { setSaveError(indexedLinkRefusal); return }
     setSaving(true)
     // A posted transaction linked here may already pay other bills: it is
     // asked what is left of it BEFORE anything is written (the database
@@ -1398,6 +1510,13 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
         exchange_rate: booked.exchange_rate, eur_rate: booked.eur_rate,
         amount_rsd: booked.amount_rsd, amount_eur: booked.amount_eur,
         is_indexed: isIndexed, account_number: accNum || null,
+        // Both or neither (20261212120000): an indexed bill with no figure is
+        // saved as the legacy state, indexed with neither column.
+        ...(() => {
+          const idx = isIndexed && indexCurrency && indexCurrency !== currency
+            ? signedIndexAmount(parseFloat(amount), parseFloat(indexAmount)) : null
+          return { index_currency: idx === null ? null : indexCurrency, index_amount: idx }
+        })(),
         model: model || null, reference_number: refNum || null,
         note: note || null, tags: tags.length > 0 ? tags : null,
         pl_impact: effectivePlImpact, status: effectiveStatus,
@@ -2104,6 +2223,9 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                               : ' · račun je zatvoren')}
                         </div>
                       )}
+                      {indexedLinkRefusal && (
+                        <div style={{ fontSize: '11px', color: DIALOG.red, marginTop: '4px' }}>{indexedLinkRefusal}</div>
+                      )}
                       <div style={{ ...s.infoBox, marginTop: '8px', background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, fontSize: '11px' }}>
                         ℹ️ Polja su popunjena iz prve transakcije. I dalje ih možete menjati ispod. P&L se usklađuje pri knjiženju. Ispod možete dodati još transakcija.
                       </div>
@@ -2386,10 +2508,44 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
               <div style={s.toggleRow}>
                 <span style={s.toggleLabel}>Iznos indeksiran u stranoj valuti?</span>
                 <label style={s.toggle}>
-                  <input type="checkbox" checked={isIndexed} onChange={e => setIsIndexed(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
+                  <input type="checkbox" checked={isIndexed} onChange={e => switchIndexed(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
                   <span style={{ ...s.toggleSlider, background: isIndexed ? DIALOG.accent : DIALOG.border }} />
                 </label>
               </div>
+              {isIndexed && (
+                <div style={{ marginBottom: '10px' }}>
+                  <div style={s.row2}>
+                    <div style={s.field}>
+                      <label style={s.lbl}>Valuta indeksacije</label>
+                      <select style={s.input} value={indexCurrency}
+                        onChange={e => setIndexCurrency(e.target.value)}>
+                        {indexCurrencyOptions(currency, indexCurrency).map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                    <div style={s.field}>
+                      <label style={s.lbl}>Iznos u valuti indeksacije</label>
+                      <input type="number" style={s.input} value={indexAmount} placeholder="0,00"
+                        onChange={e => { indexTyped.current = true; setIndexAmount(e.target.value); setIndexRateMissing(null) }} />
+                    </div>
+                  </div>
+                  {indexRateMissing && (
+                    <div style={{ fontSize: '11px', color: DIALOG.red, marginTop: '4px' }}>
+                      Kurs {indexRateMissing} na datum fakture nije dostupan — unesite iznos u {indexCurrency}.
+                    </div>
+                  )}
+                  {!indexProposing && signedIndexAmount(parseFloat(amount), parseFloat(indexAmount)) === null && (
+                    <div style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>{NO_INDEX_AMOUNT}</div>
+                  )}
+                  {indexToday === 'missing' && (
+                    <div style={{ fontSize: '11px', color: DIALOG.red, marginTop: '4px' }}>{RATE_UNAVAILABLE}</div>
+                  )}
+                  {indexToday && indexToday !== 'missing' && (
+                    <div style={{ fontSize: '11px', color: DIALOG.accent, marginTop: '4px' }}>
+                      {todayLine(parseFloat(indexAmount), indexCurrency, indexToday.value, currency, indexToday.rate)}
+                    </div>
+                  )}
+                </div>
+              )}
               {linkedTxId && (
                 <div style={{ ...s.infoBox, marginBottom: '10px', background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, fontSize: '11px' }}>
                   🔗 Iznos je preuzet iz direktne transakcije. Izmenite ga ako se iznos fakture razlikuje.

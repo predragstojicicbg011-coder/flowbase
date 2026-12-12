@@ -144,6 +144,17 @@ describe('convertToCreditPayment, the brief', () => {
     expect(db.rows.credit_installments[0].transaction_id).toBe('transactions-1')
   })
 
+  it('a payment holding an indexed difference is not converted: the invoice is detached first', async () => {
+    const db = seedDirect({ links: [LINK] })
+    db.rows.transactions.push({ id: 'diff-1', type: 'direct', amount: 100, index_difference_of_tx: 'tx-1', index_difference_of_invoice: 'inv-1', deleted_at: null })
+    const res = await convertDirect(db)
+
+    expect(messageOf(res)).toContain('Ovo plaćanje zatvara fakturu vezanu za valutu — prvo odvojite fakturu, pa ga premestite.')
+    expect(db.rows.transactions.find(r => r.id === 'tx-1')).toMatchObject({ type: 'direct', pl_impact: true })
+    expect(db.rows.invoice_transaction_links).toHaveLength(1)
+    expect(db.rows.credit_installments[0]).toMatchObject({ status: 'outstanding', transaction_id: null })
+  })
+
   it('releases the invoices a converted row paid', async () => {
     const db = seedDirect({ links: [LINK] })
     const res = await convertDirect(db)

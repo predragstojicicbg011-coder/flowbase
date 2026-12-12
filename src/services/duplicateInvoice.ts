@@ -83,6 +83,10 @@ export function draftFromInvoice(row: Record<string, any>, today: string): Recor
   draft.deleted_at = null
   draft.status = null
   draft.prior_period = false
+  // An indexed invoice stays indexed to the same currency and amount (plan
+  // 2026-12-12). Present and null on a plain one, so the dialog reads the key.
+  draft.index_currency = row.index_currency ?? null
+  draft.index_amount = row.index_amount ?? null
 
   // The spread and the plan keep their distance from the invoice month, so a
   // copy made in December does not spread from November or fall due in the

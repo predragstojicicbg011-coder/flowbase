@@ -46,6 +46,21 @@ const original: Record<string, any> = {
   document_type: 'invoice',
 };
 
+describe('draftFromInvoice, an indexed invoice (plan 2026-12-12)', () => {
+  it('copies the index currency and the index amount', () => {
+    const d = draftFromInvoice({ ...original, currency: 'RSD', is_indexed: true, index_currency: 'EUR', index_amount: 250 }, '2026-12-11')
+    expect(d.is_indexed).toBe(true)
+    expect(d.index_currency).toBe('EUR')
+    expect(d.index_amount).toBe(250)
+  })
+
+  it('copies a plain invoice as plain, both present and null', () => {
+    const d = draftFromInvoice(original, '2026-12-11')
+    expect(d.index_currency).toBeNull()
+    expect(d.index_amount).toBeNull()
+  })
+})
+
 describe('draftFromInvoice', () => {
   it('copies classification, money and cash-flow fields', () => {
     const d = draftFromInvoice(original, '2026-12-11');

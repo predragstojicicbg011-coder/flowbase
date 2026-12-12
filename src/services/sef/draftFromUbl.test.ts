@@ -76,6 +76,47 @@ describe('the draft handed to the invoice dialog', () => {
     expect(draftFromUbl(ubl(), row, 'p1', null).is_indexed).toBe(false)
   })
 
+  // Indexed invoices (plan 2026-12-12): the index is the currency the bill
+  // was written in, and its figure there, with the booked sign.
+  it('carries the index currency and the index amount of an indexed bill', () => {
+    const indexed = parseUbl(fixture('invoice-sample.xml'))
+    const d = draftFromUbl(indexed, row, 'p1', null)
+    expect(d.index_currency).toBe('EUR')
+    expect(d.index_amount).toBe(298.59)
+  })
+
+  it('carries no index on an ordinary bill, present and null', () => {
+    const d = draftFromUbl(ubl(), row, 'p1', null)
+    expect(d.index_currency).toBeNull()
+    expect(d.index_amount).toBeNull()
+    expect('index_currency' in d && 'index_amount' in d).toBe(true)
+  })
+
+  it('gives the index amount the sign of the booked amount', () => {
+    const credit = { currency: 'RSD', total: -12000, documentCurrency: 'EUR' }
+    expect(draftFromUbl(ubl({ ...credit, documentTotal: -100 }), row, 'p1', null).index_amount).toBe(-100)
+    expect(draftFromUbl(ubl({ ...credit, documentTotal: 100 }), row, 'p1', null).index_amount).toBe(-100)
+    expect(draftFromUbl(ubl({ currency: 'RSD', total: 12000, documentCurrency: 'EUR', documentTotal: -100 }), row, 'p1', null)
+      .index_amount).toBe(100)
+  })
+
+  it('leaves the index out, both columns, when the bill gives no figure for it', () => {
+    for (const over of [
+      { documentTotal: null }, { documentTotal: 0 }, { total: 0, documentTotal: 100 }, { documentCurrency: 'EURO', documentTotal: 100 },
+    ]) {
+      const d = draftFromUbl(ubl({ currency: 'RSD', total: 12000, documentCurrency: 'EUR', ...over }), row, 'p1', null)
+      expect([d.index_currency, d.index_amount]).toEqual([null, null])
+    }
+    // Still marked indexed: the flag says what the bill is, the amount waits for a person.
+    expect(draftFromUbl(ubl({ currency: 'RSD', total: 12000, documentCurrency: 'EUR', documentTotal: null }), row, 'p1', null)
+      .is_indexed).toBe(true)
+  })
+
+  it('writes the index currency in capitals', () => {
+    expect(draftFromUbl(ubl({ currency: 'RSD', total: 12000, documentCurrency: 'eur', documentTotal: 100 }), row, 'p1', null)
+      .index_currency).toBe('EUR')
+  })
+
   it('carries the exchange rate it was given', () => {
     expect(draftFromUbl(ubl(), row, 'p1', null, [], 'c1', 0.0095).exchange_rate).toBe(0.0095)
   })

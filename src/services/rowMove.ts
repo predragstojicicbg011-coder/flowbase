@@ -85,6 +85,9 @@ export interface Released {
   partner: { id: string; pair_id: string | null; status: string } | null
 }
 
+/** Refused by `releaseSource`: the payment holds an indexed invoice's currency difference. */
+export const HELD_BY_INDEXED = 'Ovo plaćanje zatvara fakturu vezanu za valutu — prvo odvojite fakturu, pa ga premestite.'
+
 type ReleaseResult =
   | { ok: true; released: Released }
   | { ok: false; message: string; released: Released }
@@ -109,6 +112,17 @@ export async function releaseSource(
 ): Promise<ReleaseResult> {
   const released = nothingReleased()
   const failed = (message: string): ReleaseResult => ({ ok: false, message, released })
+
+  // 0. A payment that settled an indexed invoice holds the currency
+  //    difference booked with it (`index_difference_of_tx`, 20261212120000).
+  //    Moved, retyped or converted, it would leave that difference behind:
+  //    the invoice is detached first, which releases the difference with it.
+  if (src.table === 'transactions') {
+    const { data: held, error: heldErr } = await client.from('transactions')
+      .select('id').eq('index_difference_of_tx', src.id).is('deleted_at', null)
+    if (heldErr) return failed(`Nije moglo da se pročita da li ovo plaćanje zatvara fakturu vezanu za valutu (${heldErr.message}).`)
+    if (held && held.length > 0) return failed(HELD_BY_INDEXED)
+  }
 
   // 1. The fingerprint, while the row is still live and the client may write it.
   if (src.importHash && opts.clearHash !== false) {

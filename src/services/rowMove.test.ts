@@ -191,6 +191,52 @@ describe('moveRow', () => {
   })
 })
 
+// A payment that settled an indexed invoice holds a currency difference booked
+// with it (index_difference_of_tx). Moving or retyping it would leave that
+// difference behind; the invoice is detached first.
+const HELD_BY_INDEXED = 'Ovo plaćanje zatvara fakturu vezanu za valutu — prvo odvojite fakturu, pa ga premestite.'
+const differenceOf = (txId: string, over: Record<string, unknown> = {}) => ({
+  id: `diff-of-${txId}`, type: 'direct', amount: 100, currency: 'RSD',
+  index_difference_of_tx: txId, index_difference_of_invoice: 'inv-ix', deleted_at: null, ...over,
+})
+
+describe('a payment holding an indexed difference', () => {
+  it('releaseSource refuses it before anything is let go of', async () => {
+    const db = fakeDb({
+      transactions: [directRow({ type: 'invoice_payment' }), differenceOf('tx-1')],
+      invoice_transaction_links: [{ invoice_id: 'inv-ix', transaction_id: 'tx-1', allocated_amount: 1000 }],
+    })
+    const res = await releaseSource(db.client, sourceRowOf('transactions', directRow()), { releaseLinks: true })
+
+    expect(res).toEqual({ ok: false, message: HELD_BY_INDEXED, released: { hashCleared: false, links: [], partner: null } })
+    expect(db.writes).toEqual([])
+    expect(db.rows.invoice_transaction_links).toHaveLength(1)
+  })
+
+  it('a difference already deleted holds nothing', async () => {
+    const db = fakeDb({
+      transactions: [directRow({ type: 'invoice_payment' }), differenceOf('tx-1', { deleted_at: '2026-12-01T00:00:00Z' })],
+      invoice_transaction_links: [],
+    })
+    const res = await releaseSource(db.client, sourceRowOf('transactions', directRow()), { releaseLinks: true })
+    expect(res.ok).toBe(true)
+  })
+
+  it('moveRow says so, and takes back the row it wrote', async () => {
+    const db = fakeDb({
+      transactions: [directRow({ type: 'invoice_payment' }), differenceOf('tx-1')],
+      passthrough: [],
+      invoice_transaction_links: [{ invoice_id: 'inv-ix', transaction_id: 'tx-1', allocated_amount: 1000 }],
+    })
+    const res = await moveRow(db.client, sourceRowOf('transactions', directRow()), 'passthrough', ptPayload)
+
+    expect(res).toMatchObject({ ok: false, message: expect.stringContaining(HELD_BY_INDEXED) })
+    expect(db.rows.passthrough).toEqual([])
+    expect(db.rows.transactions[0].deleted_at).toBeFalsy()
+    expect(db.rows.invoice_transaction_links).toHaveLength(1)
+  })
+})
+
 describe('releaseSource and restoreSource', () => {
   it('a source with no fingerprint, no links and no pair writes nothing', async () => {
     const db = fakeDb({ transactions: [{ id: 'tx-1' }], invoice_transaction_links: [] })
