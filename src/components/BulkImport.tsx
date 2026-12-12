@@ -31,6 +31,10 @@ import {
 } from '../services/halcomStatement'
 import { differenceFor, entryNote, isBookable } from '../services/currencyDifference'
 import {
+  settlesAsIndexed, paymentDateRates, settleIndexedPart, remainingIndexOf, postIndexedPart,
+  rateRefusal, templateRefusal, type PaymentRates, type IndexedPart,
+} from '../services/indexedPayment'
+import {
   ADVANCE_BADGE_STYLE, ADVANCE_LABEL, doubleCountHint, effectiveAdvance, receiptShape, whyAdvanceNotSavable,
 } from '../services/advanceReceipt'
 import {
@@ -915,6 +919,9 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
         : row.override_linked_invoice_id ? [row.override_linked_invoice_id] : []
       if (ids.length !== 1) return null
       inv = openInvoices.find(i => i.id === ids[0])
+      // An indexed bill books its difference by itself (indexedPayment.ts):
+      // there is nothing to tick.
+      if (settlesAsIndexed(inv)) return null
     }
     if (!inv) return null
 
@@ -1805,6 +1812,46 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
       return
     }
 
+    // ── Invoices indexed to another currency, weighed first ───────────────
+    //
+    // Settled at the index currency's rate on the statement date, with the
+    // difference booked automatically, per invoice, also when a line pays
+    // several (services/indexedPayment.ts). Both what that needs are asked
+    // here, before the first write: the rate (never guessed) and the
+    // currency-difference template. A line missing either is refused, so no
+    // indexed invoice is ever linked without its difference.
+    const indexedRates: Record<string, PaymentRates> = {}
+    const indexedRatesFor = async (inv: any, payCurrency: string | null | undefined, date: string): Promise<PaymentRates> => {
+      const key = `${inv.index_currency}|${inv.currency}|${payCurrency}|${date}`
+      if (!indexedRates[key]) indexedRates[key] = await paymentDateRates(inv, payCurrency, date)
+      return indexedRates[key]
+    }
+    const fxScriptOf = (row: ImportRow) => quickFillScripts.find(sc => sc.id === row.override_fx_script_id)
+      || findCurrencyDifference(quickFillScripts)
+    for (const row of accepted) {
+      if (row.override_tx_type !== 'invoice_payment' || row.override_pre_books) continue
+      const ids = row.override_linked_invoice_ids?.length > 0
+        ? row.override_linked_invoice_ids
+        : row.override_linked_invoice_id ? [row.override_linked_invoice_id] : []
+      const label = `${formatDate(row.parsed.date)} ${row.parsed.description || ''}`.trim()
+      for (const id of ids) {
+        const inv = openInvoices.find(i => i.id === id)
+        if (!settlesAsIndexed(inv)) continue
+        if (!fxScriptOf(row)) {
+          setAnalyzeError(`${label}: ${templateRefusal(inv)} Ništa nije proknjiženo.`)
+          setStep('review')
+          return
+        }
+        try {
+          await indexedRatesFor(inv, row.parsed.currency, formatDate(row.parsed.date))
+        } catch (err) {
+          setAnalyzeError(`${label}: ${rateRefusal(inv, formatDate(row.parsed.date), err)} Ništa nije proknjiženo.`)
+          setStep('review')
+          return
+        }
+      }
+    }
+
     // ── The movements this import would record, weighed first ─────────────
     //
     // `recordCreditMovement` asks `refuseMovement` again against what the
@@ -2596,13 +2643,15 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           // in the payment's own currency; its RSD figure is that part of the
           // line at the line's rate (`rowParent`).
           let remainingOrig = amount   // original currency amount (e.g. RSD)
+          /** The invoices of this row settled as indexed: their difference is booked below, by itself. */
+          const indexedHere = new Set<string>()
 
           for (const invoiceId of invoiceIds) {
             if (remainingOrig <= 0) break
 
             // Fetch invoice details including is_indexed flag
             const { data: inv } = await supabase.from('invoices')
-              .select('id, invoice_number, type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted, spread_months')
+              .select('id, invoice_number, type, document_type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, index_currency, index_amount, project_id, advance_deducted, spread_months')
               .eq('id', invoiceId).single()
             if (!inv) continue
 
@@ -2648,13 +2697,41 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             // that had been paid in full short by whatever had moved between
             // the two dates. See services/settleInvoice.ts.
             const remainingPayRsd = partBookAmounts(remainingOrig, rowParent).amount_rsd
-            const settlement = settlementFor({
+
+            // AN INVOICE INDEXED TO ANOTHER CURRENCY is settled at that
+            // currency's rate on the statement date, measured in it: a line
+            // covering what is left in euros closes it, whatever was booked
+            // (services/indexedPayment.ts). Its rates were asked before the
+            // first write; one asked only now (an invoice the review did not
+            // list) stops the run before this link is written.
+            let indexedPart: IndexedPart | null = null
+            if (!rowPreBooks && settlesAsIndexed(inv)) {
+              const onDate = formatDate(p.date)
+              let rates: PaymentRates
+              try {
+                rates = await indexedRatesFor(inv, p.currency, onDate)
+              } catch (err) {
+                throw new Error(`${formatDate(p.date)} ${p.description || ''}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${rateRefusal(inv, onDate, err)}`)
+              }
+              // remaining_index is the view's own formula over this outstanding figure
+              const viewed = { ...inv, remaining_index: null }
+              indexedPart = settleIndexedPart({
+                invoice: viewed,
+                outstanding: remainingInvOrig,
+                remainingIndex: remainingIndexOf(viewed, remainingInvOrig),
+                paymentLeft: remainingOrig,
+                rates,
+                paymentBook: { exchangeRate: Number(rowParent.exchange_rate), eurRate: Number(rowParent.eur_rate) },
+              })
+              indexedHere.add(invoiceId)
+            }
+            const settlement = indexedPart ? null : settlementFor({
               invoice: { ...inv, paid_amount: alreadyAllocOrig, adjustments, advance_used: advanceUsed },
               paymentCurrency: p.currency,
               paymentOwn: remainingOrig,
               paymentRsd: remainingPayRsd,
             })
-            const allocOwn = settlement.own
+            const allocOwn = indexedPart ? indexedPart.settlement.allocatedOwn : settlement!.own
 
             // Checked: the database refuses a link that takes the payment
             // beyond what it paid, or pays a bill twice (20261125100000), and
@@ -2671,8 +2748,26 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
             }
             if (linkErr) throw new Error(`${formatDate(p.date)} ${p.description || ''}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${linkErr.message}`)
 
+            // The indexed invoice's difference, at once and by itself: a
+            // loss carried by this line in cash, or a gain linked to the bill
+            // for the rest of it. Before the status below, which has to see
+            // it. It carries its pair, so taking the payment back (the
+            // statement delete) releases it with the payment (20261212120000).
+            let linkedDifference = 0
+            if (indexedPart) {
+              try {
+                linkedDifference = await postIndexedPart(supabase, {
+                  paymentId: newTx.id, companyId: company, bankId: bank, partnerId: partnerId || null,
+                  date: formatDate(p.date), statementNumber: p.statement_number || null,
+                  script: fxScriptOf(row),
+                }, inv, indexedPart)
+              } catch (err: any) {
+                throw new Error(`${formatDate(p.date)} ${p.description || ''}: plaćanje je proknjiženo i povezano sa fakturom ${inv.invoice_number || 'bez broja'}, ali njena kursna razlika nije: ${err?.message || err}`)
+              }
+            }
+
             // What is left of the payment, in the unit the loop counts in.
-            remainingOrig = settlement.leftOnPayment
+            remainingOrig = indexedPart ? indexedPart.leftOnPayment : settlement!.leftOnPayment
 
             // What this invoice will hold once this row is done: whatever
             // already settled part of it, plus this allocation. A currency
@@ -2681,7 +2776,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               invoiceId: invoiceId,
               invoiceNumber: inv.invoice_number || null,
               amount: owed,
-              allocated: alreadyAllocOrig + allocOwn,
+              allocated: alreadyAllocOrig + allocOwn + linkedDifference,
               amountRsd: inv.amount_rsd ?? null,
               advanceDeducted: advanceOwn,
             })
@@ -2741,7 +2836,8 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
           const fxScript = quickFillScripts.find(sc => sc.id === row.override_fx_script_id)
             || findCurrencyDifference(quickFillScripts)
 
-          if (row.override_fx_book && invoiceIds.length === 1 && fxScript && !preBooksUnlinked) {
+          // Not for an indexed invoice: its difference is booked above.
+          if (row.override_fx_book && invoiceIds.length === 1 && fxScript && !preBooksUnlinked && !indexedHere.has(invoiceIds[0])) {
             const { data: inv } = await supabase.from('invoices')
               .select('id, invoice_number, type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, project_id, advance_deducted')
               .eq('id', invoiceIds[0]).single()
@@ -3877,6 +3973,43 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
                                   )}
                                 </div>
                               )}
+                                {(() => {
+                                  // Indexed invoices: settled at the index
+                                  // currency's rate on the statement date,
+                                  // their difference booked by itself, per
+                                  // invoice. Only the template is asked.
+                                  const indexed = (row.override_linked_invoice_ids || [])
+                                    .map(id => openInvoices.find(i => i.id === id))
+                                    .filter(inv => settlesAsIndexed(inv)) as any[]
+                                  if (indexed.length === 0 || row.override_pre_books) return null
+                                  const script = fxScripts.find(sc => sc.id === row.override_fx_script_id)
+                                    || findCurrencyDifference(fxScripts)
+                                  return (
+                                    <div style={s.fxBox} onClick={e => e.stopPropagation()}>
+                                      {indexed.map(inv => (
+                                        <div key={inv.id} style={{ ...s.fxNote, marginTop: 0 }}>
+                                          Faktura {inv.invoice_number || 'bez broja'} je vezana za {inv.index_currency}: zatvara se
+                                          po kursu {inv.index_currency} na dan {formatDate(p.date)}, a njena kursna razlika se
+                                          knjiži automatski.
+                                        </div>
+                                      ))}
+                                      <select style={{ ...s.editSelect, width: '100%', marginTop: '8px' }}
+                                        value={script?.id || ''}
+                                        onChange={e => updateRow(p.id, { override_fx_script_id: e.target.value })}>
+                                        {fxScripts.length === 0 && <option value="">Nema sačuvanih šablona</option>}
+                                        {fxScripts.map(sc => (
+                                          <option key={sc.id} value={sc.id}>{sc.name} — {sc.pl_category}</option>
+                                        ))}
+                                      </select>
+                                      {!script && (
+                                        <div style={{ ...s.fxNote, color: DIALOG.red }}>
+                                          Nema šablona za kursne razlike, pa nema klasifikacije pod
+                                          kojom bi se ovo proknjižilo.
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                })()}
                                 {(() => {
                                   // An invoice indexed to another currency is
                                   // settled at a rate it was not raised at, so
