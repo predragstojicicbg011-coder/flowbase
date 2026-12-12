@@ -546,7 +546,8 @@ begin
   v_inv := pg_temp.due_bill(v_co, v_pt[20], 'DOS-0020', current_date, 100.00);
   perform pg_temp.due_plan(v_inv, 2, current_date, extract(day from current_date)::int);
   v_r := pg_temp.due_row(v_inv);
-  assert (v_r ->> 'due_now')::numeric = 50.00 and (v_r ->> 'next_due_date')::date = current_date
+  assert (v_r ->> 'due_now')::numeric = 50.00 and (v_r ->> 'due_now_eur')::numeric = 50.00
+     and (v_r ->> 'due_now_rsd')::numeric = 5000.00 and (v_r ->> 'next_due_date')::date = current_date
      and pg_temp.due_inst(v_inv, 1) ->> 'status' = 'due', format('13 today: %s', v_r);
   -- Three instalments of 100.00 due two months ago, a month ago and today,
   -- 99.99 paid: #1 is left 0.01 (paid), #2 is overdue, #3 is due today.
@@ -558,9 +559,11 @@ begin
      and pg_temp.due_inst(v_inv, 2) ->> 'status' = 'overdue' and pg_temp.due_inst(v_inv, 3) ->> 'status' = 'due',
     format('13 past due: %s', pg_temp.due_row(v_inv) -> 'plan_instalments');
   v_r := pg_temp.due_row(v_inv);
-  assert (v_r ->> 'due_now')::numeric = 200.00 and (v_r ->> 'due_now_rsd')::numeric = 20000.00
+  assert (v_r ->> 'due_now')::numeric = 200.00 and (v_r ->> 'due_now_eur')::numeric = 200.00
+     and (v_r ->> 'due_now_rsd')::numeric = 20000.00
      and (v_r ->> 'next_due_date')::date = (pg_temp.due_inst(v_inv, 2) ->> 'due_date')::date,
-    format('13 past due: %s / %s next %s', v_r ->> 'due_now', v_r ->> 'due_now_rsd', v_r ->> 'next_due_date');
+    format('13 past due: %s / %s / %s next %s', v_r ->> 'due_now', v_r ->> 'due_now_rsd', v_r ->> 'due_now_eur',
+           v_r ->> 'next_due_date');
   perform pg_temp.due_commit_checks();
   raise notice '13 ok';
 
