@@ -1,6 +1,7 @@
 -- Tests for 20261212100000_raspored_i_plan_se_pisu_na_jednom_mestu.sql
 -- (FlowBase's port of Mintflow's instalment_invoices_spread_test.sql, sections
--- 0-22, with section 23 for FlowBase's own delete_invoice_cascade).
+-- 0-22, with section 23 for FlowBase's own delete_invoice_cascade and section
+-- 24 for the type lock, SPREAD_TYPE_LOCKED).
 --
 -- Run in ONE transaction that is rolled back, on a database that has the
 -- migrations applied:
@@ -1040,10 +1041,10 @@ begin
   -- spread and a plan, by the call and by a plain edit.
   v_a := pg_temp.spr_bill(v_co, v_pt[25], 'SPR-0025E', '2027-01-12', 0.30);
   v_msg := pg_temp.spr_try(format('select public.set_invoice_spread(%L, 12, %L)', v_a, '2027-01-01'));
-  assert v_msg like '[23514] SPREAD_TOO_SMALL: Faktura SPR-0025E (0.30, RSD 30.00, EUR 0.30) ne može da se podeli na 12 mesečnih delova: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.%',
+  assert v_msg like '[23514] SPREAD_TOO_SMALL: Faktura SPR-0025E (0.30, RSD 30.00, EUR 0.30) ne može da se podeli na mesečne delove (broj delova: 12): deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.%',
     format('20 sign: 0.30/12 spread %s', v_msg);
   v_msg := pg_temp.spr_try(format('select public.set_invoice_plan(%L, 12, %L, 1)', v_a, '2027-01-01'));
-  assert v_msg like '[23514] PLAN_TOO_SMALL: Faktura SPR-0025E (0.30, RSD 30.00, EUR 0.30) ne može da se podeli na 12 rata: rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa. Ništa nije sačuvano.%',
+  assert v_msg like '[23514] PLAN_TOO_SMALL: Faktura SPR-0025E (0.30, RSD 30.00, EUR 0.30) ne može da se podeli na rate (broj rata: 12): rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa. Ništa nije sačuvano.%',
     format('20 sign: 0.30/12 plan %s', v_msg);
   v_a := pg_temp.spr_bill(v_co, v_pt[25], 'SPR-0025F', '2027-01-12', 1.80);
   v_msg := pg_temp.spr_try(format('select public.set_invoice_spread(%L, 120, %L)', v_a, '2027-01-01'));
@@ -1525,6 +1526,59 @@ begin
   perform pg_temp.spr_commit_checks();
   perform pg_temp.spr_as(null);
   raise notice '23 ok';
+
+  -- ── 24. a spread or planned bill keeps its type and document type ──
+  -- Its months and instalments are a supplier bill's: a bill turned into
+  -- revenue or a proforma under them would leave them stranded, and the OFF
+  -- of either call refuses a bill that is not a supplier bill any more. So
+  -- the type and the document type are locked while either is on, for the
+  -- writer flag too; turned off, they can change again.
+  perform pg_temp.spr_as(v_admin);
+  insert into public.partners (name) values ('Probni dobavljač 49') returning id into v_inv;
+  v_pt := v_pt || v_inv;
+  v_a := pg_temp.spr_bill(v_co, v_pt[array_length(v_pt, 1)], 'SPR-0049', '2027-01-15', 1200.00);
+  perform pg_temp.spr_spread(v_a, 12, '2027-01-01');
+  v_msg := pg_temp.spr_try(format('update public.invoices set type = %L where id = %L', 'revenue', v_a));
+  assert v_msg like '[23514] SPREAD_TYPE_LOCKED: Faktura SPR-0049 ima raspoređen trošak ili plaćanje na rate, pa joj se ne menja ni smer ni vrsta dokumenta. Prvo isključite „Rasporedi trošak“ i „Plaćanje na rate“. Ništa nije sačuvano.%',
+    format('24 spread, type: %s', v_msg);
+  v_msg := pg_temp.spr_try(format('update public.invoices set document_type = %L where id = %L', 'proforma', v_a));
+  assert v_msg like '[23514] SPREAD_TYPE_LOCKED:%', format('24 spread, document type: %s', v_msg);
+  -- The writer flag does not open it.
+  v_msg := null;
+  begin
+    perform set_config('flowbase.spread_writer', 'on', true);
+    update public.invoices set type = 'revenue' where id = v_a;
+  exception when others then
+    v_msg := sqlerrm;
+  end;
+  perform set_config('flowbase.spread_writer', '', true);
+  assert v_msg like 'SPREAD_TYPE_LOCKED:%', format('24 spread, type under the flag: %s', v_msg);
+  assert (select type = 'expense' and document_type = 'invoice' from public.invoices where id = v_a)
+     and pg_temp.spr_kids(v_a) = 12, '24 spread: changed';
+  -- Anything else is edited as before, the same type written back included.
+  v_msg := pg_temp.spr_try(format('update public.invoices set note = %L, type = %L, document_type = %L where id = %L',
+                                  'izmenjena napomena', 'expense', 'invoice', v_a));
+  assert v_msg = 'none', format('24 spread, a plain edit: %s', v_msg);
+  -- Off, the type changes again.
+  perform pg_temp.spr_spread(v_a, null, null);
+  v_msg := pg_temp.spr_try(format('update public.invoices set document_type = %L where id = %L', 'proforma', v_a));
+  assert v_msg = 'none', format('24 spread off, document type: %s', v_msg);
+
+  -- A plan locks it too.
+  v_b := pg_temp.spr_bill(v_co, v_pt[array_length(v_pt, 1)], 'SPR-0049P', '2027-01-15', 300.00);
+  perform pg_temp.spr_plan(v_b, 3, '2027-01-15', 15);
+  v_msg := pg_temp.spr_try(format('update public.invoices set type = %L where id = %L', 'revenue', v_b));
+  assert v_msg like '[23514] SPREAD_TYPE_LOCKED: Faktura SPR-0049P %', format('24 plan, type: %s', v_msg);
+  v_msg := pg_temp.spr_try(format('update public.invoices set document_type = %L where id = %L', 'proforma', v_b));
+  assert v_msg like '[23514] SPREAD_TYPE_LOCKED:%', format('24 plan, document type: %s', v_msg);
+  assert (select type = 'expense' and document_type = 'invoice' and plan_count = 3 from public.invoices where id = v_b),
+    '24 plan: changed';
+  perform pg_temp.spr_plan(v_b, null, null, null);
+  v_msg := pg_temp.spr_try(format('update public.invoices set type = %L where id = %L', 'revenue', v_b));
+  assert v_msg = 'none', format('24 plan off, type: %s', v_msg);
+  perform pg_temp.spr_commit_checks();
+  perform pg_temp.spr_as(null);
+  raise notice '24 ok';
 
   raise notice 'ALL TESTS PASSED';
 end $$;

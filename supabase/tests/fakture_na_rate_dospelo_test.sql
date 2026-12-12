@@ -449,7 +449,7 @@ begin
 
   -- ── 10. a parent never carries P&L beside its rows ──
   v_msg := pg_temp.due_try(format('update public.invoices set pl_impact = true where id = %L', v_inv));
-  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0010 ima 12 redova koji nose njen trošak u P&L-u, pa ne može i sama da ga nosi. Ništa nije sačuvano.',
+  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0010 ima redove koji nose njen trošak u P&L-u (broj redova: 12), pa ne može i sama da ga nosi. Ništa nije sačuvano.',
     format('10 spread: %s', v_msg);
   assert (select not pl_impact from public.invoices where id = v_inv), '10 spread: pl_impact changed';
   -- An unchanged false in the SET list is fine.
@@ -466,7 +466,7 @@ begin
   select v_co, v_m0, 'dos-proba-10', 80.00, array[v_kid] || array_agg(c.id)
     from public.invoices c where c.parent_invoice_id = v_kid;
   v_msg := pg_temp.due_try(format('update public.invoices set pl_impact = true where id = %L', v_kid));
-  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0012 ima 2 redova koji nose njen trošak u P&L-u, pa ne može i sama da ga nosi. Ništa nije sačuvano.',
+  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0012 ima redove koji nose njen trošak u P&L-u (broj redova: 2), pa ne može i sama da ga nosi. Ništa nije sačuvano.',
     format('10 payroll: %s', v_msg);
   -- As the owner too (the trigger is not a policy).
   begin
@@ -480,7 +480,7 @@ begin
   -- A deleted child does not count: one live row left, "1 redova".
   update public.invoices set deleted_at = now() where parent_invoice_id = v_kid and amount = 30.00;
   v_msg := pg_temp.due_try(format('update public.invoices set pl_impact = true where id = %L', v_kid));
-  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0012 ima 1 redova%', format('10 one live: %s', v_msg);
+  assert v_msg like '[23514] PARENT_PL: Faktura DOS-0012 ima redove koji nose njen trošak u P&L-u (broj redova: 1)%', format('10 one live: %s', v_msg);
   -- Every child deleted: the parent may carry its cost again.
   update public.invoices set deleted_at = now() where parent_invoice_id = v_kid;
   v_msg := pg_temp.due_try(format('update public.invoices set pl_impact = true where id = %L', v_kid));

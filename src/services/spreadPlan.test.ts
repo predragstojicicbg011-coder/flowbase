@@ -93,6 +93,14 @@ describe('spreadRefusal', () => {
     expect(spreadRefusal(0.3, 12, 'spread')).toMatch(/poslednji mesec okrenuo znak troška/)
     expect(spreadRefusal(1.8, 120, 'spread')).not.toBeNull()
   })
+  test('the count agrees with its word', () => {
+    expect(spreadRefusal(0.01, 2, 'spread')).toBe(
+      '0,01 ne može da se podeli na 2 mesečna dela: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška.')
+    expect(spreadRefusal(0.01, 2, 'plan')).toBe(
+      '0,01 ne može da se podeli na 2 rate: rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa.')
+    expect(spreadRefusal(0.2, 21, 'spread')).toMatch(/^0,20 ne može da se podeli na 21 mesečni deo: /)
+    expect(spreadRefusal(0.2, 21, 'plan')).toMatch(/^0,20 ne može da se podeli na 21 ratu: /)
+  })
   test('under 0,01 a month is refused', () => {
     expect(spreadRefusal(0.05, 12, 'spread')).toBe(
       '0,05 ne može da se podeli na 12 mesečnih delova: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška.')
@@ -122,8 +130,11 @@ describe('spreadRefusal', () => {
     }
   })
   test('a count outside 2..120 or not whole is refused', () => {
-    expect(spreadRefusal(1000, 1, 'spread')).toBe('Trošak se raspoređuje na 2 do 120 meseci; 1 mes. to nije.')
+    expect(spreadRefusal(1000, 1, 'spread')).toBe('Trošak se raspoređuje na 2 do 120 meseci; 1 mesec to nije.')
     expect(spreadRefusal(1000, 121, 'plan')).toBe('Plan ima 2 do 120 rata; 121 rata to nije.')
+    expect(spreadRefusal(1000, 122, 'spread')).toBe('Trošak se raspoređuje na 2 do 120 meseci; 122 meseca to nije.')
+    expect(spreadRefusal(1000, 122, 'plan')).toBe('Plan ima 2 do 120 rata; 122 rate to nije.')
+    expect(spreadRefusal(1000, 1, 'plan')).toBe('Plan ima 2 do 120 rata; 1 rata to nije.')
     expect(spreadRefusal(1000, 2.5, 'plan')).not.toBeNull()
     expect(spreadRefusal(1000, NaN, 'spread')).not.toBeNull()
   })

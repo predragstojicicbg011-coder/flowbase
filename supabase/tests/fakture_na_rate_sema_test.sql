@@ -363,6 +363,15 @@ begin
   set constraints all deferred;
   raise notice '5 ok';
 
+  -- ── 6. both lists of muted payments are indexed (a payment is looked up on each) ──
+  assert (select pg_get_indexdef(i.indexrelid) like '%USING gin (spread_muted_tx_ids)%WHERE (spread_muted_tx_ids IS NOT NULL)%'
+            from pg_index i where i.indexrelid = to_regclass('public.invoices_spread_muted_tx_idx')),
+    '6: invoices_spread_muted_tx_idx is not a partial gin index on spread_muted_tx_ids';
+  assert (select pg_get_indexdef(i.indexrelid) like '%USING gin (spread_later_muted_tx_ids)%WHERE (spread_later_muted_tx_ids IS NOT NULL)%'
+            from pg_index i where i.indexrelid = to_regclass('public.invoices_spread_later_muted_tx_idx')),
+    '6: invoices_spread_later_muted_tx_idx is not a partial gin index on spread_later_muted_tx_ids';
+  raise notice '6 ok';
+
   perform pg_temp.ins_as(null);
   perform set_config('flowbase.spread_writer', '', true);
   raise notice 'ALL TESTS PASSED';

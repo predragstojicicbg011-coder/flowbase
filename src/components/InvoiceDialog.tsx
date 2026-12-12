@@ -757,6 +757,14 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
    *  set_invoice_spread / set_invoice_plan leaves it as it was. */
   const hadSpread = isEdit && !!invoice?.spread_months
   const hadPlan = isEdit && !!invoice?.plan_count
+  // A bill with a spread or a plan keeps its type and document type: the
+  // database refuses the change (SPREAD_TYPE_LOCKED, 20261212100000), as its
+  // months and instalments are a supplier bill's. Turned off and saved, the
+  // bill can change its type again.
+  const typeLocked = hadSpread || hadPlan
+  const typeLockedWhy = typeLocked
+    ? 'Faktura ima raspoređen trošak ili plaćanje na rate, pa joj se ne menja ni smer ni vrsta dokumenta. Prvo isključite „Rasporedi trošak“ i „Plaćanje na rate“.'
+    : undefined
   /** What a save that stops before the spread and the plan did not do. A new
    *  spread or plan was not set; one the bill already had was not changed,
    *  and that covers turning it off. Empty when neither is touched. */
@@ -1987,7 +1995,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
               </div>
             )}
             <select aria-label="Vrsta dokumenta" style={{ ...s.select, width: 'auto', padding: '6px 10px', fontSize: '12px' }}
-              value={docType}
+              value={docType} disabled={typeLocked} title={typeLockedWhy}
               onChange={e => { setDocType(e.target.value as DocumentType); setDocTypeChosen(true); touch('amount') }}>
               {DOCUMENT_TYPES.map(t => <option key={t} value={t}>{DOCUMENT_TYPE_LABEL[t]}</option>)}
             </select>
@@ -2211,8 +2219,8 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                   <div style={s.field}>
                     <label style={s.lbl}>Tip fakture <span style={s.req}>*</span></label>
                     <div style={s.typeRow}>
-                      <div style={{ ...s.typeChip, ...(invType === 'expense' ? s.typeChipExpense : {}) }} onClick={() => { if (!invoice?.lease_id) setInvType('expense') }} title={invoice?.lease_id ? 'Faktura za zakup je uvek izlazna' : undefined}>📤 Ulazna</div>
-                      <div style={{ ...s.typeChip, ...(invType === 'revenue' ? s.typeChipRevenue : {}) }} onClick={() => setInvType('revenue')}>📥 Izlazna</div>
+                      <div style={{ ...s.typeChip, ...(invType === 'expense' ? s.typeChipExpense : {}), ...(typeLocked ? { cursor: 'not-allowed' } : {}) }} aria-disabled={typeLocked || undefined} onClick={() => { if (!invoice?.lease_id && !typeLocked) setInvType('expense') }} title={typeLockedWhy ?? (invoice?.lease_id ? 'Faktura za zakup je uvek izlazna' : undefined)}>📤 Ulazna</div>
+                      <div style={{ ...s.typeChip, ...(invType === 'revenue' ? s.typeChipRevenue : {}), ...(typeLocked ? { cursor: 'not-allowed', opacity: 0.6 } : {}) }} aria-disabled={typeLocked || undefined} onClick={() => { if (!typeLocked) setInvType('revenue') }} title={typeLockedWhy}>📥 Izlazna</div>
                     </div>
                   </div>
                 </div>
@@ -2742,7 +2750,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                   ['Datum fakture', invoiceDate || '—'],
                   ['Datum dospeća', dueDate || '—'],
                   ['Tip', invType === 'revenue' ? 'Izlazna' : 'Ulazna'],
-                  ['Uticaj na P&L', spreadLine ? `✅ Da, u ${spreadN} mesečnih delova` : linkedTxId ? '❌ Nema — upareno sa direktnom transakcijom' : noPl ? `❌ Nema — ${DOCUMENT_TYPE_LABEL[docType].toLowerCase()}` : '✅ Da'],
+                  ['Uticaj na P&L', spreadLine ? `✅ Da, u ${countOf(spreadN, 'mesečnom delu', 'mesečna dela', 'mesečnih delova')}` : linkedTxId ? '❌ Nema — upareno sa direktnom transakcijom' : noPl ? `❌ Nema — ${DOCUMENT_TYPE_LABEL[docType].toLowerCase()}` : '✅ Da'],
                 ]},
                 { title: 'Iznosi', rows: [
                   ['Originalni iznos', amount ? fmtLocal(parseFloat(amount), currency) : '—'],

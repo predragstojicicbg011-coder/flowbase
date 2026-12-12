@@ -1,4 +1,5 @@
 import React from 'react'
+import { countOf } from '../utils/plural'
 
 /**
  * Beside a bill's number in the ledger: `12 mes.` when its cost is spread over
@@ -19,9 +20,9 @@ export default function InstalmentBadges({ spreadMonths, planCount, planPaidCoun
   }
   return (
     <span style={{ display: 'inline-flex', gap: '4px', marginLeft: '6px', verticalAlign: 'middle' }}>
-      {spreadMonths != null && <span style={pill} title={`Trošak je raspoređen na ${spreadMonths} meseci`}>{`${spreadMonths} mes.`}</span>}
+      {spreadMonths != null && <span style={pill} title={`Trošak je raspoređen na ${countOf(spreadMonths, 'mesec', 'meseca', 'meseci')}`}>{`${spreadMonths} mes.`}</span>}
       {planCount != null && (
-        <span style={pill} title={`Plaćeno ${planPaidCount ?? 0} od ${planCount} rata`}>
+        <span style={pill} title={`Plaćeno ${planPaidCount ?? 0} od ${countOf(planCount, 'rate', 'rate', 'rata')}`}>
           {`${planPaidCount ?? 0}/${planCount} plaćeno`}
         </span>
       )}

@@ -19,6 +19,16 @@ describe('the instalment badges', () => {
     expect(screen.getByTitle('Plaćeno 3 od 12 rata')).toBeTruthy()
   })
 
+  it('says the count with the word that agrees with it', () => {
+    const { unmount } = render(<InstalmentBadges spreadMonths={2} planCount={2} planPaidCount={1} />)
+    expect(screen.getByTitle('Trošak je raspoređen na 2 meseca')).toBeTruthy()
+    expect(screen.getByTitle('Plaćeno 1 od 2 rate')).toBeTruthy()
+    unmount()
+    render(<InstalmentBadges spreadMonths={21} planCount={21} planPaidCount={0} />)
+    expect(screen.getByTitle('Trošak je raspoređen na 21 mesec')).toBeTruthy()
+    expect(screen.getByTitle('Plaćeno 0 od 21 rate')).toBeTruthy()
+  })
+
   it('renders nothing without a spread or a plan', () => {
     const { container } = render(<InstalmentBadges spreadMonths={null} planCount={null} planPaidCount={null} />)
     expect(container).toBeEmptyDOMElement()

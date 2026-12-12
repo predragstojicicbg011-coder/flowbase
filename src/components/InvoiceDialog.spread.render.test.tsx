@@ -297,6 +297,15 @@ describe('the „Raspored i rate“ section', () => {
     expect(screen.getByText('✅ Da, u 12 mesečnih delova')).toBeTruthy()
   })
 
+  it('says the count of months with the word that agrees with it', async () => {
+    render(<InvoiceDialog invoice={draft({ amount: 1200, amount_rsd: 1200, amount_eur: 10.24 })} onClose={() => {}} />)
+    await toStep3()
+    fireEvent.click(screen.getByLabelText('Rasporedi trošak'))
+    fireEvent.change(screen.getByLabelText('Broj meseci'), { target: { value: '2' } })
+    await toStep4()
+    expect(screen.getByText('✅ Da, u 2 mesečna dela')).toBeTruthy()
+  })
+
   it('keeps the dated ready line without a spread', async () => {
     render(<InvoiceDialog invoice={draft()} onClose={() => {}} />)
     await toStep3()
@@ -780,5 +789,45 @@ describe('the accrual tile', () => {
     // Once the draft moves off it, a new invoice no longer offers it.
     fireEvent.click(screen.getByText('🔁 Ponavljajući'))
     expect(screen.queryByText('📅 Razgraničenje')).toBeNull()
+  })
+})
+
+// A bill with a spread or a plan keeps its type and document type
+// (SPREAD_TYPE_LOCKED, 20261212100000): its months and instalments are a
+// supplier bill's, and the OFF of either call refuses a bill that is not one
+// any more. The dialog does not offer the change; the database refuses it.
+describe('the type of a spread or planned bill', () => {
+  const LOCKED = 'Faktura ima raspoređen trošak ili plaćanje na rate, pa joj se ne menja ni smer ni vrsta dokumenta. '
+    + 'Prvo isključite „Rasporedi trošak“ i „Plaćanje na rate“.'
+
+  const typeChip = (label: string) => screen.getByText(label)
+
+  it.each([
+    ['spread', () => spreadBill()],
+    ['planned', () => draft({ id: 'inv-8', plan_count: 6, plan_first_due: '2027-02-15', plan_day: 15 })],
+  ])('is locked on a %s bill, with the reason on hover', async (_kind, bill) => {
+    render(<InvoiceDialog invoice={bill()} onClose={() => {}} />)
+    await screen.findByDisplayValue('Primer Dobavljac doo')
+    const select = screen.getByLabelText('Vrsta dokumenta') as HTMLSelectElement
+    expect(select.disabled).toBe(true)
+    expect(select.title).toBe(LOCKED)
+    const revenue = typeChip('📥 Izlazna')
+    expect(revenue.getAttribute('aria-disabled')).toBe('true')
+    expect(revenue.title).toBe(LOCKED)
+    expect(typeChip('📤 Ulazna').title).toBe(LOCKED)
+    fireEvent.click(revenue)
+    // Still a supplier's bill: the section that only a supplier's bill has is there.
+    next(); next()
+    await screen.findAllByText(/Korak 3 od 4/)
+    expect(screen.getByLabelText('Rasporedi trošak')).toBeTruthy()
+  })
+
+  it('is open on a saved bill with neither', async () => {
+    render(<InvoiceDialog invoice={draft({ id: 'inv-9' })} onClose={() => {}} />)
+    await screen.findByDisplayValue('Primer Dobavljac doo')
+    const select = screen.getByLabelText('Vrsta dokumenta') as HTMLSelectElement
+    expect(select.disabled).toBe(false)
+    expect(select.title).toBe('')
+    expect(typeChip('📥 Izlazna').getAttribute('aria-disabled')).toBeNull()
   })
 })

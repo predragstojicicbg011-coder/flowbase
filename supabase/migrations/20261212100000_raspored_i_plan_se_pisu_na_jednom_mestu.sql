@@ -8,12 +8,13 @@
 -- "Behaviour" 9 and 10; rulings: Mintflow
 -- docs/superpowers/notes/2026-12-11-instalment-invoices-rulings.md.
 --
--- WHAT THIS FILE CHANGES. Three columns, functions and triggers: no table, no
--- view, no policy.
+-- WHAT THIS FILE CHANGES. Three columns, one index, functions and triggers:
+-- no table, no view, no policy.
 --
 --   `public.invoices.spread_lifted_bills uuid[]`        new column
 --   `public.invoices.spread_prior_pl boolean`           new column
 --   `public.invoices.spread_later_muted_tx_ids uuid[]`  new column
+--   index `invoices_spread_later_muted_tx_idx`        new, gin, beside A's invoices_spread_muted_tx_idx
 --   `public.spread_split(numeric, int)`              new, internal, immutable
 --   `public.spread_matrix(numeric[], numeric[], numeric)`  new, internal, immutable
 --   `public.spread_bill_can_carry(uuid)`             new, internal
@@ -232,8 +233,11 @@
 -- PLAN_NO_BOOK, PLAN_NOT_POSITIVE, PLAN_TOO_SMALL (under 0.01 an
 -- instalment, or a last instalment that turns the amount round, in any of the
 -- three), PLAN_AMOUNT (a planned bill's amount edited to what
--- PLAN_NOT_POSITIVE or PLAN_TOO_SMALL refuses); SPREAD_WRITER; SPREAD_CHILD
--- from `soft_delete_row` and `delete_invoice_cascade`.
+-- PLAN_NOT_POSITIVE or PLAN_TOO_SMALL refuses); SPREAD_WRITER;
+-- SPREAD_TYPE_LOCKED (the type or document type of a bill with a spread or a
+-- plan); SPREAD_CHILD from `soft_delete_row` and `delete_invoice_cascade`.
+-- A count is never followed by a word that would have to agree with it
+-- ("broj rata: %s"), as the database does not decline Serbian.
 --
 -- ── DELETE ───────────────────────────────────────────────────────────────
 --
@@ -304,6 +308,9 @@ begin
               and a.attname in ('spread_lifted_bills', 'spread_prior_pl', 'spread_later_muted_tx_ids') and not a.attisdropped) then
     raise exception 'public.invoices.spread_lifted_bills, spread_prior_pl or spread_later_muted_tx_ids already exists; this file is their only author -- READ IT FIRST -- rolling back';
   end if;
+  if to_regclass('public.invoices_spread_later_muted_tx_idx') is not null then
+    raise exception 'invoices_spread_later_muted_tx_idx already exists; this file is its only author -- READ IT FIRST -- rolling back';
+  end if;
 
   -- The delete this file replaces is the one 20261008120000 wrote.
   select count(*) into n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
@@ -370,6 +377,12 @@ comment on column public.invoices.spread_later_muted_tx_ids is
   'A spread parent: the payments muted after the first ON (a link, or a later set_invoice_spread). At OFF they '
   'stay off when the bill comes back on, and come back with the first ones when it comes back off; a delete '
   'gives them back. Written by spread_mute_direct only. 20261212100000.';
+
+-- A payment is looked up on both lists (`@> array[id]`) each time it is
+-- written, linked or restored; the later list is indexed as the first one is
+-- (invoices_spread_muted_tx_idx, 20261212090000).
+create index invoices_spread_later_muted_tx_idx on public.invoices
+  using gin (spread_later_muted_tx_ids) where spread_later_muted_tx_ids is not null;
 
 -- ── 1. The shares ──────────────────────────────────────────────────────────
 
@@ -544,7 +557,7 @@ begin
      or (public.spread_split(p.amount_rsd, p.spread_months))[p.spread_months] * p.amount_rsd < 0
      or (public.spread_split(p.amount_eur, p.spread_months))[p.spread_months] * p.amount_eur < 0 then
     raise exception using errcode = 'check_violation',
-      message = format('SPREAD_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na %s mesečnih delova: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.',
+      message = format('SPREAD_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na mesečne delove (broj delova: %s): deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.',
                        coalesce(p.invoice_number, 'bez broja'), p.amount, p.amount_rsd, p.amount_eur, p.spread_months);
   end if;
 
@@ -665,7 +678,7 @@ begin
      or (public.spread_split(p.amount_rsd, p.plan_count))[p.plan_count] * p.amount_rsd < 0
      or (public.spread_split(p.amount_eur, p.plan_count))[p.plan_count] * p.amount_eur < 0 then
     raise exception using errcode = 'check_violation',
-      message = format('PLAN_AMOUNT: Faktura %s se plaća u %s rata, pa njen iznos ostaje veći od 0, najmanje 0,01 po rati, a poslednja rata ne okreće znak ni u jednoj valuti; %s (RSD %s, EUR %s) to nije. Prvo uklonite plan. Ništa nije sačuvano.',
+      message = format('PLAN_AMOUNT: Faktura %s se plaća na rate (broj rata: %s), pa njen iznos ostaje veći od 0, najmanje 0,01 po rati, a poslednja rata ne okreće znak ni u jednoj valuti; %s (RSD %s, EUR %s) to nije. Prvo uklonite plan. Ništa nije sačuvano.',
                        coalesce(p.invoice_number, 'bez broja'), p.plan_count, p.amount,
                        coalesce(p.amount_rsd::text, 'nema'), coalesce(p.amount_eur::text, 'nema'));
   end if;
@@ -978,7 +991,7 @@ begin
      or (public.spread_split(r.amount_rsd, p_months))[p_months] * r.amount_rsd < 0
      or (public.spread_split(r.amount_eur, p_months))[p_months] * r.amount_eur < 0 then
     raise exception using errcode = 'check_violation',
-      message = format('SPREAD_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na %s mesečnih delova: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.',
+      message = format('SPREAD_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na mesečne delove (broj delova: %s): deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška. Ništa nije sačuvano.',
                        coalesce(r.invoice_number, 'bez broja'), r.amount, r.amount_rsd, r.amount_eur, p_months);
   end if;
 
@@ -1066,7 +1079,7 @@ begin
   -- ── On ──
   if p_count < 2 or p_count > 120 or p_day is null or p_day < 1 or p_day > 31 or p_first_due is null then
     raise exception using errcode = 'check_violation',
-      message = format('PLAN_RANGE: Plan ima 2 do 120 rata, od datuma dospeća prve, na dan 1 do 31; %s rata od %s na dan %s to nije. Ništa nije sačuvano.',
+      message = format('PLAN_RANGE: Plan ima 2 do 120 rata, od datuma dospeća prve, na dan 1 do 31; broj rata %s, prva %s, dan %s to nije. Ništa nije sačuvano.',
                        p_count, coalesce(to_char(p_first_due, 'DD.MM.YYYY'), 'bez datuma'), coalesce(p_day::text, 'bez dana'));
   end if;
   if r.amount_rsd is null or r.amount_eur is null then
@@ -1084,7 +1097,7 @@ begin
      or (public.spread_split(r.amount_rsd, p_count))[p_count] * r.amount_rsd < 0
      or (public.spread_split(r.amount_eur, p_count))[p_count] * r.amount_eur < 0 then
     raise exception using errcode = 'check_violation',
-      message = format('PLAN_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na %s rata: rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa. Ništa nije sačuvano.',
+      message = format('PLAN_TOO_SMALL: Faktura %s (%s, RSD %s, EUR %s) ne može da se podeli na rate (broj rata: %s): rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa. Ništa nije sačuvano.',
                        coalesce(r.invoice_number, 'bez broja'), r.amount, r.amount_rsd, r.amount_eur, p_count);
   end if;
 
@@ -1207,6 +1220,13 @@ create trigger transactions_muted_by_spread
 -- functions that keep the lists, raise the transaction-local flag
 -- `flowbase.spread_writer` around their own writes and put it back after. A
 -- save that sends the settings unchanged passes.
+--
+-- A bill with a spread or a plan also keeps its type and document type
+-- (SPREAD_TYPE_LOCKED): its months and instalments are a supplier bill's,
+-- and both calls refuse to turn off what a bill that is no longer a supplier
+-- bill carries (SPREAD_NOT_A_BILL), so a changed type would strand them. The
+-- flag does not open this -- no function of this file changes a type -- and
+-- turned off, the type changes again.
 create function public.invoices_spread_writer_only()
 returns trigger
 language plpgsql
@@ -1214,6 +1234,12 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
+  if tg_op = 'UPDATE' and (old.spread_months is not null or old.plan_count is not null)
+     and (new.type, new.document_type) is distinct from (old.type, old.document_type) then
+    raise exception using errcode = 'check_violation',
+      message = format('SPREAD_TYPE_LOCKED: Faktura %s ima raspoređen trošak ili plaćanje na rate, pa joj se ne menja ni smer ni vrsta dokumenta. Prvo isključite „Rasporedi trošak“ i „Plaćanje na rate“. Ništa nije sačuvano.',
+                       coalesce(old.invoice_number, old.id::text));
+  end if;
   if coalesce(current_setting('flowbase.spread_writer', true), '') = 'on' then
     return new;
   end if;
@@ -1701,8 +1727,16 @@ begin
      or s not like '%new.spread_muted_tx_ids%' or s not like '%new.plan_day%' then
     raise exception 'invoices_spread_writer_only does not guard every setting -- rolling back';
   end if;
+  if s not like '%SPREAD_TYPE_LOCKED:%' or position('SPREAD_TYPE_LOCKED' in s) > position('flowbase.spread_writer' in s) then
+    raise exception 'invoices_spread_writer_only does not lock the type ahead of the writer flag -- rolling back';
+  end if;
+  select pg_get_indexdef(i.indexrelid) into s
+    from pg_index i where i.indexrelid = to_regclass('public.invoices_spread_later_muted_tx_idx');
+  if s is null or s not like '%USING gin (spread_later_muted_tx_ids)%WHERE (spread_later_muted_tx_ids IS NOT NULL)%' then
+    raise exception 'invoices_spread_later_muted_tx_idx came out as [%] -- rolling back', s;
+  end if;
 
-  raise notice 'section 9: seventeen functions definer with pg_temp last, the internal ones closed to every API role, seven triggers, both deletes knowing a spread, the shares as written, and the three columns under the writer guard';
+  raise notice 'section 9: seventeen functions definer with pg_temp last, the internal ones closed to every API role, seven triggers, both deletes knowing a spread, the shares as written, and the three columns under the writer guard, the type locked ahead of the flag, the later list indexed';
 end $$;
 
 commit;

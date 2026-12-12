@@ -76,8 +76,8 @@
 -- `invoices_parent_pl_stays_off`, before insert or update of `pl_impact`,
 -- refuses `pl_impact = true` on such a row:
 --
---   PARENT_PL: Faktura <broj> ima <n> redova koji nose njen trošak u P&L-u,
---   pa ne može i sama da ga nosi. Ništa nije sačuvano.
+--   PARENT_PL: Faktura <broj> ima redove koji nose njen trošak u P&L-u
+--   (broj redova: <n>), pa ne može i sama da ga nosi. Ništa nije sačuvano.
 --
 -- Payroll needs no marker here: FlowBase's payroll parent is a parent of live
 -- rows, which is what the rule asks. Migration 20261212100000 never sets
@@ -396,7 +396,7 @@ begin
      and c.deleted_at is null;
   if v_n > 0 then
     raise exception using errcode = 'check_violation',
-      message = format('PARENT_PL: Faktura %s ima %s redova koji nose njen trošak u P&L-u, pa ne može i sama da ga nosi. Ništa nije sačuvano.',
+      message = format('PARENT_PL: Faktura %s ima redove koji nose njen trošak u P&L-u (broj redova: %s), pa ne može i sama da ga nosi. Ništa nije sačuvano.',
                        coalesce(new.invoice_number, 'bez broja'), v_n);
   end if;
   return new;

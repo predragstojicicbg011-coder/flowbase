@@ -6,6 +6,7 @@
 // string arithmetic, in whole cents.
 import { fmtMoney, fmtNum } from '../utils/formatters'
 import { monthShortLabel } from '../utils/months'
+import { countOf } from '../utils/plural'
 
 /** One instalment of a plan as `v_invoice_status.plan_instalments` gives it (20261212110000). */
 export type PlanInstalment = {
@@ -118,8 +119,8 @@ export function spreadRefusal(
 ): string | null {
   if (!Number.isInteger(n) || n < 2 || n > 120) {
     return kind === 'spread'
-      ? `Trošak se raspoređuje na 2 do 120 meseci; ${Number.isFinite(n) ? n : '?'} mes. to nije.`
-      : `Plan ima 2 do 120 rata; ${Number.isFinite(n) ? n : '?'} rata to nije.`
+      ? `Trošak se raspoređuje na 2 do 120 meseci; ${Number.isFinite(n) ? countOf(n, 'mesec', 'meseca', 'meseci') : '?'} to nije.`
+      : `Plan ima 2 do 120 rata; ${Number.isFinite(n) ? countOf(n, 'rata', 'rate', 'rata') : '?'} to nije.`
   }
   if (books && (books.rsd == null || books.eur == null)) {
     return kind === 'spread'
@@ -135,8 +136,8 @@ export function spreadRefusal(
   }
   const tooSmall = (what: string): string =>
     kind === 'spread'
-      ? `${what} ne može da se podeli na ${n} mesečnih delova: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška.`
-      : `${what} ne može da se podeli na ${n} rata: rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa.`
+      ? `${what} ne može da se podeli na ${countOf(n, 'mesečni deo', 'mesečna dela', 'mesečnih delova')}: deo bi bio manji od 0,01 ili bi poslednji mesec okrenuo znak troška.`
+      : `${what} ne može da se podeli na ${countOf(n, 'ratu', 'rate', 'rata')}: rata bi bila manja od 0,01 ili bi poslednja okrenula znak iznosa.`
   if (!cuts(amount, n)) return tooSmall(fmtNum(amount))
   if (books) {
     if (!cuts(books.rsd as number, n)) return tooSmall(`RSD ${fmtNum(books.rsd as number)}`)
