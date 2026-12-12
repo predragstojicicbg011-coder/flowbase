@@ -100,6 +100,76 @@ describe('draftFromInvoice', () => {
   });
 });
 
+describe('draftFromInvoice, a spread and a plan', () => {
+  const spread = {
+    ...original,
+    spread_months: 12,
+    spread_start: '2026-11-01',
+    spread_muted_tx_ids: ['t-1', 't-2'],
+    spread_later_muted_tx_ids: ['t-3'],
+    spread_lifted_bills: ['b-1'],
+    spread_prior_pl: true,
+  };
+
+  it('moves the spread to the new month', () => {
+    const d = draftFromInvoice(spread, '2026-12-11');
+    expect(d.spread_start).toBe('2026-12-01');
+    expect(d.spread_months).toBe(12);
+  });
+
+  it('keeps a spread that starts later than the invoice month the same distance later', () => {
+    const d = draftFromInvoice({ ...spread, spread_start: '2027-01-01' }, '2026-12-11');
+    expect(d.spread_start).toBe('2027-02-01');
+  });
+
+  it('keeps a spread that starts before the invoice month the same distance before', () => {
+    const d = draftFromInvoice({ ...spread, spread_start: '2026-09-01' }, '2027-01-05');
+    expect(d.spread_start).toBe('2026-11-01');
+  });
+
+  it('moves the plan', () => {
+    const d = draftFromInvoice(
+      { ...original, plan_first_due: '2026-12-31', plan_day: 31, plan_count: 6 },
+      '2027-01-05',
+    );
+    expect(d.plan_first_due).toBe('2027-02-28');
+    expect(d.plan_day).toBe(31);
+    expect(d.plan_count).toBe(6);
+  });
+
+  it('puts the first instalment on the plan day when the month is long enough', () => {
+    const d = draftFromInvoice(
+      { ...original, plan_first_due: '2026-11-15', plan_day: 15, plan_count: 4 },
+      '2026-12-11',
+    );
+    expect(d.plan_first_due).toBe('2026-12-15');
+  });
+
+  it('clears the muted and lifted lists, and the bill\'s own P&L before the spread', () => {
+    const d = draftFromInvoice(spread, '2026-12-11');
+    expect(d.spread_muted_tx_ids).toBeNull();
+    expect(d.spread_later_muted_tx_ids).toBeNull();
+    expect(d.spread_lifted_bills).toBeNull();
+    expect(d.spread_prior_pl).toBeNull();
+  });
+
+  it('gives a bill with no spread and no plan none', () => {
+    const d = draftFromInvoice(original, '2026-12-11');
+    for (const k of [
+      'spread_months', 'spread_start', 'spread_muted_tx_ids', 'spread_later_muted_tx_ids',
+      'spread_lifted_bills', 'spread_prior_pl', 'plan_count', 'plan_first_due', 'plan_day',
+    ]) {
+      expect(d[k] == null).toBe(true);
+    }
+  });
+
+  it('does not change the original', () => {
+    const copy = JSON.parse(JSON.stringify(spread));
+    draftFromInvoice(spread, '2026-12-11');
+    expect(spread).toEqual(copy);
+  });
+});
+
 describe('canDuplicate', () => {
   it('offers plain invoices only', () => {
     expect(canDuplicate({ document_type: 'invoice' })).toBe(true);

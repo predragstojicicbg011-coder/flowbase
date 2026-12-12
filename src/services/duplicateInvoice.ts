@@ -5,7 +5,8 @@
 // note and tags -- is carried over. What belonged to the original document
 // alone is not: its number, its rates and book columns (today's are fetched
 // when the dialog opens), the links it was part of, the advance it deducted,
-// the month of rent it billed, its status and its deletion.
+// the month of rent it billed, its status and its deletion. A spread cost and
+// a payment plan are carried over, moved by as many months as the copy is.
 
 import { hasPostingTag } from './payroll/partnerMatch'
 
@@ -18,6 +19,22 @@ function toUtcDays(ymd: string): number {
 
 function fromUtcDays(days: number): string {
   return new Date(days * DAY_MS).toISOString().slice(0, 10)
+}
+
+/** Whole months from the month of `from` to the month of `to` (negative when earlier). */
+function monthsBetween(from: string, to: string): number {
+  const [fy, fm] = from.slice(0, 10).split('-').map(Number)
+  const [ty, tm] = to.slice(0, 10).split('-').map(Number)
+  return (ty - fy) * 12 + (tm - fm)
+}
+
+/** The `day` of the month `shift` months after the month of `base`, clamped to that month's last day. */
+function inMonth(base: string, shift: number, day: number): string {
+  const [y, m] = base.slice(0, 10).split('-').map(Number)
+  const first = new Date(Date.UTC(y, m - 1 + shift, 1))
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, last)))
+    .toISOString().slice(0, 10)
 }
 
 /**
@@ -66,5 +83,27 @@ export function draftFromInvoice(row: Record<string, any>, today: string): Recor
   draft.deleted_at = null
   draft.status = null
   draft.prior_period = false
+
+  // The spread and the plan keep their distance from the invoice month, so a
+  // copy made in December does not spread from November or fall due in the
+  // past. The dialog writes them through set_invoice_spread / set_invoice_plan
+  // after the insert, never in the insert itself; a bill with neither gets
+  // neither. The lists of muted payments and lifted bills, and the bill's own
+  // P&L before its first spread, belonged to the original alone.
+  const from = row.invoice_date || today
+  draft.spread_months = row.spread_months ?? null
+  draft.spread_start = row.spread_start
+    ? inMonth(today, monthsBetween(from, row.spread_start), 1)
+    : null
+  draft.plan_count = row.plan_count ?? null
+  draft.plan_day = row.plan_day ?? null
+  draft.plan_first_due = row.plan_first_due
+    ? inMonth(today, monthsBetween(from, row.plan_first_due),
+        row.plan_day || Number(String(row.plan_first_due).slice(8, 10)))
+    : null
+  draft.spread_muted_tx_ids = null
+  draft.spread_later_muted_tx_ids = null
+  draft.spread_lifted_bills = null
+  draft.spread_prior_pl = null
   return draft
 }
