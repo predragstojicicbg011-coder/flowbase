@@ -23,7 +23,7 @@ export interface PayableBill {
   id: string
   type: string | null
   currency: string | null
-  /** Still owed, in the bill's own currency: the most a line may pay. */
+  /** Still owed, in the bill's own currency (an indexed bill's value today): the most a line may pay, unless `cap` says more. */
   outstanding: number
   /**
    * What a new line starts at, when that is less than `outstanding`: an
@@ -31,6 +31,13 @@ export interface PayableBill {
    * what remains. Absent, a line starts at `outstanding`.
    */
   prefill?: number
+  /**
+   * The most a line may pay, where that is more than `outstanding`. An
+   * indexed bill's `outstanding` is its value today and its cap that plus 1%,
+   * so a rate move between the order and the payment does not block it
+   * (indexedToday.ts). Absent, the cap is `outstanding`.
+   */
+  cap?: number
   invoice_number: string | null
   partner_name: string | null
   partner_address: string | null
@@ -87,7 +94,7 @@ export function lineProblem(line: PaymentLine, bill: PayableBill): string | null
   const a = lineAmount(line)
   if (a === null) return 'Iznos nije broj.'
   if (a <= 0) return 'Iznos mora biti veći od nule.'
-  if (a > round2(bill.outstanding) + 0.001) return 'Iznos je veći od onoga što je ostalo da se plati.'
+  if (a > round2(bill.cap ?? bill.outstanding) + 0.001) return 'Iznos je veći od onoga što je ostalo da se plati.'
   if (!line.bankAccountId) return 'Izaberite banku sa koje se plaća.'
   if (!/^\d{3}$/.test(line.paymentCode)) return 'Izaberite šifru plaćanja.'
   if (!bill.beneficiary_account) return 'Nema računa primaoca.'

@@ -34,6 +34,24 @@ describe('reading a typed amount', () => {
   })
 })
 
+describe('an indexed bill', () => {
+  // Owed 118.250 today (its index amount at today's rate); a line may pay up
+  // to 1% more, so a rate move between the order and the payment does not
+  // block it.
+  const b = bill({ id: 'a', outstanding: 118250, cap: 119432.5 })
+
+  it('starts at the value today and stays within the value today plus 1%', () => {
+    expect(newLine(b, 'b1').amountText).toBe('118250,00')
+    expect(lineProblem({ ...newLine(b, 'b1'), amountText: '119432,50' }, b)).toBeNull()
+    expect(lineProblem({ ...newLine(b, 'b1'), amountText: '119432,51' }, b)).toBe('Iznos je veći od onoga što je ostalo da se plati.')
+  })
+
+  it('says what stays against the value today, never below nothing', () => {
+    expect(remainingAfter({ ...newLine(b, 'b1'), amountText: '18250' }, b)).toBe(100000)
+    expect(remainingAfter({ ...newLine(b, 'b1'), amountText: '119000' }, b)).toBe(-750)
+  })
+})
+
 describe('a partial payment', () => {
   it('pays part and says what stays owed', () => {
     const b = bill({ id: 'a' })

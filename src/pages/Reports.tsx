@@ -24,6 +24,10 @@ import {
   type PaymentLine, type PayableBill, type BankBatch,
 } from '../services/payments/paymentLines'
 import { UnpaidPanelExtensionContext } from '../services/payments/unpaidPanelExtension'
+import {
+  loadTodayRates, currenciesToPrice, indexedToday, bookedShare, indexedTag, TODAY_MARK, RATE_UNAVAILABLE,
+  type IndexedToday,
+} from '../services/indexedToday'
 import { isReceivable } from '../services/revenue'
 
 // ── Payment orders: one Halcom file per bank (services/payments) ──────────
@@ -132,7 +136,7 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
       // view — it decides which invoices, not what is printed on them.
       const openRows = await fetchAllPages<any>((from, to) =>
         supabase.from('v_invoice_status')
-          .select('id, calculated_status, amount, paid_amount, remaining_rsd, remaining_eur, document_type, adjustments, advance_used, unlinked, due_now, due_now_rsd, due_now_eur, next_due_date, has_plan')
+          .select('id, calculated_status, amount, paid_amount, remaining_rsd, remaining_eur, document_type, adjustments, advance_used, unlinked, due_now, due_now_rsd, due_now_eur, next_due_date, has_plan, remaining_index')
           .eq('company_id', compData.id)
           .in('document_type', PAYABLE_TYPES)
           .in('calculated_status', ['unpaid', 'partial'])
@@ -208,13 +212,21 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
               amount: (Number(i.amount) || 0) + (Number(open?.adjustments) || 0) - (Number(open?.advance_used) || 0),
               paid_amount: partial ? (open?.paid_amount ?? 0) : 0,
             }),
+            // What is left of an indexed bill's index amount (20261212120000).
+            remaining_index: open?.remaining_index ?? null,
           }
         })
         // `fetchByIds` returns chunk by chunk, so the ordering within a chunk
         // survives and the ordering across them does not.
         .sort((a: any, b: any) => (a.next_due_date || a.due_date || '').localeCompare(b.next_due_date || b.due_date || ''))
+      // An indexed bill is owed its index amount at today's rate: each
+      // currency asked once, never guessed (services/indexedToday.ts).
+      // `indexed` is null on a plain bill, and its `value` null where a rate
+      // is missing, so the booked remainder stands.
+      const todayRates = await loadTodayRates(currenciesToPrice(invDataWithRemaining), new Date().toISOString().split('T')[0])
+      const priced = invDataWithRemaining.map((i: any) => ({ ...i, indexed: indexedToday(i, i.outstanding_own, todayRates) }))
       if (invData.length > 0) {
-        setInvoices(invDataWithRemaining)
+        setInvoices(priced)
         // Not waited for: the list is usable before it is known which bills have a PDF.
         invoicesWithDocuments(supabase, invData.map(i => i.id)).then(setWithDocs).catch(() => {})
         const partnerIds = [...new Set(invData.map(i => i.partner_id).filter(Boolean))]
@@ -306,17 +318,31 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   // ── The bill as a payment line sees it ──────────────────────────────────
   const billOf = (inv: any): PayableBill => {
     const reserved = ext?.reserved?.(inv.id) ?? 0
+    // An indexed bill with today's rate is owed its value today, and a line
+    // may pay up to 1% more, so a rate move between the order and the payment
+    // does not block it. Without the rate, the booked remainder, as before.
+    const ix: IndexedToday | null = inv.indexed ?? null
+    const now = ix && ix.value !== null ? ix : null
+    const owedOwn = now ? now.value! : (inv.outstanding_own || 0)
+    // A plan still decides what is due now (`due_now`, booked). On an indexed
+    // bill it is read at today's value, in proportion: the instalments due
+    // are that share of the remainder, and the remainder is owed at today's
+    // rate.
+    const dueNow = now && now.booked > 0
+      ? round2((inv.due_now || 0) * now.value! / now.booked)
+      : (inv.due_now || 0)
     return {
       id: inv.id,
       type: inv.type ?? null,
       currency: inv.currency ?? null,
       // Less what is already set aside for this bill elsewhere, so a line can
       // never order more than is left once those are paid.
-      outstanding: round2(Math.max(0, (inv.outstanding_own || 0) - reserved)),
+      outstanding: round2(Math.max(0, owedOwn - reserved)),
+      ...(now ? { cap: round2(Math.max(0, now.value! * 1.01 - reserved)) } : {}),
       // A plan starts at what is due now less what is set aside for it
       // elsewhere (that pays the same instalments), never more than may be paid.
       ...(inv.has_plan
-        ? { prefill: round2(Math.max(0, Math.min((inv.due_now || 0) - reserved, (inv.outstanding_own || 0) - reserved))) }
+        ? { prefill: round2(Math.max(0, Math.min(dueNow - reserved, owedOwn - reserved))) }
         : {}),
       invoice_number: inv.invoice_number ?? null,
       partner_name: inv.partners?.name ?? null,
@@ -336,13 +362,15 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   const selectedTotalBook = selectedLines.reduce((s, l) => {
     const inv = invoices.find(i => i.id === l.invoiceId)
     const out = inv?.outstanding_own || 0
+    // An indexed bill's line is in today's terms: the booked share it covers.
+    const share = bookedShare(inv?.indexed, lineAmount(l) ?? 0)
     // A plan's line may pay ahead of what is due now, so its figure is the
     // line's own amount at the invoice's rate.
     if (inv?.has_plan) {
-      const paid = Math.min(lineAmount(l) ?? 0, out)
+      const paid = Math.min(share, out)
       return s + ((currency === 'RSD' ? toRsd(paid, inv) : toEur(paid, inv)) ?? 0)
     }
-    return s + (inv && out > 0 ? (owed(inv) ?? 0) * Math.min(1, (lineAmount(l) ?? 0) / out) : 0)
+    return s + (inv && out > 0 ? (owed(inv) ?? 0) * Math.min(1, share / out) : 0)
   }, 0)
 
   const toggleSelect = (inv: any) => setLines(prev => {
@@ -605,6 +633,13 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
           </details>
         )}
 
+        {/* An indexed bill without today's rate shows, and is paid at, its booked remainder. */}
+        {filtered.some(i => i.indexed && i.indexed.value === null) && (
+          <div role="status" style={{ margin: '0 0 10px', padding: '8px 12px', borderRadius: '8px', background: 'var(--amber-a10)', border: '0.5px solid var(--amber-a35)', color: 'var(--amber)', fontSize: '12px' }}>
+            {RATE_UNAVAILABLE}
+          </div>
+        )}
+
         {/* ── Table ── */}
         <div style={ps.tableWrap}>
           {loading ? (
@@ -730,6 +765,16 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
                           ) : inv.calculated_status === 'partial' && (
                             <div style={{ fontSize: '10px', color: 'var(--amber)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>
                               Preostalo: {fmtMoney(inv.outstanding_own || 0, inv.currency)}
+                            </div>
+                          )}
+                          {inv.indexed && (
+                            <div style={{ fontSize: '10px', color: 'var(--blue)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>
+                              <span style={{ fontWeight: '700', padding: '0 5px', borderRadius: '20px', background: 'var(--blue-a15)', border: '0.5px solid var(--blue-a30)' }}>
+                                {indexedTag(inv.indexed.indexCurrency)}
+                              </span>
+                              {inv.indexed.value !== null && (
+                                <span style={{ marginLeft: '5px' }}>{`${TODAY_MARK} ${fmtMoney(inv.indexed.value, inv.currency || 'RSD')}`}</span>
+                              )}
                             </div>
                           )}
                         </div>
