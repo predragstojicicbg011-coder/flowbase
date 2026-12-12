@@ -3,6 +3,7 @@ import { deleteConsequences, deleteInvoiceCascade, previewDelete, type DeletePre
 const empty: DeletePreview = {
   invoice_number: 'IF-1/2026', payments_unlinked: 0, advance_links_removed: 0,
   finals_reopened: [], notes_deleted: [], debit_notes_deleted: [], uploads_removed: 0, sef_row: null,
+  spread_months_deleted: 0,
 }
 
 describe('deleteConsequences', () => {
@@ -32,6 +33,15 @@ describe('deleteConsequences', () => {
       .toEqual(['SEF red ostaje odbijen (faktura je stornirana na SEF-u).'])
   })
 
+  it('says the months of a spread cost go too', () => {
+    expect(deleteConsequences({ ...empty, spread_months_deleted: 12, notes_deleted: ['KO-1'] })).toEqual([
+      'Briše se i knjižno odobrenje KO-1.',
+      'Brišu se i mesečni delovi raspoređenog troška (12).',
+    ])
+    expect(deleteConsequences({ ...empty, spread_months_deleted: 2 }))
+      .toEqual(['Brišu se i mesečni delovi raspoređenog troška (2).'])
+  })
+
   it('has one sentence for an invoice with nothing linked', () => {
     expect(deleteConsequences(empty)).toEqual(['Faktura nema vezanih uplata, avansa ni dokumenata.'])
   })
@@ -50,6 +60,14 @@ describe('the database calls', () => {
     expect(rpc).toHaveBeenCalledWith('delete_invoice_cascade', { p_invoice: 'inv1', p_dry_run: true })
     expect(p.payments_unlinked).toBe(1)
     expect(p.debit_notes_deleted).toEqual([])
+  })
+
+  it('reads how many months of a spread would go, 0 when the answer has none', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { ...empty, spread_months_deleted: 12 }, error: null })
+    expect((await previewDelete({ rpc }, 'inv1')).spread_months_deleted).toBe(12)
+    const { spread_months_deleted: _gone, ...older } = empty
+    rpc.mockResolvedValue({ data: older, error: null })
+    expect((await previewDelete({ rpc }, 'inv1')).spread_months_deleted).toBe(0)
   })
 
   it('deletes with a real call', async () => {

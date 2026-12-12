@@ -12,6 +12,8 @@ export interface DeletePreview {
   debit_notes_deleted: string[]
   uploads_removed: number
   sef_row: 'pending' | 'dismissed' | null
+  /** The months of a spread cost that go with the bill (20261212100000); 0 without a spread. */
+  spread_months_deleted: number
 }
 
 /** "2 uplate", "5 uplata", "1 uplatom" is not needed: the sentence is built per count. */
@@ -31,6 +33,7 @@ export function deleteConsequences(p: DeletePreview): string[] {
   for (const n of p.finals_reopened) out.push(`Konačna faktura ${n} ponovo potražuje deo koji je pokrivao ovaj avans.`)
   const debits = new Set(p.debit_notes_deleted)
   for (const n of p.notes_deleted) out.push(`Briše se i ${debits.has(n) ? 'knjižno zaduženje' : 'knjižno odobrenje'} ${n}.`)
+  if (p.spread_months_deleted > 0) out.push(`Brišu se i mesečni delovi raspoređenog troška (${p.spread_months_deleted}).`)
   if (p.uploads_removed > 0) out.push(`Ručno otpremljeni PDF-ovi se sklanjaju (${p.uploads_removed}).`)
   if (p.sef_row === 'pending') out.push('SEF red se vraća u red „čeka“.')
   if (p.sef_row === 'dismissed') out.push('SEF red ostaje odbijen (faktura je stornirana na SEF-u).')
@@ -51,6 +54,7 @@ async function call(client: { rpc: Function }, invoiceId: string, dry: boolean):
     debit_notes_deleted: d.debit_notes_deleted ?? [],
     uploads_removed: d.uploads_removed ?? 0,
     sef_row: d.sef_row ?? null,
+    spread_months_deleted: Number(d.spread_months_deleted) || 0,
   }
 }
 
