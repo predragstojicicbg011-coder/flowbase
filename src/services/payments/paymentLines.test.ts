@@ -23,6 +23,15 @@ describe('reading a typed amount', () => {
     expect(newLine(bill({ id: 'a', outstanding: 1234.5 }), 'b1').amountText).toBe('1234,50')
     expect(amountText(7)).toBe('7,00')
   })
+
+  it('starts the line of an instalment plan at what is due now, and caps it at what remains', () => {
+    const b = bill({ id: 'a', outstanding: 120000, prefill: 10000 })
+    expect(newLine(b, 'b1').amountText).toBe('10000,00')
+    // Paying ahead: more than is due now, within what remains.
+    expect(lineProblem({ ...newLine(b, 'b1'), amountText: '70000' }, b)).toBeNull()
+    expect(remainingAfter({ ...newLine(b, 'b1'), amountText: '70000' }, b)).toBe(50000)
+    expect(lineProblem({ ...newLine(b, 'b1'), amountText: '120000,01' }, b)).toBe('Iznos je veći od onoga što je ostalo da se plati.')
+  })
 })
 
 describe('a partial payment', () => {

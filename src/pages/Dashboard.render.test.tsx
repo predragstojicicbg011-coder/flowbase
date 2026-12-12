@@ -604,3 +604,53 @@ describe('the partner bars when a partner nets below zero', () => {
     expect(lineOf('Izmišljena Papirnica doo')).toHaveTextContent(rsd(250))
   })
 })
+
+describe('the payables count what is due now', () => {
+  // Twelve monthly instalments of 10.000 RSD from 15 January 2026; the first
+  // eleven, November's included, are paid.
+  const twelve = Array.from({ length: 12 }, (_, k) => {
+    const paid = k < 11
+    const amount = 10000
+    return {
+      seq: k + 1, due_date: `2026-${String(k + 1).padStart(2, '0')}-15`, amount, amount_rsd: amount, amount_eur: 85.47,
+      owed: amount, covered: paid ? amount : 0, open: paid ? 0 : amount, open_rsd: paid ? 0 : amount, open_eur: paid ? 0 : 85.47,
+      status: paid ? 'paid' : 'upcoming',
+    }
+  })
+  const bill = (o: Record<string, any>) => ({
+    id: Math.random().toString(36).slice(2), company_id: 'comp-1', type: 'expense', document_type: 'invoice',
+    calculated_status: 'unpaid', remaining_rsd: 0, remaining_eur: 0, amount_rsd: 0, amount_eur: 0,
+    partner_name: 'Dobavljac Primer doo', has_plan: false, plan_instalments: null, ...o,
+  })
+
+  it('neither opens nor overdues a plan whose next instalment is next month', async () => {
+    ;(global as any).__db.v_invoice_status = [
+      // Nothing due now, though the bill's own due date is long past.
+      bill({
+        calculated_status: 'partial', remaining_rsd: 10000, amount_rsd: 120000, due_date: '2026-01-15',
+        due_now: 0, due_now_rsd: 0, due_now_eur: 0, next_due_date: '2026-12-15', has_plan: true, plan_instalments: twelve,
+      }),
+      // A plain bill due later this month.
+      bill({
+        remaining_rsd: 5500, amount_rsd: 5500, due_date: '2026-11-20',
+        due_now: 5500, due_now_rsd: 5500, due_now_eur: 47.01, next_due_date: '2026-11-20',
+      }),
+    ]
+    await show()
+    await waitFor(() => expect(screen.getByText(`1 otvorena ulazna faktura · ${rsd(5500)} za plaćanje`)).toBeInTheDocument())
+    expect(screen.queryByText(/ulazn\S+ faktur\S+ u kašnjenju/)).not.toBeInTheDocument()
+  })
+
+  it('counts a plan overdue by its first instalment not paid', async () => {
+    ;(global as any).__db.v_invoice_status = [
+      bill({
+        calculated_status: 'partial', remaining_rsd: 20000, amount_rsd: 120000, due_date: '2026-12-31',
+        due_now: 10000, due_now_rsd: 10000, due_now_eur: 85.47, next_due_date: '2026-10-15', has_plan: true,
+        plan_instalments: twelve.map(k => (k.seq === 10 ? { ...k, covered: 0, open: 10000, open_rsd: 10000, open_eur: 85.47, status: 'overdue' } : k)),
+      }),
+    ]
+    await show()
+    await waitFor(() => expect(screen.getByText('1 ulazna faktura u kašnjenju')).toBeInTheDocument())
+    expect(screen.getByText(`1 otvorena ulazna faktura · ${rsd(10000)} za plaćanje`)).toBeInTheDocument()
+  })
+})

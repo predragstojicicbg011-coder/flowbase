@@ -316,9 +316,19 @@ describe('the invoice status filters', () => {
 
   it('reads overdue as past due AND still owing, not merely past due', () => {
     const preds = build('invoices', { overdue: true })
-    expect(on(preds, 'due_date', 'lt')).toEqual({ op: 'lt', column: 'due_date', value: TODAY })
+    expect(on(preds, 'next_due_date', 'lt')).toEqual({ op: 'lt', column: 'next_due_date', value: TODAY })
     expect(on(preds, 'calculated_status', 'in'))
       .toEqual({ op: 'in', column: 'calculated_status', value: ['unpaid', 'partial'] })
+  })
+
+  it('reads overdue by the next instalment due and something due now, as the to-pay lists do', () => {
+    const preds = build('invoices', { overdue: true })
+    expect(preds).toEqual([
+      { op: 'lt', column: 'next_due_date', value: TODAY },
+      { op: 'gt', column: 'due_now', value: 0 },
+      { op: 'in', column: 'calculated_status', value: ['unpaid', 'partial'] },
+    ])
+    expect(on(preds, 'due_date', 'lt')).toBeUndefined()
   })
 
   it('keeps the due-date range apart from the invoice-date range', () => {

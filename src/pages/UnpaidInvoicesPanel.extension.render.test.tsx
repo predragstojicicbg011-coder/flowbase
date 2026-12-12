@@ -33,7 +33,7 @@ jest.mock('../utils/fetchAllPages', () => ({
 const mockCompanies = { defaultCompany: { id: 'co', name: 'Firma doo' }, loading: false, companies: [], showPicker: false }
 jest.mock('../contexts/CompaniesContext', () => ({ useCompanies: () => mockCompanies }))
 jest.mock('../contexts/DisplayCurrencyContext', () => ({
-  useDisplayCurrency: () => ({ currency: 'RSD', pick: (r: any) => r.amount_rsd ?? r.amount, format: (n: number | null) => (n === null ? '—' : String(n)) }),
+  useDisplayCurrency: () => ({ currency: 'RSD', pick: (r: any, base = 'amount') => r[`${base}_rsd`] ?? (base === 'amount' ? r.amount : null), format: (n: number | null) => (n === null ? '—' : String(n)) }),
 }))
 jest.mock('../navigation', () => ({ useNav: () => ({ page: 'reports', setPage: () => {} }) }))
 
@@ -53,8 +53,8 @@ beforeEach(() => {
     ],
     company_profiles: [{ full_legal_name: 'Firma doo', city: 'Beograd', address: 'Adresa' }],
     v_invoice_status: [
-      { id: 'i1', calculated_status: 'unpaid', amount: 100000, paid_amount: 0 },
-      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0 },
+      { id: 'i1', calculated_status: 'unpaid', amount: 100000, paid_amount: 0, due_now: 100000, due_now_rsd: 100000, next_due_date: '2026-10-30', has_plan: false },
+      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0, due_now: 50000, due_now_rsd: 50000, next_due_date: '2026-10-30', has_plan: false },
     ],
     invoices: [inv('i1', 'F-1', 100000, 'Beton Plus'), inv('i2', 'F-2', 50000, 'Armatura')],
     partner_accounts: [],

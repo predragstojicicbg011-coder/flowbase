@@ -28,6 +28,7 @@ import {
 import { homeDebt, type HomeCredit, type HomeDebt, type HomeInstalment, type HomeMovement } from '../services/homeDebt'
 import { getBookRates, bookAmounts, type BookRates } from '../services/bookAmounts'
 import type { RateReset } from '../services/revolvingCredit'
+import { dueSummary } from '../services/dueNow'
 
 /** Today as 'YYYY-MM-DD', in Belgrade — never the UTC date. */
 const todayISO = () => belgradeToday()
@@ -417,7 +418,7 @@ export default function Dashboard() {
       // ── Open invoices ──
       const openInv = await fetchAllPages<any>((from, to) => {
         let q = supabase.from('v_invoice_status')
-          .select('type,document_type,calculated_status,remaining_rsd,remaining_eur,due_date,partner_name,amount_rsd,amount_eur')
+          .select('type,document_type,calculated_status,remaining_rsd,remaining_eur,due_date,partner_name,amount_rsd,amount_eur,due_now,due_now_rsd,due_now_eur,next_due_date,plan_instalments')
           .in('calculated_status', ['unpaid', 'partial'])
         if (companyId) q = q.eq('company_id', companyId)
         return q.order('due_date', { nullsFirst: false }).order('id').range(from, to)
@@ -428,9 +429,15 @@ export default function Dashboard() {
       const receivables = openInv.filter(isReceivable)
       const payables = openInv.filter(i => i.type !== 'revenue')
       const unpaidTotal = receivables.reduce((s, i) => s + (pick(i, 'remaining') ?? 0), 0)
-      const payablesTotal = payables.reduce((s, i) => s + (pick(i, 'remaining') ?? 0), 0)
+      // What we owe counts what is due now (`services/dueNow.ts`): an
+      // instalment plan is open and overdue only from the month an
+      // instalment falls due. A plan is a supplier's bill only, so the
+      // receivables keep their whole remainder and their own due date.
+      const payDue = dueSummary(payables, today, currency)
+      const payablesTotal = payDue.total
+      const openPayables = payDue.count
       const overdueCount = receivables.filter(i => i.due_date && i.due_date < today).length
-      const overduePayables = payables.filter(i => i.due_date && i.due_date < today).length
+      const overduePayables = payDue.overdueCount
       // Late, and due within a week — the same buckets the Prihodi page uses.
       const buckets = receivableTotals(openInv, today, currency)
 
@@ -476,14 +483,14 @@ export default function Dashboard() {
       if (overdueCount > 0) newAlerts.push({ type: 'warn', text: `${countOf(overdueCount, 'izlazna faktura', 'izlazne fakture', 'izlaznih faktura')} u kašnjenju` })
       if (overduePayables > 0) newAlerts.push({ type: 'warn', text: `${countOf(overduePayables, 'ulazna faktura', 'ulazne fakture', 'ulaznih faktura')} u kašnjenju` })
       if (receivables.length > 0) newAlerts.push({ type: 'info', text: `${countOf(receivables.length, 'otvorena izlazna faktura', 'otvorene izlazne fakture', 'otvorenih izlaznih faktura')} · ${money(unpaidTotal)} za naplatu` })
-      if (payables.length > 0) newAlerts.push({ type: 'info', text: `${countOf(payables.length, 'otvorena ulazna faktura', 'otvorene ulazne fakture', 'otvorenih ulaznih faktura')} · ${money(payablesTotal)} za plaćanje` })
+      if (openPayables > 0) newAlerts.push({ type: 'info', text: `${countOf(openPayables, 'otvorena ulazna faktura', 'otvorene ulazne fakture', 'otvorenih ulaznih faktura')} · ${money(payablesTotal)} za plaćanje` })
       if (unmatchedPt > 0) newAlerts.push({ type: 'warn', text: `${countOf(unmatchedPt, 'neuparena prolazna stavka', 'neuparene prolazne stavke', 'neuparenih prolaznih stavki')}` })
       if (newAlerts.length === 0) newAlerts.push({ type: 'ok', text: 'Sve je u redu — nema upozorenja' })
 
       setMetrics({
         totalRevenue: revenue, totalExpenses: expenses, netProfit: revenue - expenses,
         unpaidInvoices: unpaidTotal, openInvoicesCount: receivables.length,
-        payablesTotal, openPayablesCount: payables.length,
+        payablesTotal, openPayablesCount: openPayables,
         overdueCount, unmatchedPassthrough: unmatchedPt,
         prevRevenue: 0, prevExpenses: 0,
         receivablesOverdue: buckets.overdue, receivablesDueSoon: buckets.dueSoon,

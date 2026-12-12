@@ -372,7 +372,11 @@ export function buildPredicates(tab: Tab, f: FilterState, ctx: BuildContext): Pr
     out.push({ op: 'eq', column: 'calculated_status', value: f.invoiceStatus })
   }
   if (on('overdue') && f.overdue) {
-    out.push({ op: 'lt', column: 'due_date', value: ctx.today })
+    // By the first instalment not covered and something due now
+    // (`v_invoice_status`, 20261212110000), as the to-pay lists count it
+    // (`services/dueNow.ts`). Without a plan, `next_due_date` is `due_date`.
+    out.push({ op: 'lt', column: 'next_due_date', value: ctx.today })
+    out.push({ op: 'gt', column: 'due_now', value: 0 })
     out.push({ op: 'in', column: 'calculated_status', value: ['unpaid', 'partial'] })
   }
   if (on('dueFrom') && isSet(f.dueFrom)) out.push({ op: 'gte', column: 'due_date', value: f.dueFrom })

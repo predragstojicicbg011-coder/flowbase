@@ -1,6 +1,7 @@
 import React from 'react'
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { UnpaidInvoicesPanel } from './Reports'
+import { fmtMoney } from '../utils/formatters'
 
 // Paying unpaid bills: part of a bill, from two banks, one Halcom file each.
 // The database is mocked table by table; the files are caught at the download.
@@ -31,7 +32,7 @@ jest.mock('../utils/fetchAllPages', () => ({
 const mockCompanies = { defaultCompany: { id: 'co', name: 'Firma doo' }, loading: false, companies: [], showPicker: false }
 jest.mock('../contexts/CompaniesContext', () => ({ useCompanies: () => mockCompanies }))
 jest.mock('../contexts/DisplayCurrencyContext', () => ({
-  useDisplayCurrency: () => ({ currency: 'RSD', pick: (r: any) => r.amount_rsd ?? r.amount, format: (n: number | null) => (n === null ? '—' : String(n)) }),
+  useDisplayCurrency: () => ({ currency: 'RSD', pick: (r: any, base = 'amount') => r[`${base}_rsd`] ?? (base === 'amount' ? r.amount : null), format: (n: number | null) => (n === null ? '—' : String(n)) }),
 }))
 jest.mock('../navigation', () => ({ useNav: () => ({ page: 'reports', setPage: () => {} }) }))
 jest.mock('../services/sef/invoiceDocuments', () => ({ invoicesWithDocuments: async () => new Set(['i1']) }))
@@ -55,8 +56,8 @@ beforeEach(() => {
     ],
     company_profiles: [{ full_legal_name: 'Firma doo', city: 'Beograd', address: 'Adresa' }],
     v_invoice_status: [
-      { id: 'i1', calculated_status: 'unpaid', amount: 100000, paid_amount: 0 },
-      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0 },
+      { id: 'i1', calculated_status: 'unpaid', amount: 100000, paid_amount: 0, due_now: 100000, due_now_rsd: 100000, next_due_date: '2026-10-30', has_plan: false },
+      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0, due_now: 50000, due_now_rsd: 50000, next_due_date: '2026-10-30', has_plan: false },
     ],
     invoices: [inv('i1', 'F-1', 100000, 'Beton Plus'), inv('i2', 'F-2', 50000, 'Armatura')],
     partner_accounts: [],
@@ -137,8 +138,8 @@ describe('paying unpaid bills', () => {
 describe('credit and debit notes in the unpaid list', () => {
   beforeEach(() => {
     mockTables.v_invoice_status = [
-      { id: 'i1', calculated_status: 'partial', amount: 120000, paid_amount: 0, document_type: 'invoice', adjustments: -20000, unlinked: false },
-      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0, document_type: 'invoice', adjustments: 0, unlinked: false },
+      { id: 'i1', calculated_status: 'partial', amount: 120000, paid_amount: 0, document_type: 'invoice', adjustments: -20000, unlinked: false, due_now: 100000, due_now_rsd: 100000, next_due_date: '2026-10-30', has_plan: false },
+      { id: 'i2', calculated_status: 'unpaid', amount: 50000, paid_amount: 0, document_type: 'invoice', adjustments: 0, unlinked: false, due_now: 50000, due_now_rsd: 50000, next_due_date: '2026-10-30', has_plan: false },
       { id: 'n1', calculated_status: 'unpaid', amount: -3000, paid_amount: 0, document_type: 'credit_note', adjustments: 0, unlinked: true, invoice_number: 'KO-1/25', partner_name: 'Armatura' },
     ]
     mockTables.invoices = [inv('i1', 'F-1', 120000, 'Beton Plus'), inv('i2', 'F-2', 50000, 'Armatura')]
@@ -161,7 +162,7 @@ describe('credit and debit notes in the unpaid list', () => {
 
   it('offers a debit note to pay by itself, at the account on it, and leaves its paid bill out', async () => {
     mockTables.v_invoice_status = [
-      { id: 'd1', calculated_status: 'unpaid', amount: 55088.59, paid_amount: 0, document_type: 'debit_note', adjustments: 0, unlinked: false },
+      { id: 'd1', calculated_status: 'unpaid', amount: 55088.59, paid_amount: 0, document_type: 'debit_note', adjustments: 0, unlinked: false, due_now: 55088.59, due_now_rsd: 55088.59, next_due_date: '2026-10-30', has_plan: false },
     ]
     mockTables.invoices = [{ ...inv('d1', 'KZ-103/26', 55088.59, 'Wiener'), account_number: '340-0000000034018-17' }]
     render(<UnpaidInvoicesPanel onClose={() => {}} />)
@@ -175,8 +176,8 @@ describe('credit and debit notes in the unpaid list', () => {
 describe('proformas and final invoices in the unpaid list', () => {
   beforeEach(() => {
     mockTables.v_invoice_status = [
-      { id: 'i1', calculated_status: 'partial', amount: 17340, paid_amount: 0, document_type: 'invoice', adjustments: 0, advance_used: 13260, unlinked: false },
-      { id: 'i2', calculated_status: 'unpaid', amount: 200000, paid_amount: 0, document_type: 'proforma', adjustments: 0, advance_used: 0, unlinked: false },
+      { id: 'i1', calculated_status: 'partial', amount: 17340, paid_amount: 0, document_type: 'invoice', adjustments: 0, advance_used: 13260, unlinked: false, due_now: 4080, due_now_rsd: 4080, next_due_date: '2026-10-30', has_plan: false },
+      { id: 'i2', calculated_status: 'unpaid', amount: 200000, paid_amount: 0, document_type: 'proforma', adjustments: 0, advance_used: 0, unlinked: false, due_now: 200000, due_now_rsd: 200000, next_due_date: '2026-10-30', has_plan: false },
       { id: 'a1', calculated_status: 'paid', amount: 18144, paid_amount: 0, document_type: 'advance_invoice', adjustments: 0, advance_used: 0, unlinked: false },
     ]
     mockTables.invoices = [inv('i1', '427/26', 17340, 'Beton Plus'), { ...inv('i2', 'PR-1', 200000, 'Armatura'), document_type: 'proforma' }]
@@ -245,5 +246,86 @@ describe('the model on the payment order', () => {
     const f2 = lines.find(l => l.includes('12-2026-01'))!
     expect(f1.slice(184, 186)).toBe('  ')
     expect(f2.slice(184, 186)).toBe('97')
+  })
+})
+
+describe('instalment plans in the unpaid list', () => {
+  // A plan is to pay only from the month an instalment falls due: the list
+  // reads `due_now` and `next_due_date`, never the whole bill or its due date.
+  const plan = (id: string, number: string, partner: string, dueNow: number, next: string) => ({
+    view: {
+      id, calculated_status: 'unpaid', amount: 1200, paid_amount: 0, document_type: 'invoice', adjustments: 0, unlinked: false,
+      due_now: dueNow, due_now_rsd: dueNow, next_due_date: next, has_plan: true,
+    },
+    row: { ...inv(id, number, 1200, partner), due_date: '2027-01-15' },
+  })
+  const dueNow = plan('p1', 'PL-1', 'Kamen Primer', 100, '2027-03-15')
+  const overdue = plan('p2', 'PL-2', 'Drvo Primer', 200, '2027-02-15')
+  const nextMonth = plan('p3', 'PL-3', 'Staklo Primer', 0, '2027-04-15')
+
+  beforeEach(() => {
+    mockTables.v_invoice_status = [dueNow.view, overdue.view, nextMonth.view]
+    mockTables.invoices = [dueNow.row, overdue.row, nextMonth.row]
+  })
+
+  const openPlans = async () => {
+    render(<UnpaidInvoicesPanel onClose={() => {}} />)
+    await screen.findByText('Kamen Primer')
+  }
+
+  it('does not list a plan with nothing due this month', async () => {
+    await openPlans()
+    expect(screen.queryByText('Staklo Primer')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Plati PL-3')).not.toBeInTheDocument()
+  })
+
+  it('shows what is due now, and starts the payment at that, not the whole plan', async () => {
+    await openPlans()
+    expect(screen.getByText(`Dospelo sada: ${fmtMoney(100, 'RSD')}`)).toBeInTheDocument()
+    expect(screen.queryByText(/^Preostalo: /)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Plati PL-1'))
+    expect((screen.getByLabelText('Iznos za plaćanje PL-1') as HTMLInputElement).value).toBe('100,00')
+  })
+
+  it('pays ahead up to what remains of the plan, and refuses more', async () => {
+    await openPlans()
+    fireEvent.click(screen.getByLabelText('Plati PL-1'))
+    const amount = screen.getByLabelText('Iznos za plaćanje PL-1') as HTMLInputElement
+    fireEvent.change(amount, { target: { value: '700' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('↓ Izvezi')).toBeInTheDocument()
+    fireEvent.change(amount, { target: { value: '1200,01' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Iznos je veći od onoga što je ostalo da se plati.')
+    expect(screen.queryByText('↓ Izvezi')).not.toBeInTheDocument()
+  })
+
+  it('shows the next instalment due as the due date', async () => {
+    await openPlans()
+    expect(screen.getByText('2027-03-15')).toBeInTheDocument()
+    expect(screen.queryByText('2027-01-15')).not.toBeInTheDocument()
+  })
+
+  it('says under the as-of date that a plan counts what is due this month', async () => {
+    await openPlans()
+    expect(screen.getByText('Fakture na rate računaju se po onome što dospeva ovog meseca.')).toBeInTheDocument()
+  })
+
+  it('reads overdue by the next instalment due', async () => {
+    await openPlans()
+    fireEvent.change(screen.getByLabelText('Stanje na dan'), { target: { value: '2027-03-11' } })
+    fireEvent.change(screen.getByDisplayValue('Sve neplaćene'), { target: { value: 'overdue' } })
+    expect(screen.getByText('Drvo Primer')).toBeInTheDocument()
+    expect(screen.queryByText('Kamen Primer')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByDisplayValue('Samo u kašnjenju'), { target: { value: 'upcoming' } })
+    expect(screen.getByText('Kamen Primer')).toBeInTheDocument()
+    expect(screen.queryByText('Drvo Primer')).not.toBeInTheDocument()
+  })
+
+  it('counts in the header only what is due now', async () => {
+    await openPlans()
+    // 100 + 200 due now; the plan due next month is not listed.
+    // In the header and in the footer total alike.
+    expect(screen.getAllByText('300')).toHaveLength(2)
+    expect(screen.getByText('· 2 fakture')).toBeInTheDocument()
   })
 })

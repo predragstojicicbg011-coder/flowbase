@@ -9,6 +9,7 @@ import { SkeletonRows } from '../components/motion'
 import { withAlpha } from '../services/themeColor'
 import { fetchAllPages, fetchByIds, countRows } from '../utils/fetchAllPages'
 import { outstandingOwn } from '../services/settleInvoice'
+import { isOverdue as isOverdueAt, isToPay } from '../services/dueNow'
 import { adjustmentSummary } from '../services/documentType'
 import { toRsd, toEur } from '../services/allocationDisplay'
 import { fmtMoney, fmtNum } from '../utils/formatters'
@@ -131,15 +132,20 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
       // view — it decides which invoices, not what is printed on them.
       const openRows = await fetchAllPages<any>((from, to) =>
         supabase.from('v_invoice_status')
-          .select('id, calculated_status, amount, paid_amount, remaining_rsd, remaining_eur, document_type, adjustments, advance_used, unlinked')
+          .select('id, calculated_status, amount, paid_amount, remaining_rsd, remaining_eur, document_type, adjustments, advance_used, unlinked, due_now, due_now_rsd, due_now_eur, next_due_date, has_plan')
           .eq('company_id', compData.id)
           .in('document_type', PAYABLE_TYPES)
           .in('calculated_status', ['unpaid', 'partial'])
-          .order('due_date', { ascending: true }).order('id')
+          .order('next_due_date', { ascending: true }).order('id')
           .range(from, to))
         // A credit or debit note is never paid on its own: the bill it
         // adjusts is (its notes counted), and one not linked yet waits.
-        .then(rows => rows.filter((r: any) => isPayable(r.document_type ?? 'invoice')))
+        //
+        // And only what is due now (`due_now`, 20261212110000): an instalment
+        // plan is to pay from the month an instalment falls due, so a plan
+        // whose next instalment is next month is not listed. `due_now` is as
+        // of TODAY, whatever the as-of date says.
+        .then(rows => rows.filter((r: any) => isPayable(r.document_type ?? 'invoice') && isToPay(r)))
 
       const { data: loose } = await supabase.from('v_invoice_status')
         .select('id, invoice_number, partner_name, document_type, amount, currency, unlinked')
@@ -186,6 +192,17 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
             // A final invoice: what supplier advances already paid of it.
             advance_used: Number(open?.advance_used) || 0,
             paid_own: partial ? (Number(open?.paid_amount) || 0) : 0,
+            // What is due now, and when: for an instalment plan the open
+            // instalments due by the end of this month and the first one not
+            // covered; for a bill without a plan, what remains and its due date.
+            due_now: Number(open?.due_now) || 0,
+            due_now_rsd: open?.due_now_rsd ?? null,
+            due_now_eur: open?.due_now_eur ?? null,
+            next_due_date: open?.next_due_date ?? null,
+            has_plan: !!open?.has_plan,
+            // What remains, the most a payment may take. A plan's payment
+            // starts at what is due now (`billOf`'s `prefill`) and may pay
+            // ahead up to this.
             outstanding_own: outstandingOwn({
               ...i,
               amount: (Number(i.amount) || 0) + (Number(open?.adjustments) || 0) - (Number(open?.advance_used) || 0),
@@ -195,7 +212,7 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
         })
         // `fetchByIds` returns chunk by chunk, so the ordering within a chunk
         // survives and the ordering across them does not.
-        .sort((a: any, b: any) => (a.due_date || '').localeCompare(b.due_date || ''))
+        .sort((a: any, b: any) => (a.next_due_date || a.due_date || '').localeCompare(b.next_due_date || b.due_date || ''))
       if (invData.length > 0) {
         setInvoices(invDataWithRemaining)
         // Not waited for: the list is usable before it is known which bills have a PDF.
@@ -243,14 +260,16 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   }, [defaultCompany, companiesLoading]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const effectiveDate = asOfDate || today
+  /** The next instalment due on a plan; the bill's own due date otherwise. */
+  const dueOf = (inv: any): string | null => inv.next_due_date ?? inv.due_date ?? null
   const filtered = invoices
     .filter(inv => {
       const partner = inv.partners?.name || ''
       const matchSearch = !search || partner.toLowerCase().includes(search.toLowerCase()) || (inv.invoice_number || '').toLowerCase().includes(search.toLowerCase())
       // asOf filter: faktura mora biti izdata prije ili na taj datum i nije bila plaćena tada
       const matchAsOf = !asOfDate || (inv.invoice_date <= asOfDate)
-      const isOverdue = inv.due_date && inv.due_date < effectiveDate
-      const matchStatus = filterStatus === 'all' || (filterStatus === 'overdue' && isOverdue) || (filterStatus === 'upcoming' && !isOverdue)
+      const overdue = isOverdueAt(inv, effectiveDate)
+      const matchStatus = filterStatus === 'all' || (filterStatus === 'overdue' && overdue) || (filterStatus === 'upcoming' && !overdue)
       return matchSearch && matchStatus && matchAsOf
     })
     .sort((a, b) => {
@@ -269,18 +288,21 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
           if (la.paymentCode !== lb.paymentCode) return la.paymentCode.localeCompare(lb.paymentCode)
         }
       }
-      return (a.due_date || '9999') < (b.due_date || '9999') ? -1 : 1
+      return (dueOf(a) || '9999') < (dueOf(b) || '9999') ? -1 : 1
     })
 
   // The display-currency figures are derived from what is owed in the bill's
   // own currency, at the invoice's own rates, so the two columns cannot
   // disagree about the same invoice. Null where the invoice carries no EUR
   // figure (no eur_rate) — printed as a dash, counted as zero in the totals.
-  const owed = (i: any): number | null => (i.calculated_status === 'partial'
+  // A plan's is what is due now, in the book (`due_now_rsd` / `due_now_eur`).
+  const owed = (i: any): number | null => (i.has_plan
+    ? pick(i, 'due_now')
+    : i.calculated_status === 'partial'
     ? (currency === 'RSD' ? toRsd(i.outstanding_own || 0, i) : toEur(i.outstanding_own || 0, i))
     : pick(i))
   const totalUnpaid = filtered.reduce((s, i) => s + (owed(i) ?? 0), 0)
-  const overdueCount = filtered.filter(i => i.due_date && i.due_date < effectiveDate).length
+  const overdueCount = filtered.filter(i => isOverdueAt(i, effectiveDate)).length
   // ── The bill as a payment line sees it ──────────────────────────────────
   const billOf = (inv: any): PayableBill => ({
     id: inv.id,
@@ -289,6 +311,10 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
     // Less what is already set aside for this bill elsewhere, so a line can
     // never order more than is left once those are paid.
     outstanding: round2(Math.max(0, (inv.outstanding_own || 0) - (ext?.reserved?.(inv.id) ?? 0))),
+    // A plan starts at what is due now, never more than may be paid.
+    ...(inv.has_plan
+      ? { prefill: round2(Math.min(inv.due_now || 0, Math.max(0, (inv.outstanding_own || 0) - (ext?.reserved?.(inv.id) ?? 0)))) }
+      : {}),
     invoice_number: inv.invoice_number ?? null,
     partner_name: inv.partners?.name ?? null,
     partner_address: inv.partners?.address ?? null,
@@ -306,6 +332,12 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   const selectedTotalBook = selectedLines.reduce((s, l) => {
     const inv = invoices.find(i => i.id === l.invoiceId)
     const out = inv?.outstanding_own || 0
+    // A plan's line may pay ahead of what is due now, so its figure is the
+    // line's own amount at the invoice's rate.
+    if (inv?.has_plan) {
+      const paid = Math.min(lineAmount(l) ?? 0, out)
+      return s + ((currency === 'RSD' ? toRsd(paid, inv) : toEur(paid, inv)) ?? 0)
+    }
     return s + (inv && out > 0 ? (owed(inv) ?? 0) * Math.min(1, (lineAmount(l) ?? 0) / out) : 0)
   }, 0)
 
@@ -452,19 +484,26 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
             <option value="partner">Sortiraj: partner</option>
             <option value="bank">Grupiši: banka i šifra plaćanja</option>
           </select>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', borderLeft: '1px solid var(--ink-a08)', paddingLeft: '10px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--ink-a35)', whiteSpace: 'nowrap' as const }}>Stanje na dan:</span>
-            <input
-              type="date"
-              style={{ ...ps.sel, fontSize: '12px', padding: '5px 8px' }}
-              value={asOfDate}
-              onChange={e => setAsOfDate(e.target.value)}
-            />
-            {asOfDate && (
-              <button
-                style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', padding: '5px 8px', border: '1px solid var(--ink-a10)', borderRadius: '6px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}
-                onClick={() => setAsOfDate('')}>✕</button>
-            )}
+          <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '3px', borderLeft: '1px solid var(--ink-a08)', paddingLeft: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--ink-a35)', whiteSpace: 'nowrap' as const }}>Stanje na dan:</span>
+              <input
+                type="date"
+                aria-label="Stanje na dan"
+                style={{ ...ps.sel, fontSize: '12px', padding: '5px 8px' }}
+                value={asOfDate}
+                onChange={e => setAsOfDate(e.target.value)}
+              />
+              {asOfDate && (
+                <button
+                  style={{ fontFamily: "'Inter',sans-serif", fontSize: '11px', padding: '5px 8px', border: '1px solid var(--ink-a10)', borderRadius: '6px', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer' }}
+                  onClick={() => setAsOfDate('')}>✕</button>
+              )}
+            </div>
+            {/* `due_now` is as of today, whatever the date above says. */}
+            <div style={{ fontSize: '10px', color: 'var(--text-3)', whiteSpace: 'nowrap' as const }}>
+              Fakture na rate računaju se po onome što dospeva ovog meseca.
+            </div>
           </div>
         </div>
 
@@ -595,8 +634,8 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
               </thead>
               <tbody>
                 {filtered.map((inv, i) => {
-                  const isOverdue = inv.due_date && inv.due_date < effectiveDate
-                  const days = daysUntilDue(inv.due_date)
+                  const isOverdue = isOverdueAt(inv, effectiveDate)
+                  const days = daysUntilDue(dueOf(inv))
                   const isSelected = selected.has(inv.id)
                   const partnerId = inv.partner_id
                   const partnerAccounts = partnerAccountsMap[partnerId] || []
@@ -625,7 +664,7 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
                       </td>
                       <td style={ps.td}>
                         <span style={{ fontSize: '12px', fontWeight: isOverdue ? '600' : '400', color: isOverdue ? 'var(--red)' : 'var(--text-1)', whiteSpace: 'nowrap' as const }}>
-                          {inv.due_date || '—'}
+                          {dueOf(inv) || '—'}
                         </span>
                       </td>
                       <td style={ps.td}>
@@ -680,7 +719,11 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
                               {adjustmentSummary(inv.amount || 0, inv.adjustments, inv.currency || 'RSD')}
                             </div>
                           )}
-                          {inv.calculated_status === 'partial' && (
+                          {inv.has_plan ? (
+                            <div style={{ fontSize: '10px', color: 'var(--amber)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>
+                              Dospelo sada: {fmtMoney(inv.due_now || 0, inv.currency)}
+                            </div>
+                          ) : inv.calculated_status === 'partial' && (
                             <div style={{ fontSize: '10px', color: 'var(--amber)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>
                               Preostalo: {fmtMoney(inv.outstanding_own || 0, inv.currency)}
                             </div>

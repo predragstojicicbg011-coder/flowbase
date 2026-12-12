@@ -23,8 +23,14 @@ export interface PayableBill {
   id: string
   type: string | null
   currency: string | null
-  /** Still owed, in the bill's own currency. */
+  /** Still owed, in the bill's own currency: the most a line may pay. */
   outstanding: number
+  /**
+   * What a new line starts at, when that is less than `outstanding`: an
+   * instalment plan's line starts at what is due now and may pay ahead up to
+   * what remains. Absent, a line starts at `outstanding`.
+   */
+  prefill?: number
   invoice_number: string | null
   partner_name: string | null
   partner_address: string | null
@@ -62,7 +68,7 @@ export function parseAmount(text: string): number | null {
 }
 
 export function newLine(bill: PayableBill, bankAccountId: string): PaymentLine {
-  return { invoiceId: bill.id, amountText: amountText(bill.outstanding), bankAccountId, paymentCode: DEFAULT_SIFRA }
+  return { invoiceId: bill.id, amountText: amountText(bill.prefill ?? bill.outstanding), bankAccountId, paymentCode: DEFAULT_SIFRA }
 }
 
 /** The amount to pay, or null while the text is not a usable amount. */

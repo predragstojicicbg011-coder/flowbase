@@ -15,6 +15,8 @@ import BulkImport from '../components/BulkImport'
 import SefInboxDialog from '../components/SefInboxDialog'
 import InvoiceDocumentsDialog from '../components/InvoiceDocumentsDialog'
 import DocumentTypeTag from '../components/DocumentTypeTag'
+import InstalmentBadges from '../components/InstalmentBadges'
+import { dueSummary, isOverdue } from '../services/dueNow'
 import { closureNote } from '../services/documentType'
 import { invoicesWithDocuments } from '../services/sef/invoiceDocuments'
 import BankStatementDialog from '../components/BankStatementDialog'
@@ -504,22 +506,23 @@ export default function Transactions() {
       // PostgREST vraca najvise 1000 redova, pa je `.length` bio odsjecen
       // i metrika je pokazivala tacno 1000 umjesto stvarnog broja.
       const [{ data: unpaidData }, { count: ptCount }, { count: directCount }] = await Promise.all([
-        supabase.from('v_invoice_status').select('remaining_rsd,remaining_eur,due_date,calculated_status').in('calculated_status', ['unpaid', 'partial']),
+        supabase.from('v_invoice_status').select('calculated_status,due_now,due_now_rsd,due_now_eur,next_due_date,plan_instalments').in('calculated_status', ['unpaid', 'partial']),
         supabase.from('passthrough').select('id', { count: 'exact', head: true }).eq('status', 'unpaired'),
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('type', 'direct').eq('pl_impact', true).neq('status', 'reconciled'),
       ])
-      const unpaidTotal = (unpaidData || []).reduce((s, i: any) => s + (pick(i, 'remaining') ?? 0), 0)
-      const overdueCount = (unpaidData || []).filter(i => i.due_date && i.due_date < today).length
+      // What is due now (`services/dueNow.ts`): an instalment plan counts
+      // from the month an instalment falls due, in the book on screen.
+      const due = dueSummary(unpaidData || [], today, currency)
       setSummaryStats({
-        unpaidTotal,
-        overdueCount,
+        unpaidTotal: due.total,
+        overdueCount: due.overdueCount,
         unpairedPt: ptCount || 0,
         directWithPL: directCount || 0,
-        unpaidCount: (unpaidData || []).length,
+        unpaidCount: due.count,
       })
     }
     fetchStats()
-  }, [field, pick])
+  }, [currency])
   const { unpaidTotal, overdueCount, unpairedPt, directWithPL } = summaryStats
 
   // Switching tabs no longer wipes anything: each tab keeps the filters it was
@@ -891,15 +894,21 @@ export default function Transactions() {
                 </thead>
                 <tbody>
                   {filteredInvoices.map((inv, i) => {
-                    const isOverdue = inv.due_date && new Date(inv.due_date) < new Date() && ['unpaid', 'partial'].includes(inv.calculated_status)
+                    // By what is due now and the next instalment due
+                    // (`services/dueNow.ts`); the due column shows that next
+                    // date, and the bill's own due date once nothing is left
+                    // (a fully paid plan has no next date).
+                    const overdue = ['unpaid', 'partial'].includes(inv.calculated_status) && isOverdue(inv, today)
+                    const dueShown = inv.next_due_date ?? inv.due_date
                     return (
                       <tr key={inv.id} style={{ ...s.tr, background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
                         <td style={s.td}><span style={s.dateCell}>{inv.invoice_date}</span></td>
-                        <td style={s.td}><span style={{ ...s.dateCell, color: isOverdue ? 'var(--red)' : 'var(--text-2)', fontWeight: isOverdue ? '600' : '400' }}>{inv.due_date || '—'}{isOverdue && ' ⚠️'}</span></td>
+                        <td style={s.td}><span style={{ ...s.dateCell, color: overdue ? 'var(--red)' : 'var(--text-2)', fontWeight: overdue ? '600' : '400' }}>{dueShown || '—'}{overdue && ' ⚠️'}</span></td>
                         <td style={s.td}><span style={s.partnerCell}>{inv.partner_name || '—'}</span></td>
                         <td style={s.td}>
                           <span style={s.invNumCell}>{inv.invoice_number || '—'}</span>
                           <DocumentTypeTag documentType={inv.document_type} unlinked={inv.unlinked} priorPeriod={inv.prior_period} />
+                          <InstalmentBadges spreadMonths={inv.spread_months} planCount={inv.plan_count} planPaidCount={inv.plan_paid_count} />
                           {withSef.has(inv.id) && (
                             <button style={s.docsBtn} title="Račun i prilozi" aria-label="Dokumenti fakture"
                               onClick={e => { e.stopPropagation(); setDocsInvoiceId(inv.id) }}>📎</button>
