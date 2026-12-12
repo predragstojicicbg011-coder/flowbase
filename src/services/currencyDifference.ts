@@ -177,7 +177,7 @@ export function isBookable(d: Difference): boolean {
  * The note that goes on the created entry, so the row explains itself a year
  * from now without anyone having to reconstruct which invoice it came from.
  */
-export function entryNote(invoiceNumber: string | null | undefined, d: Difference): string {
+export function entryNote(invoiceNumber: string | null | undefined, d: Pick<Difference, 'direction' | 'linksToInvoice'>): string {
   const which = invoiceNumber ? ` po fakturi ${invoiceNumber}` : ''
   // The shape, not the economics: short is "less than invoiced" whichever
   // side of the bill the company is on.
