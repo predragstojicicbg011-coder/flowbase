@@ -20,6 +20,8 @@ const DIR = path.join(__dirname, '../../supabase/migrations')
 const A_FILE = '20261212090000_trosak_se_rasporedjuje_a_racun_placa_na_rate.sql'
 const B_FILE = '20261212100000_raspored_i_plan_se_pisu_na_jednom_mestu.sql'
 const C_FILE = '20261212110000_sta_je_dospelo_sada.sql'
+/** The last to re-create v_invoice_status: invoices indexed to a currency. */
+const INDEXED_FILE = '20261212120000_faktura_vezana_za_valutu.sql'
 
 const read = (file: string): string => fs.readFileSync(path.join(DIR, file), 'utf8')
 
@@ -193,16 +195,19 @@ describe('migration B: the spread and the plan are written in one place', () => 
 describe('migration C: what is due now, and a parent never carries P&L beside its rows', () => {
   const sql = code(read(C_FILE))
 
-  it('leaves v_invoice_status defined last by this file, security invoker, with the new columns in order', () => {
+  it('leaves v_invoice_status defined last by this file or by the indexed-invoice file after it, security invoker, with the new columns in order', () => {
     const { file, text } = lastView('v_invoice_status')
-    expect(file).toBe(C_FILE)
+    // 20261212120000 (invoices indexed to a currency) re-creates the view
+    // once more and only appends three columns after plan_instalments, so
+    // what is pinned here holds of it too.
+    expect(file).toBe(INDEXED_FILE)
     expect(text).toMatch(/^create or replace view public\.v_invoice_status with \(security_invoker = 'on'\) as/)
     expect(sql).toContain('alter view public.v_invoice_status set (security_invoker = on);')
     // `create or replace view` refuses to move or drop a column: the new ones
     // follow the last old one, in this order.
     const at = ['    direct.used_directly,\n', ' as due_now,\n', ' as due_now_rsd,\n', ' as due_now_eur,\n',
       ' as next_due_date,\n', '    plan.has_plan,\n', '    i.spread_months,\n', '    i.plan_count,\n',
-      ' as plan_paid_count,\n', '    plan.plan_instalments\n'].map(t => text.indexOf(t))
+      ' as plan_paid_count,\n', '    plan.plan_instalments,\n'].map(t => text.indexOf(t))
     expect(at.every(i => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
   })
