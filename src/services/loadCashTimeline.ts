@@ -71,6 +71,10 @@ import { normalisePaymentDays } from './projects'
 import { monthLongLabel, srDate } from '../utils/months'
 import { countOf, plural } from '../utils/plural'
 import type { PlanInstalment } from './spreadPlan'
+import {
+  currenciesToPrice, indexedTag, indexedToday, loadTodayRates, todayFactor, RATE_UNAVAILABLE,
+  type TodayRates,
+} from './indexedToday'
 
 export interface QueryClient { from: (table: string) => any }
 
@@ -95,6 +99,11 @@ export interface LoadedCashTimeline {
   /** month -> the inflows expected in it: open revenue invoices, then planned billings. */
   datedIn: Record<MonthKey, { total: number; items: DatedInflow[] }>
   months: MonthKey[]
+  /**
+   * Said when an open indexed bill is dated at its booked figure because
+   * today's rate is missing (RATE_UNAVAILABLE); null otherwise.
+   */
+  indexedNote: string | null
 }
 
 const cents = (n: number): number => Math.round(n * 100) / 100
@@ -141,7 +150,7 @@ export async function loadCashTimeline(
 
       fetchAllPages<any>((lo, hi) => scoped(
         client.from('v_invoice_status')
-          .select('id, partner_name, invoice_number, invoice_date, due_date, remaining_rsd, remaining_eur, type, document_type, calculated_status, company_id, has_plan, plan_count, plan_instalments')
+          .select('id, partner_name, invoice_number, invoice_date, due_date, remaining_rsd, remaining_eur, type, document_type, calculated_status, company_id, has_plan, plan_count, plan_instalments, currency, amount, index_currency, index_amount, remaining_index')
           .in('calculated_status', ['unpaid', 'partial'])
           // A plan is read whatever its bill's due date is: its instalments
           // carry their own, and are cut to the horizon below.
@@ -299,6 +308,27 @@ export async function loadCashTimeline(
     }
   }
 
+  // ── An open indexed bill is owed at today's rate ──────────────────────
+  //
+  // Its remaining index amount at today's rate, and in the page's currency
+  // at today's rate too (services/indexedToday.ts): each currency asked
+  // once, through getRate, and only when an indexed bill is open. Where a
+  // rate is missing the bill is dated at its booked figure, as before, and
+  // `indexedNote` says so. Never guessed.
+  const bills = invRows.filter((v: any) => v.type === 'expense')
+  const toPrice = currenciesToPrice(bills)
+  const todayRates: TodayRates = toPrice.length > 0
+    ? await loadTodayRates([...toPrice, cur], req.today)
+    : new Map()
+  let indexedRateMissing = false
+  /** Units of the page's currency per unit of `currency` today, or null. */
+  const inCurToday = (currency: string | null | undefined): number | null => {
+    const own = todayRates.get(currency || 'RSD')
+    const page = todayRates.get(cur)
+    return typeof own === 'number' && typeof page === 'number' && page > 0 ? own / page : null
+  }
+  const tagged = (v: any, label: string) => (v.index_currency ? `${label} (${indexedTag(v.index_currency)})` : label)
+
   const dated = datedByMonth([
     ...instalments.flatMap((i: any): DatedOutflow[] => {
       const amount = instalmentAmount(i)
@@ -309,29 +339,44 @@ export async function loadCashTimeline(
         kind: 'instalment',
       }]
     }),
-    ...invRows
-      .filter((v: any) => v.type === 'expense' && (v.has_plan || v.due_date))
+    ...bills
+      .filter((v: any) => v.has_plan || v.due_date)
       .flatMap((v: any): DatedOutflow[] => {
         const firstDay = `${req.currentMonth}-01`
+        // Null on a plain bill. On an indexed one, its value today; null
+        // inside where a rate is missing, and then the booked figure stands.
+        const indexed = indexedToday(v, 0, todayRates)
+        const per = indexed ? inCurToday(v.currency) : null
         // A bill with a plan is dated instalment by instalment, each in its own
         // month, and only for what is still open, in the line's own book.
         if (v.has_plan) {
+          // An indexed plan: each open instalment is that share of the index,
+          // at today's rate.
+          const factor = indexed ? todayFactor(v, todayRates) : null
+          const today = factor !== null && per !== null
+          if (indexed && !today) indexedRateMissing = true
           return ((v.plan_instalments || []) as PlanInstalment[])
             .filter(i => (pickAmount(i, cur, 'open') ?? 0) > 0.005 && i.due_date <= lastDayOf(last))
             .map((i): DatedOutflow => ({
               date: i.due_date < firstDay ? firstDay : i.due_date,
-              label: `${v.partner_name || '—'} ${i.seq}/${v.plan_count}`,
-              amount: Math.abs(pickAmount(i, cur, 'open') ?? 0),
+              label: tagged(indexed ? v : {}, `${v.partner_name || '—'} ${i.seq}/${v.plan_count}`),
+              amount: today
+                ? cents(cents(Math.abs(Number(i.open) || 0) * factor!) * per!)
+                : Math.abs(pickAmount(i, cur, 'open') ?? 0),
               kind: 'invoice',
             }))
         }
+        const today = indexed && indexed.value !== null && per !== null
+        if (indexed && !today) indexedRateMissing = true
         return [{
           // An invoice already overdue is money owed NOW, so it is dated to the
           // first day of the month in progress rather than to a month this line
           // does not draw.
           date: v.due_date < firstDay ? firstDay : v.due_date,
-          label: v.partner_name || '—',
-          amount: Math.abs(pickAmount(v, cur, 'remaining') ?? 0),
+          label: tagged(indexed ? v : {}, v.partner_name || '—'),
+          amount: today
+            ? cents(indexed!.value! * per!)
+            : Math.abs(pickAmount(v, cur, 'remaining') ?? 0),
           kind: 'invoice',
         }]
       }),
@@ -365,6 +410,7 @@ export async function loadCashTimeline(
     months,
     dated,
     datedIn,
+    indexedNote: indexedRateMissing ? RATE_UNAVAILABLE : null,
     timeline: withNotes(cashTimeline({
       months, currentMonth: req.currentMonth, actual, projected, position,
       postedAfterReading, currency: cur,

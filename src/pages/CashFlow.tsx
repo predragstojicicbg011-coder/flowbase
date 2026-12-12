@@ -272,6 +272,12 @@ export default function CashFlow() {
         {line && (
           <CashFlowTimeline timeline={line.timeline} dated={line.dated} datedIn={line.datedIn} />
         )}
+        {/* An open indexed bill dated at its booked figure: today's rate is missing. */}
+        {line && line.indexedNote && (
+          <div style={{ ...s.summarySub, marginTop: 0, marginBottom: '10px' }}>
+            {line.indexedNote}
+          </div>
+        )}
         {line && !line.timeline.position && (
           <div style={{ marginBottom: '14px' }}>
             <button style={s.enterCash} onClick={() => setEnteringCash(true)}>
