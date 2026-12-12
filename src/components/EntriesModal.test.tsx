@@ -219,3 +219,89 @@ describe('a refund row in the drill-down', () => {
     expect(items[0].txSubtype).toBeNull()
   })
 })
+
+/**
+ * A client over several tables that answers `.in`, `.is`, `.order` and
+ * `.range`, and is awaitable as it stands: what `buildEntryItems` and
+ * `spreadPositions` ask of it.
+ */
+const tablesClient = (tables: Record<string, Record<string, any>[]>) => ({
+  from: (table: string) => {
+    let out = [...(tables[table] || [])]
+    let orderBy: string[] = []
+    const q: any = {
+      select: () => q,
+      in: (col: string, vals: any[]) => { out = out.filter(r => vals.includes(r[col])); return q },
+      is: (col: string, val: any) => { out = out.filter(r => (r[col] ?? null) === val); return q },
+      order: (col: string) => { orderBy = [...orderBy, col]; return q },
+      range: (from: number, to: number) => {
+        const sorted = [...out].sort((a, b) => {
+          for (const c of orderBy) {
+            if (a[c] < b[c]) return -1
+            if (a[c] > b[c]) return 1
+          }
+          return 0
+        })
+        return Promise.resolve({ data: sorted.slice(from, to + 1), error: null })
+      },
+      then: (f: any, r: any) => Promise.resolve({ data: out, error: null }).then(f, r),
+    }
+    return q
+  },
+})
+
+describe('a month of a spread cost in the drill-down', () => {
+  const share = (id: string, date: string) => ({
+    id, parent_invoice_id: 'p-77', invoice_number: 'F-77', invoice_date: date,
+    amount: 10000, amount_rsd: 10000, amount_eur: 85.47, currency: 'RSD', spread_months: null, deleted_at: null,
+    pl_category: 'Softver', department: 'Uprava', partners: { name: 'Hosting Primer doo' },
+  })
+  const invoices = [
+    {
+      id: 'p-77', parent_invoice_id: null, invoice_number: 'F-77', invoice_date: '2027-01-31',
+      amount: 120000, amount_rsd: 120000, amount_eur: 1025.64, currency: 'RSD', spread_months: 12, deleted_at: null,
+      partners: { name: 'Hosting Primer doo' },
+    },
+    share('c-1', '2027-01-31'),
+    share('c-3', '2027-03-31'),
+    share('c-2', '2027-02-28'),
+  ]
+
+  it('names the month it is, and edits the invoice it came from', async () => {
+    const { items } = await buildEntryItems(
+      [{ id: 'c-3', source: 'invoice', pl_date: '2027-03-31' }], tablesClient({ invoices }))
+
+    expect(items).toHaveLength(1)
+    expect(items[0].id).toBe('c-3')
+    expect(items[0].date).toBe('2027-03-31')
+    expect(items[0].badges!.map(b => b.label)).toEqual(['Faktura F-77 (3/12)'])
+    // A month is regenerated on every save of its invoice, so an edit made to
+    // it would be overwritten: the edit opens the invoice.
+    expect(items[0].edit).toEqual({ table: 'invoices', id: 'p-77' })
+  })
+
+  it('leaves a payroll row as it was: its parent is not spread', async () => {
+    const payroll = [
+      { id: 'pay-1', parent_invoice_id: null, invoice_number: 'ZAR-2027-01', invoice_date: '2027-01-31',
+        amount: 90000, amount_rsd: 90000, currency: 'RSD', spread_months: null, deleted_at: null, partners: null },
+      { id: 'pay-1-a', parent_invoice_id: 'pay-1', invoice_number: 'ZAR-2027-01', invoice_date: '2027-01-31',
+        amount: 30000, amount_rsd: 30000, currency: 'RSD', spread_months: null, deleted_at: null, partners: null },
+    ]
+    const { items } = await buildEntryItems(
+      [{ id: 'pay-1-a', source: 'invoice', pl_date: '2027-01-31' }], tablesClient({ invoices: payroll }))
+
+    expect(items[0].badges!.map(b => b.label)).toEqual(['ZAR-2027-01'])
+    expect(items[0].edit).toEqual({ table: 'invoices', id: 'pay-1-a' })
+  })
+
+  it('asks for the parent with the invoice', async () => {
+    const seen: string[] = []
+    const client = {
+      from: () => ({
+        select: (c: string) => { seen.push(c); return { in: () => Promise.resolve({ data: [], error: null }) } },
+      }),
+    }
+    await buildEntryItems([{ id: 'b', source: 'invoice', pl_date: day(1) }], client)
+    expect(seen[0]).toMatch(/parent_invoice_id/)
+  })
+})

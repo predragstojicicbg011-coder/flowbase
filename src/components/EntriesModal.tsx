@@ -6,6 +6,7 @@ import { byDateDesc } from '../services/expenseTree'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
 import { fmtMoney } from '../utils/formatters'
 import { isRefundRow, REFUND_TAG } from '../services/refund'
+import { spreadPositions, withSpreadPosition } from '../services/spreadPosition'
 
 // ── Entries modal ───────────────────────────────────────────────────────────
 //
@@ -119,11 +120,18 @@ export async function buildEntryItems(
       .in('id', txIds),
     invIds.length === 0 ? Promise.resolve({ data: [], error: null }) : supabase
       .from('invoices')
-      .select('id, invoice_date, invoice_number, amount, amount_rsd, amount_eur, currency, pl_category, department, note, partners(name)')
+      .select('id, invoice_date, invoice_number, parent_invoice_id, amount, amount_rsd, amount_eur, currency, pl_category, department, note, partners(name)')
       .in('id', invIds),
   ])
   if (tx.error) throw tx.error
   if (inv.error) throw inv.error
+
+  // A month of a spread bill (20261212100000) says which month it is, and
+  // its Edit opens the bill: the months are rewritten on every save of the
+  // bill, so an edit made to one would not last. Only rows with a parent are
+  // asked about; a payroll row's parent is not spread and stays as it was.
+  const positions = await spreadPositions(supabase,
+    ((inv.data || []) as any[]).filter(r => r.parent_invoice_id).map(r => r.id))
 
   const path = (r: any) => [r.pl_category, r.department && `/ ${r.department}`]
     .filter(Boolean).join(' ')
@@ -144,19 +152,24 @@ export async function buildEntryItems(
       badges: r.cf_type && CF_BADGES[r.cf_type] ? [CF_BADGES[r.cf_type]] : [],
       edit: { table: 'transactions' as const, id: r.id },
     })),
-    ...((inv.data || []) as any[]).map(r => ({
-      id: r.id,
-      title: (r.partners as any)?.name || r.note || '—',
-      date: r.invoice_date,
-      path: path(r),
-      note: r.note,
-      amount: r.amount,
-      currency: r.currency,
-      amount_rsd: r.amount_rsd,
-      amount_eur: r.amount_eur,
-      badges: [INVOICE_BADGE(r.invoice_number || 'Faktura')],
-      edit: { table: 'invoices' as const, id: r.id },
-    })),
+    ...((inv.data || []) as any[]).map(r => {
+      const pos = positions.get(r.id)
+      return {
+        id: r.id,
+        title: (r.partners as any)?.name || r.note || '—',
+        date: r.invoice_date,
+        path: path(r),
+        note: r.note,
+        amount: r.amount,
+        currency: r.currency,
+        amount_rsd: r.amount_rsd,
+        amount_eur: r.amount_eur,
+        badges: [INVOICE_BADGE(pos
+          ? `Faktura ${withSpreadPosition(r.invoice_number, pos)}`
+          : r.invoice_number || 'Faktura')],
+        edit: { table: 'invoices' as const, id: pos ? pos.parentId : r.id },
+      }
+    }),
     // Still sorted after mapping, and not redundant with the sort above: the
     // two tables are read separately, so this is what interleaves them.
   ].sort(byDateDesc)

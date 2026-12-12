@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { supabase } from '../supabase'
 import { SkeletonRows } from '../components/motion'
 import { fetchAllPages } from '../utils/fetchAllPages'
+import { spreadPositions, withSpreadPosition } from '../services/spreadPosition'
 import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { useCompanies } from '../contexts/CompaniesContext'
 import { EntriesModal, useEntryEditor, em } from '../components/EntriesModal'
@@ -290,6 +291,8 @@ export default function ExpenseAnalysis() {
       const ids = curExp.filter(e => !!e.id)
       const isInvoice = (e: PlEntry) => String(e.source || '').toLowerCase().startsWith('inv')
       const CHUNK = 150
+      /** Invoice rows with a parent: a month of a spread bill, or a payroll row. */
+      const childIds: string[] = []
 
       const load = async (
         table: 'transactions' | 'invoices',
@@ -299,11 +302,13 @@ export default function ExpenseAnalysis() {
       ) => {
         for (let i = 0; i < rows.length; i += CHUNK) {
           const batch = rows.slice(i, i + CHUNK).map(r => r.id as string)
+          const parentCol = table === 'invoices' ? ', parent_invoice_id' : ''
           const { data, error } = await supabase.from(table)
-            .select(`id, ${dateCol}, ${docCol}, amount, currency, note, cf_type, partners(name), companies(name)`)
+            .select(`id, ${dateCol}, ${docCol}${parentCol}, amount, currency, note, cf_type, partners(name), companies(name)`)
             .in('id', batch)
           if (error) throw error
           for (const r of (data || []) as any[]) {
+            if (r.parent_invoice_id) childIds.push(r.id)
             detail.set(r.id, {
               id: r.id,
               date: r[dateCol],
@@ -321,6 +326,14 @@ export default function ExpenseAnalysis() {
 
       await load('transactions', ids.filter(e => !isInvoice(e)), 'transaction_date', 'reference_number')
       await load('invoices', ids.filter(isInvoice), 'invoice_date', 'invoice_number')
+
+      // A month of a spread bill carries the bill's number, twelve times over:
+      // its place in the spread tells the rows apart (`F-77 (3/12)`).
+      const positions = await spreadPositions(supabase, childIds)
+      positions.forEach((pos, id) => {
+        const d = detail.get(id)
+        if (d) d.documentNo = withSpreadPosition(d.documentNo, pos)
+      })
 
       const entries = entryRows(curExp, detail)
 
