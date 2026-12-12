@@ -49,6 +49,8 @@ jest.mock('../supabase', () => {
     writes: [] as any[],
     /** A table whose reads answer an error. */
     failSelect: null as string | null,
+    /** A table whose deletes answer this error and remove nothing. */
+    failDelete: {} as Record<string, { message: string } | undefined>,
     /** Every rpc called, with its arguments. */
     rpcs: [] as any[],
     /** Reads of this table wait until `release` is called. */
@@ -76,6 +78,7 @@ jest.mock('../supabase', () => {
         return { data: db.rows[table].filter(matches), error: null }
       }
       if (st.op === 'delete') {
+        if (db.failDelete[table]) return { data: null, error: db.failDelete[table] }
         db.writes.push({ table, op: 'delete', filters: st.filters })
         const gone = (db.rows[table] || []).filter(matches)
         db.rows[table] = (db.rows[table] || []).filter((r: any) => !matches(r))
@@ -152,6 +155,7 @@ beforeEach(() => {
   d.seq = 0
   d.writes.length = 0
   d.failSelect = null
+  d.failDelete = {}
   d.rpcs = []
   d.hold = null
   ;(globalThis as any).__nextSave = undefined
@@ -601,13 +605,49 @@ describe('a saved statement row opens in the entry dialog', () => {
     await openEditor()
     fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
     await saveStatement()
-    const numbered = wrote('transactions', 'update')
+    const numbered = wrote('transactions', 'update').filter((w: any) => w.filters.some((f: any) => f[0] === 'id'))
     expect(numbered).toHaveLength(1)
     expect(numbered[0].payload).toEqual({ statement_number: '8' })
     // tx-1 only: the credit bank line is left as it is.
     expect(numbered[0].filters).toEqual([['id', ['tx-1'], 'in']])
     expect(db().rows.transactions.find((r: any) => r.id === 'tx-1').statement_number).toBe('8')
     expect(screen.getByText('Izvod je sačuvan.')).toBeTruthy()
+  })
+
+  it('a changed statement number reaches the currency differences its payments booked', async () => {
+    // A difference entry is not a line of the statement (no batch); it is
+    // filed under its payment's statement number, and follows it.
+    db().rows.transactions.push(stored({
+      id: 'diff-1', type: 'direct', tx_subtype: 'expense', pl_impact: true, transaction_date: '2026-11-03',
+      amount: 100, amount_rsd: 100, amount_eur: 0.85, note: 'Kursna razlika', statement_number: '7',
+      index_difference_of_tx: 'tx-1', index_difference_of_invoice: 'inv-ix', deleted_at: null,
+    }))
+    db().rows.transactions.push(stored({
+      id: 'diff-other', type: 'direct', tx_subtype: 'expense', pl_impact: true, transaction_date: '2026-11-03',
+      amount: 100, amount_rsd: 100, amount_eur: 0.85, note: 'Kursna razlika', statement_number: '3',
+      index_difference_of_tx: 'tx-elsewhere', index_difference_of_invoice: 'inv-ix', deleted_at: null,
+    }))
+    await openEditor()
+    fireEvent.change(screen.getByPlaceholderText('npr. 2026-05'), { target: { value: '8' } })
+    await saveStatement()
+    expect(screen.getByText('Izvod je sačuvan.')).toBeTruthy()
+    const carried = wrote('transactions', 'update').filter((w: any) => w.filters.some((f: any) => f[0] === 'index_difference_of_tx'))
+    expect(carried).toHaveLength(1)
+    expect(carried[0].payload).toEqual({ statement_number: '8' })
+    expect(carried[0].filters).toEqual([['index_difference_of_tx', ['tx-1'], 'in']])
+    expect(db().rows.transactions.find((r: any) => r.id === 'diff-1').statement_number).toBe('8')
+    expect(db().rows.transactions.find((r: any) => r.id === 'diff-other').statement_number).toBe('3')
+  })
+
+  it('a removed row whose invoice links cannot be deleted is said, and the row is not removed', async () => {
+    db().rows.invoice_transaction_links = [{ invoice_id: 'inv-1', transaction_id: 'tx-1', allocated_amount: 500 }]
+    db().failDelete.invoice_transaction_links = { message: 'Period 2026-11 je zaključan za ovu firmu.' }
+    await openEditor()
+    fireEvent.click(removeButton(0))
+    await saveStatement()
+    expect(warning()).toContain('Period 2026-11 je zaključan za ovu firmu.')
+    expect(softDeleted()).toEqual([])
+    expect(screen.queryByText(/^Izvod je sačuvan/)).toBeNull()
   })
 
   it('an unchanged statement number is not written at all', async () => {

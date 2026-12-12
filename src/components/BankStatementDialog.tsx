@@ -34,6 +34,10 @@ import { formatMoney, toOwn, toRsd } from '../services/allocationDisplay'
 import { invoiceRates, linkAmountsFromOwn } from '../services/invoiceLinks'
 import { outstandingOwn, settlementFor, owedAmount } from '../services/settleInvoice'
 import {
+  settlesAsIndexed, paymentDateRates, settleIndexedPart, remainingIndexOf, postIndexedPart,
+  rateRefusal, templateRefusal, type PaymentRates, type IndexedPart,
+} from '../services/indexedPayment'
+import {
   fetchScripts, saveScript, removeScript, orderedForDifference, findCurrencyDifference,
 } from '../services/quickFillStore'
 import { creditLegsFrom, type CreditLegs } from '../services/creditClassification'
@@ -141,7 +145,17 @@ interface OwedLink {
   own: number
   rsd: number
   preBooks: PreBooksCandidate | null
+  /** The row's date: an indexed invoice is settled at that day's rate. */
+  date?: string
+  /** The row's partner, for an indexed invoice's currency difference. */
+  partner_id?: string | null
 }
+
+/**
+ * An indexed invoice's link was written and its currency difference was not.
+ * Not a link the row still owes: Save again would link it a second time.
+ */
+class DifferenceNotPosted extends Error {}
 
 interface StatementRow {
   id: string
@@ -1480,6 +1494,8 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       ? (pickBook ? preBooksAsInvoice(pick, parseFloat(row.debit) > 0, pickBook) : undefined)
       : openInvoices.find(i => i.id === row.linked_invoice_id)
     if (!inv || row.tx_type !== 'invoice_payment') return null
+    // An indexed bill books its difference by itself (indexedPayment.ts).
+    if (!pick && settlesAsIndexed(inv)) return null
     const own = parseFloat(row.debit) || parseFloat(row.credit) || 0
     if (own <= 0) return null
     const rowCur = row.currency || defaultCurrency
@@ -1593,6 +1609,47 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
   const rowLabel = (row: StatementRow) => {
     const idx = rows.findIndex(r => r.id === row.id)
     return idx >= 0 ? `Stavka ${idx + 1}` : 'Stavka'
+  }
+
+  /**
+   * The rows paying an invoice indexed to another currency, asked before the
+   * first write: the rate on each row's date (never guessed) and the
+   * currency-difference template. The sentence that refuses the first row
+   * missing either, or ''. A row refused here is never linked without its
+   * difference (services/indexedPayment.ts).
+   */
+  const indexedRefusal = async (
+    list: StatementRow[],
+    rates: (inv: any, cur: string, date: string) => Promise<PaymentRates>,
+    nothing: string,
+  ): Promise<string> => {
+    for (const row of list) {
+      // A row still owing its link (an earlier try booked it) is weighed by
+      // the link it owes; a new one by the invoice it pays.
+      const owed = row.link_owed
+      const invoiceId = owed?.invoice_id || (row.tx_type === 'invoice_payment' ? row.linked_invoice_id : '')
+      if (!invoiceId) continue
+      const inv = openInvoices.find(i => i.id === invoiceId)
+      if (!settlesAsIndexed(inv)) continue
+      const date = owed?.date || row.date
+      const script = quickFillScripts.find(sc => sc.id === row.fx_script_id) || findCurrencyDifference(quickFillScripts)
+      if (!script) return `${rowLabel(row)}: ${templateRefusal(inv)} ${nothing}`
+      try {
+        await rates(inv, owed?.currency || row.currency || defaultCurrency, date)
+      } catch (err) {
+        return `${rowLabel(row)}: ${rateRefusal(inv, date, err)} ${nothing}`
+      }
+    }
+    return ''
+  }
+  /** The payment-date rates of an indexed invoice, memoised for one run. */
+  const makeIndexedRates = () => {
+    const cache: Record<string, PaymentRates> = {}
+    return async (inv: any, cur: string, date: string): Promise<PaymentRates> => {
+      const key = `${inv.index_currency}|${inv.currency}|${cur}|${date}`
+      if (!cache[key]) cache[key] = await paymentDateRates(inv, cur, date)
+      return cache[key]
+    }
   }
 
   const creditName = (creditId: string) =>
@@ -1920,6 +1977,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setError(`${err.message}. Ništa nije sačuvano.`)
       setPosting(false)
       return
+    }
+    const indexedRatesFor = makeIndexedRates()
+    {
+      const why = await indexedRefusal(validRows, indexedRatesFor, 'Ništa nije sačuvano.')
+      if (why) { setError(why); setPosting(false); return }
     }
 
     // ── The movements this statement would record, weighed first ──────────
@@ -2478,7 +2540,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (row.tx_type === 'invoice_payment' && row.linked_invoice_id && newTx?.id) {
           // Fetch invoice to determine correct rate
           const { data: inv } = await supabase.from('invoices')
-            .select('id, invoice_number, type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, project_id, advance_deducted')
+            .select('id, invoice_number, type, document_type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, index_currency, index_amount, project_id, advance_deducted')
             .eq('id', row.linked_invoice_id).single()
 
           if (inv) {
@@ -2518,14 +2580,34 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             // currency difference. See services/settleInvoice.ts.
             const rowRsd = rowBook.amount_rsd
             const alreadyOwn = Math.max(0, invStatus?.paid_amount ?? 0)
-            const settlement = settlementFor({
+
+            // AN INVOICE INDEXED TO ANOTHER CURRENCY is settled at that
+            // currency's rate on the line's date, measured in it, and its
+            // difference is booked below by itself (services/indexedPayment.ts).
+            let indexedPart: IndexedPart | null = null
+            if (!rowPreBooks && settlesAsIndexed(inv)) {
+              let rates: PaymentRates
+              try {
+                rates = await indexedRatesFor(inv, cur, row.date)
+              } catch (err) {
+                throw new Error(`Stavka ${row.date}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${rateRefusal(inv, row.date, err)}`)
+              }
+              const outstanding = outstandingOwn({ ...inv, paid_amount: alreadyOwn, adjustments, advance_used: advanceUsed })
+              // remaining_index is the view's own formula over this outstanding figure
+              const viewed = { ...inv, remaining_index: null }
+              indexedPart = settleIndexedPart({
+                invoice: viewed, outstanding, remainingIndex: remainingIndexOf(viewed, outstanding),
+                paymentLeft: amount, rates,
+                paymentBook: { exchangeRate: Number(rowBook.exchange_rate), eurRate: Number(rowBook.eur_rate) },
+              })
+            }
+            const settlement = indexedPart ? null : settlementFor({
               invoice: { ...inv, paid_amount: alreadyOwn, adjustments, advance_used: advanceUsed },
               paymentCurrency: row.currency || defaultCurrency,
               paymentOwn: amount,
               paymentRsd: rowRsd,
             })
-            const allocOrig = settlement.own
-            const allocRsd = settlement.rsd
+            const allocOrig = indexedPart ? indexedPart.settlement.allocatedOwn : settlement!.own
 
             // What this invoice will hold once the writes below are done:
             // whatever already settled part of it, plus this row, plus a
@@ -2544,6 +2626,19 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             if (linkErr && rowPreBooks) throw preBooksLinkError(`Stavka ${row.date}: ${PRE_BOOKS_PICK_TEXT.linkFailedTakenBack(rowPreBooks, booksStart as string, linkErr.message)}`)
             if (linkErr) throw new Error(`Stavka ${row.date}: plaćanje je proknjiženo, ali nije povezano sa fakturom ${inv.invoice_number || 'bez broja'}: ${linkErr.message}`)
 
+            // The indexed invoice's difference, at once and by itself.
+            if (indexedPart) {
+              try {
+                willHold += await postIndexedPart(supabase, {
+                  paymentId: newTx.id, companyId: company, bankId: bank, partnerId: partnerId || null,
+                  date: row.date, statementNumber: statementNumber || null,
+                  script: quickFillScripts.find(sc => sc.id === row.fx_script_id) || findCurrencyDifference(quickFillScripts),
+                }, inv, indexedPart)
+              } catch (err: any) {
+                throw new Error(`Stavka ${row.date}: plaćanje je proknjiženo i povezano sa fakturom ${inv.invoice_number || 'bez broja'}, ali njena kursna razlika nije: ${err?.message || err}`)
+              }
+            }
+
             // ── The currency difference ──────────────────────────────────
             //
             // A gain is linked, because nothing else will close the rest of
@@ -2552,11 +2647,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             // The shortfall in the bill's own currency, converted once to RSD
             // at the invoice's rate — not read off the book remainder, which
             // carries every earlier payment's rate.
-            const shortfallOwn = settlement.leftOnInvoice
+            // Not for an indexed invoice: its difference is booked above.
+            const shortfallOwn = settlement ? settlement.leftOnInvoice : 0
             const difference = differenceFor({
-              invoiceShortfall: toRsd(shortfallOwn, inv),
+              invoiceShortfall: settlement ? toRsd(shortfallOwn, inv) : 0,
               // The line at its own rate, less the allocation at the invoice's.
-              paymentUnallocated: rowRsd - allocRsd,
+              paymentUnallocated: settlement ? rowRsd - settlement.rsd : 0,
               currency: 'RSD',
               // A receipt short of a revenue billing is a loss, not a gain.
               invoiceType: inv.type ?? null,
@@ -2564,7 +2660,7 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             const fxScript = quickFillScripts.find(sc => sc.id === row.fx_script_id)
               || findCurrencyDifference(quickFillScripts)
 
-            if (row.fx_book && isBookable(difference) && fxScript) {
+            if (settlement && row.fx_book && isBookable(difference) && fxScript) {
               // The LINKED side - the rest of the invoice: a gain on a
               // supplier's bill, a loss on a revenue billing.
               const isGain = difference.linksToInvoice
@@ -2859,6 +2955,11 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       setPosting(false)
       return
     }
+    const indexedRatesFor = makeIndexedRates()
+    {
+      const why = await indexedRefusal([...editable, ...owedRows], indexedRatesFor, 'Ništa nije promenjeno.')
+      if (why) { setError(why); setPosting(false); return }
+    }
 
     // A save is many writes and not one transaction, so anything certain to be
     // refused is checked before the first one. A closed month is the likeliest:
@@ -2979,11 +3080,45 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
      * Throws with the reason, nothing written, when the invoice cannot be
      * read or the link is refused.
      */
-    const writeLink = async (txId: string, owed: OwedLink) => {
+    const writeLink = async (txId: string, owed: OwedLink, row: StatementRow) => {
       const { data: inv, error: invErr } = await supabase.from('invoices')
-        .select('id, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
+        .select('id, invoice_number, type, document_type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, index_currency, index_amount, project_id, advance_deducted')
         .eq('id', owed.invoice_id).single()
       if (invErr || !inv) throw new Error(invErr?.message || 'faktura nije pronađena')
+      // Indexed to another currency: settled at its rate on the row's date,
+      // and the difference booked with the link (services/indexedPayment.ts).
+      if (!owed.preBooks && settlesAsIndexed(inv)) {
+        const date = owed.date || row.date
+        const rates = await indexedRatesFor(inv, owed.currency, date)
+        // The payment's own book rates, at its date: what its difference is booked at.
+        const payBook = await bookRow(owed.own, owed.currency, date)
+        const { data: st, error: stErr } = await supabase.from('v_invoice_status')
+          .select('paid_amount, adjustments, advance_used, remaining_index').eq('id', inv.id).maybeSingle()
+        if (stErr) throw stErr
+        const outstanding = outstandingOwn({ ...inv, paid_amount: st?.paid_amount ?? 0, adjustments: st?.adjustments ?? 0, advance_used: st?.advance_used ?? 0 })
+        const viewed = { ...inv, remaining_index: st?.remaining_index }
+        const part = settleIndexedPart({
+          invoice: viewed, outstanding, remainingIndex: remainingIndexOf(viewed, outstanding),
+          paymentLeft: owed.own, rates,
+          paymentBook: { exchangeRate: Number(payBook.exchange_rate), eurRate: Number(payBook.eur_rate) },
+        })
+        const { error: linkErr } = await supabase.from('invoice_transaction_links').insert({
+          invoice_id: owed.invoice_id, transaction_id: txId, ...linkAmountsFromOwn(part.settlement.allocatedOwn, inv),
+        })
+        if (linkErr) throw linkErr
+        try {
+          await postIndexedPart(supabase, {
+            paymentId: txId, companyId: company, bankId: bank, partnerId: owed.partner_id ?? row.partner_id ?? null,
+            date, statementNumber: statementNumber || null,
+            script: quickFillScripts.find(sc => sc.id === row.fx_script_id) || findCurrencyDifference(quickFillScripts),
+          }, inv, part)
+        } catch (err: any) {
+          setRows(prev => prev.map(r => (r.id === row.id ? { ...r, link_owed: undefined } : r)))
+          throw new DifferenceNotPosted(`Stavka ${row.date} je proknjižena i povezana sa fakturom ${inv.invoice_number || 'bez broja'}, `
+            + `ali njena kursna razlika nije: ${err?.message || err}`)
+        }
+        return
+      }
       const edited = settlementFor({
         invoice: inv, paymentCurrency: owed.currency, paymentOwn: owed.own, paymentRsd: owed.rsd,
       })
@@ -3018,7 +3153,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             const { data: links } = await supabase.from('invoice_transaction_links')
               .select('invoice_id').eq('transaction_id', removed.id)
             for (const l of links || []) touchedInvoices.add(l.invoice_id)
-            await supabase.from('invoice_transaction_links').delete().eq('transaction_id', removed.id)
+            // A refusal here (a locked period) stops the removal: the row is
+            // not deleted with its links still standing.
+            const { error: unlinkErr } = await supabase.from('invoice_transaction_links').delete().eq('transaction_id', removed.id)
+            if (unlinkErr) {
+              throw new Error(`Stavka ${removed.date} nije mogla da se ukloni: njene veze sa fakturama nisu mogle da se obrišu (${unlinkErr.message}).`)
+            }
           }
           const del = await softDeleteRow(supabase, removed.source, removed.id)
           if (!del.ok) throw new Error(del.message)
@@ -3042,8 +3182,9 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
       for (const row of owedRows) {
         const owed = row.link_owed as OwedLink
         try {
-          await writeLink(row.tx_id as string, owed)
+          await writeLink(row.tx_id as string, owed, row)
         } catch (err) {
+          if (err instanceof DifferenceNotPosted) throw err
           throw linkOwedError(row, owed, err)
         }
         touchedInvoices.add(owed.invoice_id)
@@ -3142,10 +3283,12 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
             invoice_id: row.linked_invoice_id,
             invoice_number: rowPreBooks?.documentNumber ?? (openInvoices.find(i => i.id === row.linked_invoice_id)?.invoice_number || ''),
             currency: cur, own: amount, rsd: rowBook.amount_rsd, preBooks: rowPreBooks,
+            date: row.date, partner_id: partnerId,
           }
           try {
-            await writeLink(txId, owed)
+            await writeLink(txId, owed, original)
           } catch (err) {
+            if (err instanceof DifferenceNotPosted) throw err
             throw linkOwedError(original, owed, err)
           }
           touchedInvoices.add(row.linked_invoice_id)
@@ -3224,6 +3367,14 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         if (numErr) throw numErr
         if (!renumbered || renumbered.length !== ids.length) {
           throw new Error(`Broj izvoda je upisan na ${renumbered?.length ?? 0} od ${ids.length} sačuvanih stavki.`)
+        }
+        // The currency differences these payments booked against indexed
+        // invoices are not lines of the statement, but are filed under it.
+        const { error: diffNumErr } = await supabase.from('transactions')
+          .update({ statement_number: statementNumber || null })
+          .in('index_difference_of_tx', ids).is('deleted_at', null)
+        if (diffNumErr) {
+          throw new Error(`Broj izvoda je upisan na stavke, ali ne i na njihove kursne razlike (${diffNumErr.message}).`)
         }
       }
 
@@ -4048,6 +4199,38 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
                                   {' · '}Preostalo: <strong>{fmtMoney(outstandingOwn(linkedInvoice), linkedInvoice.currency || 'RSD')}</strong>
                                 </div>
                               )}
+                              {(() => {
+                                // Indexed: settled at the index currency's rate
+                                // on the line's date, the difference booked by
+                                // itself. Only the template is asked.
+                                if (!linkedInvoice || !settlesAsIndexed(linkedInvoice)) return null
+                                const script = fxScripts.find(sc => sc.id === row.fx_script_id)
+                                  || findCurrencyDifference(fxScripts)
+                                return (
+                                  <div style={s.fxBox}>
+                                    <div style={{ ...s.fxNote, marginTop: 0 }}>
+                                      Faktura {linkedInvoice.invoice_number || 'bez broja'} je vezana za {linkedInvoice.index_currency}:
+                                      zatvara se po kursu {linkedInvoice.index_currency} na dan {row.date ? srDate(row.date) : 'stavke'}, a njena
+                                      kursna razlika se knjiži automatski.
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+                                      <span style={{ fontSize: '11.5px', color: DIALOG.dim, whiteSpace: 'nowrap' as const }}>Razvrstaj kao</span>
+                                      <select style={{ ...s.select, flex: 1 }} value={script?.id || ''}
+                                        onChange={e => updateRow(row.id, { fx_script_id: e.target.value })}>
+                                        {fxScripts.length === 0 && <option value="">Nema sačuvanih šablona</option>}
+                                        {fxScripts.map(sc => (
+                                          <option key={sc.id} value={sc.id}>{sc.name} — {sc.pl_category}</option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    {!script && (
+                                      <div style={{ ...s.fxNote, color: DIALOG.red }}>
+                                        Nema šablona za kursne razlike, pa nema klasifikacije pod kojom bi se ovo proknjižilo.
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })()}
                               {(() => {
                                 // An invoice indexed to another currency never
                                 // settles exactly. What is left is not a part
