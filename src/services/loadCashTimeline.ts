@@ -255,8 +255,36 @@ export async function loadCashTimeline(
         + 'nisu uključene u odlive po datumima.')
   }
 
+  // ── An open indexed invoice is owed at today's rate ───────────────────
+  //
+  // Its remaining index amount at today's rate, and in the page's currency
+  // at today's rate too (services/indexedToday.ts): each currency asked
+  // once, through getRate, for both sides (bills going out, invoices coming
+  // in), and only when an indexed invoice is open. Where a rate is missing
+  // the invoice is dated at its booked figure, as before, and `indexedNote`
+  // says so. Never guessed.
+  const toPrice = currenciesToPrice(invRows)
+  const todayRates: TodayRates = toPrice.length > 0
+    ? await loadTodayRates([...toPrice, cur], req.today)
+    : new Map()
+  let indexedRateMissing = false
+  /** Units of the page's currency per unit of `currency` today, or null. */
+  const inCurToday = (currency: string | null | undefined): number | null => {
+    const own = todayRates.get(currency || 'RSD')
+    const page = todayRates.get(cur)
+    return typeof own === 'number' && typeof page === 'number' && page > 0 ? own / page : null
+  }
+  const tagged = (v: any, label: string) => (v.index_currency ? `${label} (${indexedTag(v.index_currency)})` : label)
+
   // ── In: what investors and tenants are expected to pay ─────────────────
-  const receivables = receivableInflows(invRows, req.currentMonth, cur)
+  const receivables = receivableInflows(invRows, req.currentMonth, cur, (r: any) => {
+    const indexed = indexedToday(r, 0, todayRates)
+    if (!indexed) return null
+    const per = inCurToday(r.currency)
+    const today = indexed.value !== null && per !== null
+    if (!today) indexedRateMissing = true
+    return { amount: today ? cents(indexed.value! * per!) : null, tag: indexedTag(indexed.indexCurrency) }
+  })
   if (receivables.overdue > 0) {
     notes.push(
       `${countOf(receivables.overdue, 'izlazna faktura je', 'izlazne fakture su', 'izlaznih faktura je')} u kašnjenju; `
@@ -308,26 +336,9 @@ export async function loadCashTimeline(
     }
   }
 
-  // ── An open indexed bill is owed at today's rate ──────────────────────
-  //
-  // Its remaining index amount at today's rate, and in the page's currency
-  // at today's rate too (services/indexedToday.ts): each currency asked
-  // once, through getRate, and only when an indexed bill is open. Where a
-  // rate is missing the bill is dated at its booked figure, as before, and
-  // `indexedNote` says so. Never guessed.
+  // An open indexed bill is dated at its value today, at the rates read
+  // above for both sides.
   const bills = invRows.filter((v: any) => v.type === 'expense')
-  const toPrice = currenciesToPrice(bills)
-  const todayRates: TodayRates = toPrice.length > 0
-    ? await loadTodayRates([...toPrice, cur], req.today)
-    : new Map()
-  let indexedRateMissing = false
-  /** Units of the page's currency per unit of `currency` today, or null. */
-  const inCurToday = (currency: string | null | undefined): number | null => {
-    const own = todayRates.get(currency || 'RSD')
-    const page = todayRates.get(cur)
-    return typeof own === 'number' && typeof page === 'number' && page > 0 ? own / page : null
-  }
-  const tagged = (v: any, label: string) => (v.index_currency ? `${label} (${indexedTag(v.index_currency)})` : label)
 
   const dated = datedByMonth([
     ...instalments.flatMap((i: any): DatedOutflow[] => {

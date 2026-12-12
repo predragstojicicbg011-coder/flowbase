@@ -388,6 +388,15 @@ export interface ReceivableRow {
 }
 
 /**
+ * What an open receivable is expected at instead of its booked remainder: an
+ * invoice indexed to a foreign currency is owed its value today
+ * (indexedToday.ts). `amount` is in the display currency, null where today's
+ * rate is missing (the booked figure then stands); `tag` is appended to the
+ * label either way. Null for a plain invoice.
+ */
+export type ReceivableToday = (row: ReceivableRow) => { amount: number | null; tag: string } | null
+
+/**
  * Open revenue invoices as dated inflows: what each investor or tenant still
  * owes (`remaining_*`, which already nets out the advance deducted and what
  * was paid), on its due date — its invoice date when it has none. One
@@ -399,6 +408,7 @@ export interface ReceivableRow {
  */
 export function receivableInflows(
   rows: readonly ReceivableRow[], currentMonth: MonthKey, currency: DisplayCurrency,
+  today?: ReceivableToday,
 ): { items: DatedInflow[]; unconverted: number; overdue: number } {
   const items: DatedInflow[] = []
   let unconverted = 0
@@ -409,7 +419,8 @@ export function receivableInflows(
     // plan still carries that money.
     if (!isReceivable({ type: r.type ?? null, document_type: r.document_type })) continue
     if (r.calculated_status !== 'unpaid' && r.calculated_status !== 'partial') continue
-    const remaining = pickAmount(r, currency, 'remaining')
+    const priced = today ? today(r) : null
+    const remaining = priced && priced.amount !== null ? priced.amount : pickAmount(r, currency, 'remaining')
     if (remaining === null) { unconverted++; continue }
     if (!(remaining > 0)) continue
     const due = String(r.due_date || r.invoice_date || '').slice(0, 10)
@@ -418,7 +429,7 @@ export function receivableInflows(
     if (late) overdue++
     items.push({
       date: late ? start : due,
-      label: [r.partner_name || '—', r.invoice_number].filter(Boolean).join(' · '),
+      label: [r.partner_name || '—', r.invoice_number].filter(Boolean).join(' · ') + (priced ? ` (${priced.tag})` : ''),
       amount: cents(remaining),
       kind: 'invoice',
       ...(late ? { overdue: true } : {}),

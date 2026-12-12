@@ -147,3 +147,36 @@ describe('faktura vezana za valutu na novčanom toku', () => {
     expect(getRate()).not.toHaveBeenCalled()
   })
 })
+
+describe('izlazna faktura vezana za valutu na novčanom toku', () => {
+  const receivable = (over: Record<string, unknown> = {}) => bill({
+    id: 'r1', partner_name: 'Kupac Jedan', invoice_number: 'IZ-1', type: 'revenue', due_date: '2027-04-10', ...over,
+  })
+
+  it('očekuje se po vrednosti danas, sa oznakom', async () => {
+    Object.assign(mockRates, { EUR: 118.25 })
+    const loaded = await run([receivable(), bill()])
+    expect(loaded.datedIn['2027-04'].items).toEqual([
+      { date: '2027-04-10', label: 'Kupac Jedan · IZ-1 (vezano za EUR)', amount: 118250, kind: 'invoice' },
+    ])
+    expect(loaded.indexedNote).toBeNull()
+    // Both sides priced with one question per currency.
+    expect(getRate().mock.calls.map(c => c[0])).toEqual(['EUR'])
+  })
+
+  it('u evrima: vrednost danas po današnjem kursu evra', async () => {
+    Object.assign(mockRates, { EUR: 118.25 })
+    const loaded = await run([receivable()], 'EUR')
+    expect(loaded.datedIn['2027-04'].items).toEqual([
+      { date: '2027-04-10', label: 'Kupac Jedan · IZ-1 (vezano za EUR)', amount: 1000, kind: 'invoice' },
+    ])
+  })
+
+  it('bez današnjeg kursa zadržava knjiženi iznos i kaže to', async () => {
+    const loaded = await run([receivable()])
+    expect(loaded.datedIn['2027-04'].items).toEqual([
+      { date: '2027-04-10', label: 'Kupac Jedan · IZ-1 (vezano za EUR)', amount: 117000, kind: 'invoice' },
+    ])
+    expect(loaded.indexedNote).toBe(MISSING)
+  })
+})
