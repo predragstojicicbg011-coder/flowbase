@@ -33,6 +33,11 @@
 --      its own link deleted with it; an entry deleted by itself, an
 --      ordinary edit, a link's figure changed and another pair touch
 --      nothing; the two columns are null together.
+--   5. the three interactions the migration's header promises: a closed
+--      period refuses the release (and the link delete with it);
+--      delete_statement_cascade releases the entries of the statement's
+--      payments; a paired gain linked to a spread bill is never muted, while
+--      the bill's own cost linked the same way is.
 
 \set ON_ERROR_STOP on
 
@@ -556,6 +561,73 @@ begin
       '4j: anon may call the release';
   end;
   raise notice '4 ok';
+
+  -- ── 5. the three interactions the migration's header promises ──
+  declare
+    v_b1 uuid; v_p uuid; v_q uuid; v_d1 uuid; v_d2 uuid; v_batch uuid := 'b0000000-0000-4000-8000-0000000006d1'; v_res jsonb;
+  begin
+    -- 5a. a closed period refuses the release, and with it the link delete that asked for it: the entry is
+    --     dated in a closed month (the payment and the bill are not), so only the release can be what refuses.
+    v_b1 := pg_temp.idx_bill(v_co, v_pt[28], 'IDX-5A', 'RSD', 11700.00, 11700.00, 97.50, 'EUR', 100.00, true);
+    v_p := pg_temp.idx_payment(v_b1, 11800.00);
+    update public.transactions set transaction_date = '2026-10-30' where id = v_p;
+    v_d1 := pg_temp.idx_diff(v_p, v_b1, 100.00, false);
+    insert into public.feature_flags (name, enabled) values ('period_lock', true)
+      on conflict (name) do update set enabled = true;
+    insert into public.closed_periods (company_id, period) values (v_co, '2026-11-01');
+    v_got := pg_temp.idx_try(format('delete from public.invoice_transaction_links where transaction_id = %L and invoice_id = %L', v_p, v_b1));
+    assert v_got = '23514 ', format('5a: the link delete in a closed month answered %s', v_got);
+    assert pg_temp.idx_live(v_d1) and pg_temp.idx_links(v_p) = 1, '5a: the link or the entry went past the lock';
+    delete from public.closed_periods where company_id = v_co;
+    delete from public.invoice_transaction_links where transaction_id = v_p and invoice_id = v_b1;
+    assert not pg_temp.idx_live(v_d1), '5a: unlocked, the entry stayed';
+
+    -- 5b. delete_statement_cascade, as the administrator calls it: the statement's payment goes, and with it
+    --     both its entries -- the cash loss and the linked gain with its own link; a payment outside the
+    --     statement keeps its entry.
+    v_b1 := pg_temp.idx_bill(v_co, v_pt[29], 'IDX-5B', 'RSD', 11700.00, 11700.00, 97.50, 'EUR', 100.00, true);
+    v_p := pg_temp.idx_payment(v_b1, 11600.00);
+    update public.transactions set import_batch_id = v_batch, status = 'posted' where id = v_p;
+    v_d1 := pg_temp.idx_diff(v_p, v_b1, 100.00, true);
+    v_d2 := pg_temp.idx_diff(v_p, v_b1, 3.00, false);
+    v_q := pg_temp.idx_payment(pg_temp.idx_bill(v_co, v_pt[29], 'IDX-5B-2', 'RSD', 11700.00, 11700.00, 97.50, 'EUR', 100.00, true), 11800.00);
+    v_n := (select count(*) from public.transactions t where t.index_difference_of_tx = v_q);
+    perform pg_temp.idx_diff(v_q, (select l.invoice_id from public.invoice_transaction_links l where l.transaction_id = v_q), 100.00, false);
+    execute 'set local role authenticated';
+    v_res := public.delete_statement_cascade(v_batch::text, null);
+    execute 'reset role';
+    assert not pg_temp.idx_live(v_p), format('5b: the statement''s payment stayed: %s', v_res);
+    assert not pg_temp.idx_live(v_d1) and not pg_temp.idx_live(v_d2) and pg_temp.idx_links(v_d1) = 0,
+      format('5b: an entry of the statement''s payment stayed: %s %s %s', pg_temp.idx_live(v_d1), pg_temp.idx_live(v_d2), pg_temp.idx_links(v_d1));
+    assert (select count(*) from public.transactions t where t.index_difference_of_tx = v_q and t.deleted_at is null) = v_n + 1
+       and pg_temp.idx_live(v_q), '5b: a payment outside the statement, or its entry, went';
+    assert (pg_temp.idx_row(v_b1) ->> 'paid_amount')::numeric = 0, format('5b after: %s', pg_temp.idx_row(v_b1));
+
+    -- 5c. a paired gain linked to a spread bill keeps its P&L and is listed on no spread: it is its own
+    --     P&L, not the bill's cost. The bill's own cost linked the same way is muted there (the rule is live).
+    v_b1 := pg_temp.idx_bill(v_co, v_pt[30], 'IDX-5C', 'RSD', 11700.00, 11700.00, 97.50, 'EUR', 100.00, true);
+    perform pg_temp.idx_as(v_admin);
+    execute 'set local role authenticated';
+    perform public.set_invoice_spread(v_b1, 3, '2026-10-01');
+    execute 'reset role';
+    v_p := pg_temp.idx_payment(v_b1, 11600.00);
+    v_d1 := pg_temp.idx_diff(v_p, v_b1, 100.00, true);
+    assert (select t.pl_impact from public.transactions t where t.id = v_d1),
+      '5c: the gain linked to a spread bill lost its P&L';
+    assert (select not (v_d1 = any (coalesce(i.spread_muted_tx_ids, '{}') || coalesce(i.spread_later_muted_tx_ids, '{}')))
+              from public.invoices i where i.id = v_b1), '5c: the gain is listed as muted';
+    insert into public.transactions (company_id, partner_id, transaction_date, type, tx_subtype, currency, amount,
+                                     exchange_rate, amount_rsd, eur_rate, amount_eur, pl_impact, pl_category, cf_type, status)
+    values (v_co, v_pt[30], '2026-11-02', 'direct', 'expense', 'RSD', 100.00, 1, 100.00, 120, 0.83, true, 'Finansije', 'one_time', 'posted')
+    returning id into v_q;
+    insert into public.invoice_transaction_links (invoice_id, transaction_id, allocated_amount, allocated_amount_rsd, allocated_amount_eur)
+    values (v_b1, v_q, 100.00, 100.00, 0.83);
+    assert (select not t.pl_impact from public.transactions t where t.id = v_q)
+       and (select v_q = any (i.spread_later_muted_tx_ids) from public.invoices i where i.id = v_b1),
+      '5c: the bill''s own cost linked to the spread was not muted -- the check above proves nothing';
+    assert (select t.pl_impact from public.transactions t where t.id = v_d1), '5c: muting the cost reached the gain';
+  end;
+  raise notice '5 ok';
 
   perform pg_temp.idx_commit_checks();
   perform pg_temp.idx_as(null);
