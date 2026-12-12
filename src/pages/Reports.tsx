@@ -317,6 +317,11 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   const overdueCount = filtered.filter(i => isOverdueAt(i, effectiveDate)).length
   // ── The bill as a payment line sees it ──────────────────────────────────
   const billOf = (inv: any): PayableBill => {
+    // `reserved` is in BOOKED terms: what the extension already set aside for
+    // this bill elsewhere, as booked. On an indexed bill it is taken off the
+    // value today below as it is, not read at today's rate; the extension that
+    // reserves (MCFlow's payment orders, Task 7 of plan 2026-12-12) is where
+    // the two are reconciled. Unchanged here on purpose.
     const reserved = ext?.reserved?.(inv.id) ?? 0
     // An indexed bill with today's rate is owed its value today, and a line
     // may pay up to 1% more, so a rate move between the order and the payment
