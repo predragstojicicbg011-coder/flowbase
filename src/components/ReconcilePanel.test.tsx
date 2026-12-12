@@ -19,6 +19,7 @@ interface Call {
   op: 'select' | 'upsert' | 'update'
   payload?: any
   filters: [string, any][]
+  nulls: [string, any][]
 }
 
 /**
@@ -31,13 +32,14 @@ interface Call {
  */
 function stubSupabase(rows: Record<string, any[]>, calls: Call[]) {
   const from = (table: string) => {
-    const call: Call = { table, op: 'select', filters: [] }
+    const call: Call = { table, op: 'select', filters: [], nulls: [] }
 
     const settle = (one: boolean) => {
       calls.push(call)
       const all = (rows[table] || []).filter(r =>
         call.filters.every(([col, val]) =>
-          Array.isArray(val) ? val.includes(r[col]) : r[col] === val))
+          Array.isArray(val) ? val.includes(r[col]) : r[col] === val)
+        && call.nulls.every(([col, val]) => (r[col] ?? null) === val))
       return Promise.resolve({ data: one ? (all[0] ?? null) : all, error: null })
     }
 
@@ -50,7 +52,9 @@ function stubSupabase(rows: Record<string, any[]>, calls: Call[]) {
       },
       eq: (col: string, val: any) => { call.filters.push([col, val]); return q },
       in: (col: string, val: any) => { call.filters.push([col, val]); return q },
+      is: (col: string, val: any) => { call.nulls.push([col, val]); return q },
       order: () => q,
+      limit: () => q,
       single: () => settle(true),
       maybeSingle: () => settle(true),
       then: (onOk: any, onErr?: any) => settle(false).then(onOk, onErr),
@@ -411,5 +415,116 @@ describe('a payment that already pays another bill', () => {
     fireEvent.click(screen.getByText(/Sačuvaj i upari/))
     expect(await screen.findByText(/Nema šta da se sačuva: svaka raspodela je 0\./)).toBeInTheDocument()
     expect(written()).toBeUndefined()
+  })
+})
+
+// ─── An invoice with rows of its own keeps its P&L off ──────────────────────
+//
+// An invoice whose cost is carried by rows of its own -- a payroll payable's
+// rows, or the months of a spread cost -- is refused pl_impact = true by the
+// database (PARENT_PL). The panel must not ask, or reconciling a payroll
+// payable would fail on its very last step.
+
+describe('the P&L flag of the invoice that is reconciled', () => {
+  const plOn = () => calls.find(c => c.table === 'invoices' && c.op === 'update'
+    && JSON.stringify(c.payload) === JSON.stringify({ pl_impact: true }))
+  const txUpdate = () => calls.find(c => c.table === 'transactions' && c.op === 'update')
+
+  it('does not turn P&L on for a payroll payable, whose rows carry its cost', async () => {
+    const payable = invoice({ note: 'Obaveza za zarade [knjiženje p-1]', pl_impact: false })
+    rows = {
+      transactions: [payment()],
+      v_invoice_status: [payable],
+      invoice_transaction_links: [],
+      invoices: [payable,
+        { id: 'row-1', parent_invoice_id: 'inv1', note: 'Neto zarada [knjiženje p-1]' },
+        { id: 'row-2', parent_invoice_id: 'inv1', note: 'Porez [knjiženje p-1]' }],
+    }
+    install()
+    panel()
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(txUpdate()).toBeDefined())
+    expect(plOn()).toBeUndefined()
+    expect(txUpdate()!.payload).toEqual({ pl_impact: false, status: 'reconciled' })
+    expect(written()).toBeDefined()
+  })
+
+  it('does not turn P&L on for an invoice whose cost is spread over months', async () => {
+    const spread = invoice({ spread_months: 12, pl_impact: false })
+    rows = {
+      transactions: [payment()],
+      v_invoice_status: [spread],
+      invoice_transaction_links: [],
+      invoices: [spread, { id: 'month-1', parent_invoice_id: 'inv1' }],
+    }
+    install()
+    panel()
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(txUpdate()).toBeDefined())
+    expect(plOn()).toBeUndefined()
+  })
+
+  it('asks only for live rows, one is enough', async () => {
+    rows = {
+      transactions: [payment()],
+      v_invoice_status: [invoice()],
+      invoice_transaction_links: [],
+      invoices: [invoice(), { id: 'row-1', parent_invoice_id: 'inv1' }],
+    }
+    install()
+    panel()
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(txUpdate()).toBeDefined())
+    const probe = calls.find(c => c.table === 'invoices' && c.op === 'select'
+      && c.filters.some(([col, val]) => col === 'parent_invoice_id' && val === 'inv1'))
+    expect(probe).toBeDefined()
+    expect(probe!.nulls).toEqual([['deleted_at', null]])
+  })
+
+  it('counts only live rows: a deleted row of its own leaves the P&L flag to be set', async () => {
+    rows = {
+      transactions: [payment()],
+      v_invoice_status: [invoice()],
+      invoice_transaction_links: [],
+      invoices: [invoice(), { id: 'row-1', parent_invoice_id: 'inv1', deleted_at: '2026-12-01T00:00:00Z' }],
+    }
+    install()
+    panel()
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(plOn()).toBeDefined())
+  })
+
+  it('still turns P&L on for a plain invoice', async () => {
+    rows = {
+      transactions: [payment()],
+      v_invoice_status: [invoice()],
+      invoice_transaction_links: [],
+      invoices: [invoice()],
+    }
+    install()
+    panel()
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(plOn()).toBeDefined())
+  })
+
+  it('does the same when the invoice is the source of the reconciliation', async () => {
+    const payable = invoice({ note: 'Obaveza za zarade [knjiženje p-1]' })
+    rows = {
+      invoices: [payable, { id: 'row-1', parent_invoice_id: 'inv1' }],
+      v_invoice_status: [payable],
+      transactions: [payment()],
+      invoice_transaction_links: [],
+    }
+    install()
+    panel('invoice', 'inv1')
+    await link()
+    fireEvent.click(screen.getByText(/Sačuvaj i upari/))
+    await waitFor(() => expect(txUpdate()).toBeDefined())
+    expect(plOn()).toBeUndefined()
   })
 })

@@ -2602,7 +2602,7 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
 
             // Fetch invoice details including is_indexed flag
             const { data: inv } = await supabase.from('invoices')
-              .select('id, invoice_number, type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted')
+              .select('id, invoice_number, type, amount, amount_rsd, amount_eur, currency, exchange_rate, eur_rate, is_indexed, advance_deducted, spread_months')
               .eq('id', invoiceId).single()
             if (!inv) continue
 
@@ -2695,9 +2695,13 @@ export default function BulkImport({ onClose, onImported, onEditStatement }: Pro
               .update({ status: invStatus, updated_at: new Date().toISOString() })
               .eq('id', invoiceId)
 
-            // Auto-close children if parent is fully paid
-            const { data: children } = await supabase.from('invoices')
-              .select('id, amount, amount_rsd, advance_deducted').eq('parent_invoice_id', invoiceId)
+            // Auto-close children if parent is fully paid. Only a payroll
+            // payable's rows mirror it: a spread bill's rows are the months
+            // of one cost and are never paid on their own.
+            const { data: children } = inv.spread_months
+              ? { data: null }
+              : await supabase.from('invoices')
+                .select('id, amount, amount_rsd, advance_deducted').eq('parent_invoice_id', invoiceId)
             if (children && children.length > 0) {
               if (invStatus === 'paid') {
                 for (const child of children) {

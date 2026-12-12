@@ -402,11 +402,20 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
         if (linkErr) throw new PostFailure('raspodela', linkErr.message)
         completed.push({ label: countOf(completed.length + 1, 'raspodela', 'raspodele', 'raspodela') })
 
-        // Invoice becomes P&L source, transaction loses P&L impact
-        const { error: invErr } = await supabase.from('invoices')
-          .update({ pl_impact: true })
-          .eq('id', invoiceId)
-        if (invErr) throw new PostFailure('P&L oznaka fakture', invErr.message)
+        // Invoice becomes P&L source, transaction loses P&L impact. An
+        // invoice that has live rows of its own -- a payroll payable's rows,
+        // or the months of a spread cost (a plan of instalments has none) --
+        // carries its P&L in them, and the database refuses the flag on it
+        // (PARENT_PL), so it is left as it is.
+        const { data: ownRows, error: ownErr } = await supabase.from('invoices')
+          .select('id').eq('parent_invoice_id', invoiceId).is('deleted_at', null).limit(1)
+        if (ownErr) throw new PostFailure('P&L oznaka fakture', ownErr.message)
+        if (!ownRows || ownRows.length === 0) {
+          const { error: invErr } = await supabase.from('invoices')
+            .update({ pl_impact: true })
+            .eq('id', invoiceId)
+          if (invErr) throw new PostFailure('P&L oznaka fakture', invErr.message)
+        }
 
         const { error: txErr } = await supabase.from('transactions')
           .update({ pl_impact: false, status: 'reconciled' })
