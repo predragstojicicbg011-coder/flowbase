@@ -25,6 +25,10 @@ import PayrollImportDialog from '../components/PayrollImportDialog'
 import SearchableSelect, { type SelectOption } from '../components/SearchableSelect'
 import { fmtMoney } from '../utils/formatters'
 import { isRefundRow, REFUND_TAG } from '../services/refund'
+import { outstandingOwn } from '../services/settleInvoice'
+import {
+  loadTodayRates, currenciesToPrice, indexedToday, indexedTag, TODAY_MARK, RATE_UNAVAILABLE, type TodayRates,
+} from '../services/indexedToday'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
 import { useProjects } from '../contexts/ProjectsContext'
 import { OVERHEAD_LABEL, projectLabel, projectLabelById } from '../services/projects'
@@ -497,6 +501,25 @@ export default function Transactions() {
   const filteredTransactions = rows.transactions
   const filteredPassthroughs = rows.passthrough
 
+  // An open indexed invoice is owed its index amount at today's rate
+  // (services/indexedToday.ts). The rates of the currencies on this page,
+  // each asked once and kept with the list of currencies they answer, so a
+  // sentence about a missing rate is never said while the rates are loading.
+  const openInvoice = (inv: any) => inv.calculated_status === 'unpaid' || inv.calculated_status === 'partial'
+  const priceKey = currenciesToPrice(filteredInvoices.filter(openInvoice)).sort().join(',')
+  const [todayRates, setTodayRates] = useState<{ key: string; rates: TodayRates }>({ key: '', rates: new Map() })
+  useEffect(() => {
+    if (!priceKey) return
+    let live = true
+    loadTodayRates(priceKey.split(','), today).then(rates => { if (live) setTodayRates({ key: priceKey, rates }) })
+    return () => { live = false }
+  }, [priceKey, today])
+  const ratesReady = !!priceKey && todayRates.key === priceKey
+  const indexedOf = (inv: any) => (ratesReady && openInvoice(inv)
+    ? indexedToday(inv, outstandingOwn({ ...inv, paid_amount: inv.paid_amount ?? 0 }), todayRates.rates)
+    : null)
+  const indexedRateMissing = filteredInvoices.some((inv: any) => indexedOf(inv)?.value === null)
+
   // Summary stats — fetch aggregate data separately (not filtered)
   const [summaryStats, setSummaryStats] = useState({ unpaidTotal: 0, overdueCount: 0, unpairedPt: 0, directWithPL: 0, unpaidCount: 0 })
   useEffect(() => {
@@ -868,6 +891,11 @@ export default function Transactions() {
             </>}
           </div>
         </div>
+                {activeTab === 'invoices' && !loading && indexedRateMissing && (
+          <div role="status" style={{ margin: '0 0 8px', padding: '6px 12px', borderRadius: '8px', background: 'var(--amber-bg)', color: 'var(--amber)', fontSize: '12px' }}>
+            {RATE_UNAVAILABLE}
+          </div>
+        )}
                 <div style={s.tableWrap}>
           {loading ? (
             <div style={{ padding: '18px 16px' }}>
@@ -919,7 +947,16 @@ export default function Transactions() {
                         <td style={s.td}><span style={s.compCell}>{projectLabelById(projects, inv.project_id, inv.project_name)}</span></td>
                         <td style={s.td}><span style={s.compCell}>{inv.company_name || '—'}</span></td>
                         <td style={{ ...s.td, textAlign: 'right' as const }}><span style={s.amtCell}>{fmtMoney(inv.amount || 0, inv.currency)}</span></td>
-                        <td style={{ ...s.td, textAlign: 'right' as const }}><span style={{ ...s.amtCell, color: (pick(inv, 'remaining') ?? 0) > 0.01 ? 'var(--red)' : 'var(--green)' }}>{format(pick(inv, 'remaining'))}</span></td>
+                        <td style={{ ...s.td, textAlign: 'right' as const }}><span style={{ ...s.amtCell, color: (pick(inv, 'remaining') ?? 0) > 0.01 ? 'var(--red)' : 'var(--green)' }}>{format(pick(inv, 'remaining'))}</span>{(() => {
+                          // The booked remainder stays; an indexed invoice's value today sits beside it.
+                          const t = indexedOf(inv)
+                          return t && (
+                            <div style={{ fontSize: '10px', color: 'var(--blue)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>
+                              <span style={{ fontWeight: '600', padding: '0 6px', borderRadius: '20px', background: 'var(--blue-bg)' }}>{indexedTag(t.indexCurrency)}</span>
+                              {t.value !== null && <span style={{ marginLeft: '5px' }}>{`${TODAY_MARK} ${fmtMoney(t.value, inv.currency || 'RSD')}`}</span>}
+                            </div>
+                          )
+                        })()}</td>
                         <td style={s.td}><span style={{ ...s.badge, background: invoiceStatusColors[inv.calculated_status]?.bg, color: invoiceStatusColors[inv.calculated_status]?.color }}>{valueLabel(inv.calculated_status)}</span>{closureNote(inv) && <div style={{ fontSize: '10px', color: 'var(--text-2)', marginTop: '2px', whiteSpace: 'nowrap' as const }}>{closureNote(inv)}</div>}</td>
                         <td style={s.td} onClick={e => e.stopPropagation()}>
                           <div style={{ position: 'relative' }}>
