@@ -31,6 +31,11 @@ import {
 } from '../services/allocationDisplay'
 import { differenceFor, entryNote, isBookable } from '../services/currencyDifference'
 import {
+  settlesAsIndexed, paymentDateRates, settleIndexedPart, proposedPart, remainingIndexOf, postIndexedPart,
+  rateRefusal, templateRefusal, type PaymentRates, type IndexedPart,
+} from '../services/indexedPayment'
+import { srDate } from '../services/currencyService'
+import {
   describeMismatches, mismatches, type Expectation, type Settlement,
 } from '../services/settlementCheck'
 import { orderedForDifference, findCurrencyDifference } from '../services/quickFillStore'
@@ -260,6 +265,17 @@ interface LinkedInvoice {
   project_id?: string | null
   /** 'expense' or 'revenue': which way the payment moves cash, and which way a currency difference goes. */
   type?: string | null
+  /**
+   * An invoice indexed to another currency (20261212120000): the index
+   * columns and the view's `remaining_index`. For such an invoice the field
+   * is what this payment pays toward it, and the link is settled from that
+   * at the payment date's rate (services/indexedPayment.ts).
+   */
+  /** A proforma or an advance invoice settles as plain (settlesAsIndexed). */
+  document_type?: string | null
+  index_currency?: string | null
+  index_amount?: number | null
+  remaining_index?: number | null
   /** A revenue billing's advance deducted, own currency: settled, but not by this or any payment. */
   advance_deducted?: number | null
 }
@@ -502,6 +518,14 @@ export default function TransactionDialog({
   /** Whether to book the leftover as a currency difference when posting. */
   const [bookDifference, setBookDifference] = useState(false)
   const [differenceScriptId, setDifferenceScriptId] = useState('')
+  /**
+   * The payment-date rates of each indexed invoice newly linked here, keyed
+   * on the invoice, with the currency and date they were read for. `why` is
+   * the refusal when NBS has none: never guessed.
+   */
+  const [indexedRates, setIndexedRates] = useState<Record<string, { key: string; rates?: PaymentRates; why?: string }>>({})
+  /** Indexed invoices just ticked, whose figure is proposed once their rate is read. */
+  const indexedToPropose = useRef<Set<string>>(new Set())
   const [invoiceSearch, setInvoiceSearch] = useState('')
 
   // Credit payment
@@ -831,6 +855,49 @@ export default function TransactionDialog({
     if (!amount || parseFloat(amount) <= 0) e.amount = 'Iznos mora biti veći od 0'
     if (currency && parseFloat(amount) > 0 && !book.amounts) e.exRate = book.error || 'Kurs je obavezan'
     if (txType === 'invoice_payment' && linkedInvoices.length === 0) e.linkedInvoices = 'Izaberite bar jednu fakturu koju plaćanje zatvara'
+    // ── Invoices indexed to another currency ──────────────────────────────
+    //
+    // Settled at the payment date's rate with the difference booked at once
+    // (services/indexedPayment.ts). So the rate has to be there, and the
+    // template to book the difference under; neither is guessed. A link this
+    // payment already settled keeps its figure: changed, its difference
+    // booked with it would no longer be true.
+    if (txType === 'invoice_payment') {
+      // A saved payment that settles an indexed invoice is held as it was
+      // settled: its difference was booked at this amount, date, currency,
+      // bank and company. Changed, the difference would no longer be true.
+      const held = transaction ? linkedInvoices.find(l => settlesAsIndexed(l as any)
+        && originalLinks.some(o => o.invoice_id === l.invoice_id)) : undefined
+      if (held) {
+        const changed: string[] = []
+        // The form types a magnitude (a refund's minus goes back on at save).
+        if (Math.abs((parseFloat(amount) || 0) - Math.abs(Number(transaction.amount) || 0)) > 0.005) changed.push('iznos')
+        if ((txDate || '') !== (transaction.transaction_date || '')) changed.push('datum')
+        if ((currency || '') !== (transaction.currency || '')) changed.push('valuta')
+        if ((bankId || '') !== (transaction.bank_id || '')) changed.push('banka')
+        if ((companyId || '') !== (transaction.company_id || '')) changed.push('firma')
+        if (changed.length > 0) {
+          e.linkedInvoices = `Faktura ${held.invoice_number} je vezana za ${held.index_currency}, a ovo plaćanje ju je zatvorilo zajedno sa kursnom razlikom, `
+            + `pa se ovde ne može promeniti: ${changed.join(', ')}. `
+            + 'Odvojite fakturu i sačuvajte, pa je ponovo povežite — kursna razlika se uklanja zajedno sa vezom.'
+        }
+      }
+      for (const l of linkedInvoices) {
+        if (!settlesAsIndexed(l as any)) continue
+        const was = originalLinks.find(o => o.invoice_id === l.invoice_id)
+        if (was) {
+          if (!e.linkedInvoices && Math.abs((was.allocated_own || 0) - (l.allocated_own || 0)) > 0.005) {
+            e.linkedInvoices = `Faktura ${l.invoice_number} je vezana za ${l.index_currency}, a ovo plaćanje ju je zatvorilo zajedno sa kursnom razlikom. `
+              + 'Odvojite fakturu i sačuvajte, pa je ponovo povežite — kursna razlika se uklanja zajedno sa vezom.'
+          }
+          continue
+        }
+        const s = indexedSettlementOf(l)
+        if (s.reading) e.linkedInvoices = `Čita se kurs ${l.index_currency} za ${srDate(txDate)} za fakturu ${l.invoice_number}…`
+        else if (s.why) e.linkedInvoices = s.why
+        else if (!fxScript) e.linkedInvoices = templateRefusal({ invoice_number: l.invoice_number, index_currency: l.index_currency })
+      }
+    }
     // ── A credit payment that pays nothing is refused by name ──────────────
     //
     // A principal repayment is the ONE case that legitimately selects no
@@ -868,7 +935,7 @@ export default function TransactionDialog({
 
   useEffect(() => {
     setErrors(runValidation())
-  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, selectedInstallmentIds, selectedCreditId, creditLeg, credits, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines, ptPeriodMonth]) // eslint-disable-line
+  }, [companyId, bankId, currency, txDate, amount, exRate, eurRate, txType, linkedInvoices, indexedRates, quickFillScripts, differenceScriptId, originalLinks, selectedInstallmentIds, selectedCreditId, creditLeg, credits, directSubtype, plCatId, deptId, revStream, isAdvanceFlag, projectId, splitLines, ptPeriodMonth]) // eslint-disable-line
 
   useEffect(() => {
     const load = async () => {
@@ -1132,7 +1199,7 @@ export default function TransactionDialog({
         .from('invoice_transaction_links')
         // `parent_invoice_id`: a payroll child mirrors its parent's share of the
         // payment and is not counted against it twice (services/paymentLeft.ts).
-        .select('invoice_id, allocated_amount, allocated_amount_rsd, invoices(id, invoice_number, invoice_date, due_date, currency, amount, amount_rsd, exchange_rate, eur_rate, project_id, type, advance_deducted, parent_invoice_id, partners(name))')
+        .select('invoice_id, allocated_amount, allocated_amount_rsd, invoices(id, invoice_number, invoice_date, due_date, currency, amount, amount_rsd, exchange_rate, eur_rate, project_id, type, document_type, index_currency, index_amount, advance_deducted, parent_invoice_id, partners(name))')
         .eq('transaction_id', rowId)
       // What is actually left on each of them. The invoice's own amount is not
       // that: a partly paid invoice would show its full value as outstanding,
@@ -1187,6 +1254,11 @@ export default function TransactionDialog({
         // embed cannot see (deleted, hidden by RLS) -- as the database counts.
         child: !!l.invoices?.parent_invoice_id,
         unseen: !l.invoices,
+        // An indexed invoice this payment already settled: its figure is
+        // held as it is (its difference is booked), see runValidation.
+        document_type: l.invoices?.document_type ?? null,
+        index_currency: l.invoices?.index_currency ?? null,
+        index_amount: l.invoices?.index_amount ?? null,
       }))
       setLinkedInvoices(rows as any)
       setOriginalLinkIds(rows.map(r => r.invoice_id))
@@ -1214,7 +1286,8 @@ export default function TransactionDialog({
   // The dialog already reads the templates; this only reorders them so the
   // currency-difference one is the obvious choice.
   const fxScripts = useMemo(() => orderedForDifference(quickFillScripts), [quickFillScripts])
-  const fxInvoice = linkedInvoices.length === 1 ? linkedInvoices[0] : null
+  // An indexed bill books its difference by itself (indexedPayment.ts).
+  const fxInvoice = linkedInvoices.length === 1 && !settlesAsIndexed(linkedInvoices[0] as any) ? linkedInvoices[0] : null
   // The shortfall is asked in the invoice's own currency and converted to RSD
   // at the invoice's rate, not read off the book remainder. Read off the
   // book, a euro payment that settled a euro bill to the cent would still
@@ -1364,8 +1437,91 @@ export default function TransactionDialog({
       outstanding_own: outstanding,
       allocated_rsd: settlement.rsd,
       allocated_own: settlement.own,
+      document_type: inv.document_type ?? null,
+      index_currency: inv.index_currency ?? null,
+      index_amount: inv.index_amount ?? null,
+      remaining_index: inv.remaining_index ?? null,
     }])
+    // Indexed: what it needs at the payment date's rate is proposed once
+    // that rate is read (the effect below), not the booked figure.
+    if (settlesAsIndexed(inv)) indexedToPropose.current.add(inv.id)
     touch('linkedInvoices')
+  }
+
+  /** The indexed invoices newly linked here; a link already saved is held as it is. */
+  const newIndexedLinks = linkedInvoices.filter(l => settlesAsIndexed(l as any) && !originalLinkIds.includes(l.invoice_id))
+  const indexedKey = `${currency || 'RSD'}|${txDate}`
+  const indexedIdsKey = newIndexedLinks.map(l => l.invoice_id).join(',')
+
+  // ── Indexed invoices: the rate on the payment's date ────────────────────
+  //
+  // Read for each newly linked indexed invoice, and again when the date or
+  // the currency changes. A rate NBS does not have is a refusal, said under
+  // the invoice and by the validation; it is never guessed.
+  //
+  // The figure is proposed when the invoice is ticked (again, after a
+  // removal), and again when the date or the currency changes: the rates it
+  // was proposed at are then no longer the payment's.
+  useEffect(() => {
+    let cancelled = false
+    const propose = (invoiceId: string, rates: PaymentRates) => {
+      indexedToPropose.current.delete(invoiceId)
+      setLinkedInvoices(prev => {
+        const others = prev.filter(l => l.invoice_id !== invoiceId)
+          .reduce((sum, l) => sum + (l.allocated_own || 0), 0)
+        return prev.map(l => {
+          if (l.invoice_id !== invoiceId) return l
+          const own = proposedPart({
+            invoice: l as any, outstanding: l.outstanding_own,
+            remainingIndex: remainingIndexOf(l as any, l.outstanding_own),
+            paymentLeft: Math.max(0, (parseFloat(amount) || 0) - others), rates,
+          })
+          return { ...l, allocated_own: own, allocated_rsd: toRsd(own, l) }
+        })
+      })
+    }
+    newIndexedLinks.forEach(link => {
+      const id = link.invoice_id
+      const key = indexedKey
+      const held = indexedRates[id]
+      if (held?.key === key) {
+        if (held.rates && indexedToPropose.current.has(id)) propose(id, held.rates)
+        else if (held.why) indexedToPropose.current.delete(id)
+        return
+      }
+      if (held) indexedToPropose.current.add(id)
+      paymentDateRates(link as any, currency || 'RSD', txDate)
+        .then(rates => {
+          if (cancelled) return
+          setIndexedRates(prev => ({ ...prev, [id]: { key, rates } }))
+          if (indexedToPropose.current.has(id)) propose(id, rates)
+        })
+        .catch(err => {
+          if (cancelled) return
+          indexedToPropose.current.delete(id)
+          setIndexedRates(prev => ({ ...prev, [id]: { key, why: rateRefusal(link as any, txDate, err) } }))
+        })
+    })
+    return () => { cancelled = true }
+  }, [indexedIdsKey, indexedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * One indexed link's settlement at the figure on screen, or why it cannot
+   * be settled. What the save writes and what the row says are this.
+   */
+  const indexedSettlementOf = (l: LinkedInvoice): { part?: IndexedPart; why?: string; reading?: boolean } => {
+    const got = indexedRates[l.invoice_id]
+    if (!got || got.key !== indexedKey) return { reading: true }
+    if (got.why || !got.rates) return { why: got.why }
+    return {
+      part: settleIndexedPart({
+        invoice: l as any, outstanding: l.outstanding_own,
+        remainingIndex: remainingIndexOf(l as any, l.outstanding_own),
+        paymentLeft: l.allocated_own || 0, payOwn: l.allocated_own || 0,
+        rates: got.rates,
+        paymentBook: { exchangeRate: Number(paymentRow.exchange_rate), eurRate: Number(paymentRow.eur_rate) },
+      }),
+    }
   }
   const removeInvoiceLink = (invId: string) => setLinkedInvoices(prev => prev.filter(l => l.invoice_id !== invId))
   /**
@@ -2946,18 +3102,47 @@ export default function TransactionDialog({
             links = links.map(l => l.invoice_id === 'pending-proforma' ? { ...l, invoice_id: made.id } : l)
             madeProformaId = made.id
           }
+          // Indexed invoices newly linked: settled at the payment date's rate.
+          // The link is what that settles, the figure typed is what was paid
+          // toward it. Validation saw every one of them has its rate.
+          const indexedParts: Record<string, IndexedPart> = {}
+          for (const l of links) {
+            if (!settlesAsIndexed(l as any) || originalLinkIds.includes(l.invoice_id) || !(l.allocated_own > 0)) continue
+            const s = indexedSettlementOf(l)
+            if (!s.part) throw new Error(s.why || `Kurs ${l.index_currency} za fakturu ${l.invoice_number} još nije pročitan. Ništa od nje nije povezano.`)
+            indexedParts[l.invoice_id] = s.part
+          }
+          const linkFigure = (l: LinkedInvoice) => indexedParts[l.invoice_id]?.settlement.allocatedOwn ?? l.allocated_own
           // Lowered allocations first: the database refuses any one write that
           // takes this payment's links above what it paid (services/linkPlan.ts).
           for (const link of shrinkingFirst(links.filter(l => l.allocated_own > 0), originalLinks)) {
             // THE FIGURE THAT WAS TYPED IS THE FIGURE THAT IS STORED. It goes
             // into `allocated_amount`, which is the column the settled/partial
             // rule reads, and the dinars and euros are derived from it at the
-            // invoice's stored rates.
+            // invoice's stored rates. An indexed invoice's link is what the
+            // typed figure settles of it (`linkFigure`).
             const { error: linkErr } = await supabase.from('invoice_transaction_links').upsert({
               invoice_id: link.invoice_id, transaction_id: txId,
-              ...linkAmountsFromOwn(link.allocated_own, link),
+              ...linkAmountsFromOwn(linkFigure(link), link),
             }, { onConflict: 'invoice_id,transaction_id' })
             if (linkErr) throw linkErr
+          }
+
+          // Their differences, at once, per invoice: a loss carried by this
+          // payment in cash, or a gain linked to the bill for the rest. Before
+          // the status refresh, which has to see a linked one.
+          const indexedLinked: Record<string, number> = {}
+          for (const l of links) {
+            const part = indexedParts[l.invoice_id]
+            if (!part) continue
+            try {
+              indexedLinked[l.invoice_id] = await postIndexedPart(supabase, {
+                paymentId: txId, companyId: companyId || null, bankId: bankId || null, partnerId: finalPartnerId || null,
+                date: txDate, statementNumber: statement || null, script: fxScript,
+              }, { ...l, id: l.invoice_id } as any, part)
+            } catch (err: any) {
+              throw new Error(`Plaćanje je proknjiženo i povezano sa fakturom ${l.invoice_number}, ali njena kursna razlika nije: ${err?.message || err}`)
+            }
           }
 
           // Every invoice on either side of the change — the ones gaining the
@@ -3066,7 +3251,7 @@ export default function TransactionDialog({
               // reads back in. What this payment allocates, what everything
               // else had already settled — `outstanding_own` is net of that —
               // and a currency gain if one is being linked to the same bill.
-              allocated: (l.allocated_own || 0)
+              allocated: linkFigure(l) + (indexedLinked[l.invoice_id] || 0)
                 + Math.max(0, (l.amount || 0) - (l.advance_deducted || 0) - (l.outstanding_own || 0))
                 + (bookDifference && fxInvoice?.invoice_id === l.invoice_id
                    && fxDifference.linksToInvoice ? Math.max(0, fxShortfallOwn) : 0),
@@ -3921,6 +4106,31 @@ export default function TransactionDialog({
                                 held. Saying the result removes the ambiguity
                                 rather than explaining it. */}
                             {(() => {
+                              // Indexed, newly linked: what the figure settles
+                              // at the payment date's rate, and the difference
+                              // booked with it.
+                              if (!settlesAsIndexed(link as any) || originalLinkIds.includes(link.invoice_id)) return null
+                              const got = indexedSettlementOf(link)
+                              if (got.reading) {
+                                return <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '2px' }}>Čita se kurs {link.index_currency} za {srDate(txDate)}…</div>
+                              }
+                              if (!got.part) {
+                                return <div style={{ fontSize: '11px', color: DIALOG.red, marginTop: '2px' }}>{got.why}</div>
+                              }
+                              const st = got.part.settlement
+                              const ccy = allocationCurrency(link)
+                              const diff = st.difference
+                                ? ` — sa njom se knjiži ${st.difference.kind === 'gain' ? 'pozitivna' : 'negativna'} kursna razlika od ${formatMoney(st.difference.own, ccy)}`
+                                : ''
+                              return (
+                                <div style={{ fontSize: '11px', color: st.closes ? DIALOG.accent : DIALOG.amber, marginTop: '2px' }}>
+                                  {st.closes
+                                    ? `✓ Zatvara ovu fakturu, vezanu za ${link.index_currency}, po kursu na dan ${srDate(txDate)}${diff}`
+                                    : `Plaća deo ove fakture, vezane za ${link.index_currency}, po kursu na dan ${srDate(txDate)}${diff}`}
+                                </div>
+                              )
+                            })()}
+                            {!(settlesAsIndexed(link as any) && !originalLinkIds.includes(link.invoice_id)) && (() => {
                               // In the bill's own currency, because that is
                               // what settles it. Read off the book columns
                               // this line disagreed with the rule the status
@@ -3989,6 +4199,34 @@ export default function TransactionDialog({
                         )}
                       </div>
 
+                      {/* Indexed invoices newly linked: their difference is
+                          booked automatically; only the template is asked. */}
+                      {newIndexedLinks.length > 0 && (
+                        <div style={s.fxBox}>
+                          <div style={{ ...s.fxNote, marginTop: 0 }}>
+                            {newIndexedLinks.map(l => l.invoice_number).join(', ')}{' '}
+                            {newIndexedLinks.length === 1
+                              ? `je vezana za stranu valutu: zatvara se po kursu na dan ${srDate(txDate)}, a kursna razlika se knjiži automatski.`
+                              : `su vezane za stranu valutu: zatvaraju se po kursu na dan ${srDate(txDate)}, a kursne razlike se knjiže automatski.`}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+                            <span style={{ fontSize: '11.5px', color: DIALOG.dim, whiteSpace: 'nowrap' as const }}>Razvrstaj kao</span>
+                            <select style={{ ...s.select, flex: 1 }}
+                              value={fxScript?.id || ''}
+                              onChange={e => setDifferenceScriptId(e.target.value)}>
+                              {fxScripts.length === 0 && <option value="">Nema sačuvanih šablona</option>}
+                              {fxScripts.map(sc => (
+                                <option key={sc.id} value={sc.id}>{sc.name} — {sc.pl_category}</option>
+                              ))}
+                            </select>
+                          </div>
+                          {!fxScript && (
+                            <div style={{ ...s.fxNote, color: DIALOG.red }}>
+                              Nema šablona za kursne razlike, pa nema klasifikacije pod kojom bi se ovo proknjižilo.
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {/* An invoice in, or indexed to, a foreign currency is
                           settled at a different rate than it was raised at, so
                           in dinars it never lands exactly. What is left is not
