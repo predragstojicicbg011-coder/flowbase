@@ -28,11 +28,19 @@
 // IN DINARS OR IN EUROS, as booked: every amount the card adds up is read from
 // the `_rsd` or the `_eur` column. The card's fields keep the `_rsd` names and
 // hold whichever was asked for.
+//
+// INDEXED INVOICES (plan 2026-12-12). The card's figures are the booked ones.
+// Each open invoice indexed to a foreign currency is also listed in `indexed`
+// with its booked remainder and, beside it, its value today: the remaining
+// index amount at today's rate, read once per currency through getRate
+// (indexedToday.ts). Null where today's rate is missing, never guessed.
 
 import { fetchAllPages, fetchByIds } from '../utils/fetchAllPages'
 import { invoicesWithDocuments } from './sef/invoiceDocuments'
 import { voidedLabel } from './sef/salesDraft'
-import type { CardCoverage, CardDirect, CardDocument, CardPayment, CardPlan, CardUsage } from './partnerCard'
+import type { CardCoverage, CardDirect, CardDocument, CardIndexed, CardPayment, CardPlan, CardUsage } from './partnerCard'
+import { outstandingOwn } from './settleInvoice'
+import { currenciesToPrice, indexedToday, loadTodayRates } from './indexedToday'
 import type { PlanInstalment } from './spreadPlan'
 import { isRefundRow } from './refund'
 import { loadBooksStart, srDate } from './sef/archiveClient'
@@ -72,6 +80,8 @@ export interface PartnerCardData {
   direct: CardDirect[]
   /** The documents' instalment plans: next payment and what remains. */
   plans: CardPlan[]
+  /** Open indexed invoices: booked remainder and value today, in their own currency. */
+  indexed: CardIndexed[]
   withDocs: Set<string>
   /** Books start (YYYY-MM-DD), or null when it is not set (no archive section then). */
   booksStart: string | null
@@ -184,13 +194,17 @@ async function loadArchive(client: any, partnerId: string, companyId: string | n
 
 export type CardCurrency = 'RSD' | 'EUR'
 
-export async function loadPartnerCard(client: any, partnerId: string, companyId: string | null, currency: CardCurrency = 'RSD'): Promise<PartnerCardData> {
+export async function loadPartnerCard(
+  client: any, partnerId: string, companyId: string | null, currency: CardCurrency = 'RSD',
+  /** `YYYY-MM-DD` the value today is read at; today by default. */
+  today: string = new Date().toISOString().slice(0, 10),
+): Promise<PartnerCardData> {
   const c = currency === 'EUR' ? 'eur' : 'rsd'
   const scoped = (q: any) => (companyId ? q.eq('company_id', companyId) : q)
 
   const documents = await fetchAllPages<any>((from, to) =>
     scoped(client.from('v_invoice_status')
-      .select(`id, invoice_number, invoice_date, due_date, type, document_type, currency, amount, amount_${c}, adjusts_invoice_id, prior_period, advance_open, advance_deducted_${c}, has_plan, plan_instalments, plan_count, plan_paid_count`)
+      .select(`id, invoice_number, invoice_date, due_date, type, document_type, currency, amount, amount_${c}, adjusts_invoice_id, prior_period, advance_open, advance_deducted_${c}, has_plan, plan_instalments, plan_count, plan_paid_count, calculated_status, paid_amount, adjustments, advance_used, advance_deducted, index_currency, index_amount, remaining_index`)
       .eq('partner_id', partnerId))
       .order('invoice_date', { ascending: true }).order('id').range(from, to))
   const ids = documents.map(d => d.id)
@@ -198,7 +212,12 @@ export async function loadPartnerCard(client: any, partnerId: string, companyId:
 
   const revenueIds = documents.filter(d => d.type === 'revenue').map(d => d.id)
 
-  const [links, usage, coverage, direct, withDocs, sales, archived] = await Promise.all([
+  // The open documents a payment would settle as indexed, and today's rates
+  // for them; none asked for when there are none.
+  const openIndexed = documents.filter(d => d.calculated_status === 'unpaid' || d.calculated_status === 'partial')
+  const toPrice = currenciesToPrice(openIndexed)
+
+  const [links, usage, coverage, direct, withDocs, sales, archived, todayRates] = await Promise.all([
     fetchByIds<any>(ids, chunk => client.from('invoice_transaction_links')
       .select(`invoice_id, transaction_id, allocated_amount_${c}, transactions(transaction_date, deleted_at, type, tx_subtype, note, banks!transactions_bank_id_fkey(name))`)
       .in('invoice_id', chunk)),
@@ -215,7 +234,24 @@ export async function loadPartnerCard(client: any, partnerId: string, companyId:
     fetchByIds<any>(revenueIds, chunk => client.from('sef_inbox').select('imported_invoice_id, sef_status')
       .eq('direction', 'sales').in('imported_invoice_id', chunk)),
     loadArchive(client, partnerId, companyId),
+    loadTodayRates(toPrice, today),
   ])
+
+  const indexed: CardIndexed[] = []
+  for (const d of openIndexed) {
+    // Its notes and the advances it used count toward what is owed, as the
+    // unpaid panel reads it.
+    const owed = outstandingOwn({
+      ...d, amount: (Number(d.amount) || 0) + (Number(d.adjustments) || 0) - (Number(d.advance_used) || 0),
+      paid_amount: Number(d.paid_amount) || 0,
+    })
+    const t = indexedToday(d, owed, todayRates)
+    if (!t || !(t.remainingIndex > 0)) continue
+    indexed.push({
+      invoice_id: d.id, invoice_number: d.invoice_number ?? null, currency: d.currency || 'RSD',
+      booked: t.booked, index_currency: t.indexCurrency, remaining_index: t.remainingIndex, today: t.value,
+    })
+  }
   const voided = new Map<string, string>()
   for (const r of sales || []) {
     const label = voidedLabel(r.sef_status)
@@ -271,6 +307,7 @@ export async function loadPartnerCard(client: any, partnerId: string, companyId:
         remaining: Math.round(rows.reduce((sum, r) => sum + open(r), 0) * 100) / 100,
       }
     }),
+    indexed,
     withDocs,
     booksStart: archived.booksStart,
     archive: archived.archive,

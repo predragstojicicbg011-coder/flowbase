@@ -13,6 +13,7 @@ import { partnerCardPrintHtml } from '../services/partnerCardPrint'
 import { iosNumber, iosPrintHtml, iosVoidedWarning, openItemsAsOf } from '../services/iosStatement'
 import { CONFIRM_SEEN_TEXT, requestArchivePdf } from '../services/sef/archiveClient'
 import { sefStatusWord } from '../services/sef/sefStatusWords'
+import { indexedTag, TODAY_MARK, RATE_UNAVAILABLE } from '../services/indexedToday'
 
 // ─── Kartica partnera ───────────────────────────────────────────────────────
 //
@@ -326,6 +327,24 @@ export default function PartnerCardDialog({ partner, onClose }: { partner: { id:
                         : `Račun ${p.invoice_number || 'bez broja'} · plaćen u celosti · ${p.paid_count}/${p.count} plaćeno`}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Open indexed invoices: the card stays in booked figures, and
+                  the value today sits beside them (services/indexedToday.ts). */}
+              {data && (data.indexed?.length ?? 0) > 0 && (
+                <div style={box}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: DIALOG.text, marginBottom: '6px' }}>Otvorene fakture vezane za valutu</div>
+                  {data.indexed.map(x => (
+                    <div key={x.invoice_id} style={{ fontSize: '12px', color: DIALOG.text, padding: '2px 0' }}>
+                      {`Račun ${x.invoice_number || 'bez broja'} · otvoreno ${fmtMoney(x.booked, x.currency)} · `}
+                      <span style={{ fontSize: '10.5px', fontWeight: 600, padding: '0 6px', borderRadius: '20px', background: DIALOG.accentFill, color: DIALOG.accent }}>{indexedTag(x.index_currency)}</span>
+                      {x.today !== null && <span style={{ marginLeft: '6px' }}>{`${TODAY_MARK} ${fmtMoney(x.today, x.currency)}`}</span>}
+                    </div>
+                  ))}
+                  {data.indexed.some(x => x.today === null) && (
+                    <div style={{ fontSize: '11px', color: DIALOG.amber, marginTop: '4px' }}>{RATE_UNAVAILABLE}</div>
+                  )}
                 </div>
               )}
 

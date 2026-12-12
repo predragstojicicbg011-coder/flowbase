@@ -58,6 +58,23 @@ export interface CardPlan {
   remaining: number
 }
 
+/**
+ * An open invoice indexed to a foreign currency: what is booked, and beside
+ * it what that is worth today (indexedToday.ts). Listed apart: the balance
+ * stays in booked figures.
+ */
+export interface CardIndexed {
+  invoice_id: string
+  invoice_number: string | null
+  currency: string
+  /** The booked remainder, in the invoice's own currency. */
+  booked: number
+  index_currency: string
+  remaining_index: number
+  /** The value today in the invoice's own currency; null when today's rate is missing. */
+  today: number | null
+}
+
 export interface CardPayment {
   invoice_id: string
   transaction_id: string
