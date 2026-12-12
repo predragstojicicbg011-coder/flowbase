@@ -160,10 +160,18 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
       // What it already holds, in its own currency. `invoices` does not carry
       // it; the view does, and it is the column the settled/partial rule is
       // decided on. Without it the allocation below cannot know how much of
-      // the bill is genuinely left. See services/settleInvoice.ts.
+      // the bill is genuinely left. See services/settleInvoice.ts. Its credit
+      // and debit notes (`adjustments`) and the advances it used
+      // (`advance_used`) are the view's too, and count toward what it is owed
+      // exactly as the view's own remainder counts them; `remaining_index` is
+      // what is left of an indexed bill's index amount.
       const { data: held } = await supabase
-        .from('v_invoice_status').select('paid_amount').eq('id', sourceId).maybeSingle()
-      setSource(inv ? { ...inv, paid_amount: held?.paid_amount ?? 0 } : inv)
+        .from('v_invoice_status').select('paid_amount, adjustments, advance_used, remaining_index').eq('id', sourceId).maybeSingle()
+      setSource(inv ? {
+        ...inv, paid_amount: held?.paid_amount ?? 0,
+        adjustments: held?.adjustments ?? 0, advance_used: held?.advance_used ?? 0,
+        remaining_index: held?.remaining_index ?? null,
+      } : inv)
 
       // Candidates = Direct transactions for same company
       if (inv?.company_id) {
@@ -505,7 +513,10 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
         let linkBook = booked[i]
         if (link.indexed_rates) {
           const { data: now, error: nowErr } = await supabase.from('v_invoice_status')
-            .select('amount, paid_amount, advance_deducted, remaining_index').eq('id', invoiceId).maybeSingle()
+            // Everything the view's own remainder counts: the notes
+            // (`adjustments`) and the advances used, or outstandingOwn would
+            // read a bill a credit note reduced as owed in full.
+            .select('amount, paid_amount, advance_deducted, adjustments, advance_used, remaining_index').eq('id', invoiceId).maybeSingle()
           if (nowErr) throw new PostFailure('raspodela', nowErr.message)
           const viewed = { ...indexedInvoiceOf(link), ...(now || {}) }
           const outstanding = outstandingOwn(viewed)

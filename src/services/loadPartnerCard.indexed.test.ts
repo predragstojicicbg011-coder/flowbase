@@ -88,3 +88,19 @@ describe('otvorene fakture vezane za valutu na kartici partnera', () => {
     expect(getRate()).not.toHaveBeenCalled()
   })
 })
+
+describe('otvorena faktura vezana za valutu sa knjižnim odobrenjem ili iskorišćenim avansom', () => {
+  // 117.000 indexed to 1.000 EUR, a tenth of it taken off (a credit note of
+  // -11.700, or an advance that already paid 11.700): owed 105.300, 900 EUR.
+  it.each([
+    ['knjižno odobrenje', { adjustments: -11700 }],
+    ['iskorišćen avans', { advance_used: 11700 }],
+  ])('%s: knjiženi ostatak je ono što view kaže da je otvoreno', async (_name, over) => {
+    nbs({ EUR: 118.25 })
+    const d = await loadPartnerCard(fakeClient({
+      v_invoice_status: [doc({ id: 'x1', invoice_number: 'IX-1', amount: 117000, amount_rsd: 117000,
+        index_currency: 'EUR', index_amount: 1000, remaining_index: 900, ...over })],
+    }, {}), 'p', 'co', 'RSD', '2027-01-15')
+    expect(d.indexed).toEqual([expect.objectContaining({ invoice_id: 'x1', booked: 105300, remaining_index: 900, today: 106425 })])
+  })
+})

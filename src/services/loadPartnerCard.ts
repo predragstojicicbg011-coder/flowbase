@@ -239,12 +239,10 @@ export async function loadPartnerCard(
 
   const indexed: CardIndexed[] = []
   for (const d of openIndexed) {
-    // Its notes and the advances it used count toward what is owed, as the
-    // unpaid panel reads it.
-    const owed = outstandingOwn({
-      ...d, amount: (Number(d.amount) || 0) + (Number(d.adjustments) || 0) - (Number(d.advance_used) || 0),
-      paid_amount: Number(d.paid_amount) || 0,
-    })
+    // The view's row carries its notes (`adjustments`) and the advances it
+    // used, and outstandingOwn counts both once, as the view's own remainder
+    // does. Folding them into `amount` as well counted them twice.
+    const owed = outstandingOwn({ ...d, paid_amount: Number(d.paid_amount) || 0 })
     const t = indexedToday(d, owed, todayRates)
     if (!t || !(t.remainingIndex > 0)) continue
     indexed.push({

@@ -38,6 +38,16 @@ let seq = 0
 function stubSupabase() {
   const from = (table: string) => {
     const call: Call = { table, op: 'select', filters: [] }
+    let cols = ''
+    // Only the columns asked for, as PostgREST returns them: a read that
+    // leaves a column out gets none.
+    const project = (r: any) => {
+      const names = cols.split(',').map(s => s.trim()).filter(Boolean)
+      if (!cols || cols.includes('*') || cols.includes('(') || names.some(n => !/^[a-z_][a-z0-9_]*$/i.test(n))) return r
+      const out: any = {}
+      for (const n of names) if (n in r) out[n] = r[n]
+      return out
+    }
     const settle = (one: boolean) => {
       calls.push(call)
       const refused = refusals[`${table}:${call.op}`]
@@ -48,10 +58,11 @@ function stubSupabase() {
       }
       const all = (rows[table] || []).filter(r =>
         call.filters.every(([col, val]) => (Array.isArray(val) ? val.includes(r[col]) : r[col] === val)))
-      return Promise.resolve({ data: one ? (all[0] ?? null) : all, error: null })
+      const got = all.map(project)
+      return Promise.resolve({ data: one ? (got[0] ?? null) : got, error: null })
     }
     const q: any = {
-      select: () => q,
+      select: (c?: string) => { if (call.op === 'select') cols = c || ''; return q },
       insert: (payload: any) => { call.op = 'insert'; call.payload = payload; return q },
       update: (payload: any) => { call.op = 'update'; call.payload = payload; return q },
       upsert: (payload: any) => {
@@ -249,5 +260,46 @@ describe('uparivanje plaćanja sa fakturom vezanom za valutu', () => {
     expect(await screen.findByText(/Faktura IX-71 je vezana za EUR, a njena kursna razlika se knjiži sa plaćanjem\./)).toBeInTheDocument()
     expect(upserts()).toHaveLength(0)
     expect(calls.some(c => c.op === 'insert' || c.op === 'update')).toBe(false)
+  })
+})
+
+describe('faktura vezana za valutu sa knjižnim odobrenjem ili iskorišćenim avansom', () => {
+  // IX-71 (11.700 indexed to 100 EUR) with a tenth of it taken off (a credit
+  // note of -1.170, or an advance that already paid 1.170): owed 10.530
+  // booked, 90 EUR. Paid at 118: 10.620, settling the 10.530 with a cash loss
+  // of 90 -- not, read as owed in full, a false gain of 1.080.
+  const cases: [string, Record<string, any>][] = [
+    ['knjižno odobrenje', { adjustments: -1170, remaining_index: 90 }],
+    ['iskorišćen avans', { advance_used: 1170, remaining_index: 90 }],
+  ]
+
+  it.each(cases)('%s, otvoreno sa plaćanja: zatvara 10.530 i knjiži gubitak od 90, ne lažni dobitak', async (_name, over) => {
+    mockEur = 118
+    setUp(10620, [FX_SCRIPT], over)
+    panel()
+    await link()
+    expect(Number((screen.getByRole('spinbutton') as HTMLInputElement).value)).toBe(10620)
+    await save()
+    await waitFor(() => expect(upserts()).toHaveLength(1))
+    expect(upserts()[0]).toMatchObject({ invoice_id: 'inv-ix', transaction_id: 'tx1', allocated_amount: 10530 })
+    expect(inserts('transactions')).toEqual([expect.objectContaining({ tx_subtype: 'expense', amount: 90, cf_type: 'accrual' })])
+    expect(inserts('invoice_transaction_links')).toHaveLength(0)
+  })
+
+  it.each(cases)('%s, otvoreno sa fakture: predlaže 10.620, zatvara 10.530 i knjiži gubitak od 90', async (_name, over) => {
+    mockEur = 118
+    setUp(10620, [FX_SCRIPT], over)
+    // `invoices` carries neither the notes nor the advances used, nor
+    // remaining_index: only the view does.
+    const { remaining_index: _ri, ...table } = BILL
+    rows.invoices = [table]
+    invoicePanel()
+    await link()
+    expect(Number((screen.getByRole('spinbutton') as HTMLInputElement).value)).toBe(10620)
+    await save()
+    await waitFor(() => expect(upserts()).toHaveLength(1))
+    expect(upserts()[0]).toMatchObject({ allocated_amount: 10530 })
+    expect(inserts('transactions')).toEqual([expect.objectContaining({ tx_subtype: 'expense', amount: 90 })])
+    expect(inserts('invoice_transaction_links')).toHaveLength(0)
   })
 })

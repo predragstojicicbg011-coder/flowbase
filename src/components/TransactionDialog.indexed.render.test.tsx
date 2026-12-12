@@ -361,3 +361,21 @@ describe('sačuvano plaćanje koje zatvara fakturu vezanu za valutu', () => {
     expect(screen.queryByText(/ne može promeniti/)).toBeNull()
   })
 })
+
+describe('faktura vezana za valutu sa knjižnim odobrenjem ili iskorišćenim avansom', () => {
+  // IX-71 with a tenth taken off (a credit note of -1.170, or an advance that
+  // already paid 1.170): owed 10.530 booked, 90 EUR. Paid at 118: 10.620,
+  // settling the 10.530 with a cash loss of 90 -- the view's own remainder.
+  it.each([
+    ['knjižno odobrenje', { adjustments: -1170, remaining_index: 90 }],
+    ['iskorišćen avans', { advance_used: 1170, remaining_index: 90 }],
+  ])('%s: zatvara 10.530 i knjiži gubitak od 90', async (_name, over) => {
+    db().rows.v_invoice_status = [{ ...BILL, ...over }]
+    await payIX('10620')
+    await waitFor(() => expect(Number(allocationField().value)).toBe(10620))
+    await press()
+    expect(await screen.findByText(DONE)).toBeInTheDocument()
+    expect(written('invoice_transaction_links')).toEqual([expect.objectContaining({ invoice_id: 'inv-ix', allocated_amount: 10530 })])
+    expect(diffRows()).toEqual([expect.objectContaining({ tx_subtype: 'expense', amount: 90 })])
+  })
+})

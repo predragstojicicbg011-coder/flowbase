@@ -189,3 +189,20 @@ describe('faktura vezana za valutu sa planom rata', () => {
     expect(amountOf('IX-1').value).toBe('39000,00')
   })
 })
+
+describe('faktura vezana za valutu sa knjižnim odobrenjem ili iskorišćenim avansom', () => {
+  // 117.000 indexed to 1.000 EUR with a tenth taken off: 900 EUR left, worth
+  // 106.425 today at 118,25.
+  it.each([
+    ['knjižno odobrenje', { adjustments: -11700 }],
+    ['iskorišćen avans', { advance_used: 11700 }],
+  ])('%s: stavka počinje od vrednosti onoga što je ostalo', async (_name, over) => {
+    mockTables.v_invoice_status = [view('i1', 117000, { remaining_index: 900, due_now: 105300, ...over })]
+    mockTables.invoices = [row('i1', 'IX-1', 117000, 'Dobavljac Jedan', indexed)]
+    nbs({ EUR: 118.25 })
+    await open()
+    await screen.findByText('≈ danas 106.425,00 RSD')
+    fireEvent.click(screen.getByLabelText('Plati IX-1'))
+    expect(amountOf('IX-1').value).toBe('106425,00')
+  })
+})
