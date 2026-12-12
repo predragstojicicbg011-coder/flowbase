@@ -70,6 +70,7 @@ import {
 import { normalisePaymentDays } from './projects'
 import { monthLongLabel, srDate } from '../utils/months'
 import { countOf, plural } from '../utils/plural'
+import type { PlanInstalment } from './spreadPlan'
 
 export interface QueryClient { from: (table: string) => any }
 
@@ -140,9 +141,11 @@ export async function loadCashTimeline(
 
       fetchAllPages<any>((lo, hi) => scoped(
         client.from('v_invoice_status')
-          .select('id, partner_name, invoice_number, invoice_date, due_date, remaining_rsd, remaining_eur, type, document_type, calculated_status, company_id')
+          .select('id, partner_name, invoice_number, invoice_date, due_date, remaining_rsd, remaining_eur, type, document_type, calculated_status, company_id, has_plan, plan_count, plan_instalments')
           .in('calculated_status', ['unpaid', 'partial'])
-          .lte('due_date', lastDayOf(last)))
+          // A plan is read whatever its bill's due date is: its instalments
+          // carry their own, and are cut to the horizon below.
+          .or(`has_plan.eq.true,due_date.lte.${lastDayOf(last)}`))
         .order('due_date').order('id').range(lo, hi)),
 
       client.from('v_cash_position_latest').select('as_of, amount_rsd, amount_eur').maybeSingle(),
@@ -307,16 +310,31 @@ export async function loadCashTimeline(
       }]
     }),
     ...invRows
-      .filter((v: any) => v.type === 'expense' && v.due_date)
-      .map((v: any): DatedOutflow => ({
-        // An invoice already overdue is money owed NOW, so it is dated to the
-        // first day of the month in progress rather than to a month this line
-        // does not draw.
-        date: v.due_date < `${req.currentMonth}-01` ? `${req.currentMonth}-01` : v.due_date,
-        label: v.partner_name || '—',
-        amount: Math.abs(pickAmount(v, cur, 'remaining') ?? 0),
-        kind: 'invoice',
-      })),
+      .filter((v: any) => v.type === 'expense' && (v.has_plan || v.due_date))
+      .flatMap((v: any): DatedOutflow[] => {
+        const firstDay = `${req.currentMonth}-01`
+        // A bill with a plan is dated instalment by instalment, each in its own
+        // month, and only for what is still open, in the line's own book.
+        if (v.has_plan) {
+          return ((v.plan_instalments || []) as PlanInstalment[])
+            .filter(i => (pickAmount(i, cur, 'open') ?? 0) > 0.005 && i.due_date <= lastDayOf(last))
+            .map((i): DatedOutflow => ({
+              date: i.due_date < firstDay ? firstDay : i.due_date,
+              label: `${v.partner_name || '—'} ${i.seq}/${v.plan_count}`,
+              amount: Math.abs(pickAmount(i, cur, 'open') ?? 0),
+              kind: 'invoice',
+            }))
+        }
+        return [{
+          // An invoice already overdue is money owed NOW, so it is dated to the
+          // first day of the month in progress rather than to a month this line
+          // does not draw.
+          date: v.due_date < firstDay ? firstDay : v.due_date,
+          label: v.partner_name || '—',
+          amount: Math.abs(pickAmount(v, cur, 'remaining') ?? 0),
+          kind: 'invoice',
+        }]
+      }),
   ], months)
 
   const position: CashPosition | null = cashRow
