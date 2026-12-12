@@ -5,6 +5,12 @@ import { PostFailure, reportPostFailure, type CompletedWrite } from '../services
 import { linkAmountsFromOwn } from '../services/invoiceLinks'
 import { outstandingOwn, settlementFor } from '../services/settleInvoice'
 import {
+  settlesAsIndexed, paymentDateRates, settleIndexedPart, proposedPart, remainingIndexOf, postIndexedPart,
+  rateRefusal, templateRefusal, type PaymentRates, type IndexedPart,
+} from '../services/indexedPayment'
+import { findCurrencyDifference, sortScripts } from '../services/quickFillStore'
+import { srDate } from '../services/currencyService'
+import {
   allocationCurrency, commonCurrency, formatMoney, toOwn, toRsd,
 } from '../services/allocationDisplay'
 import { DIALOG } from './dialogTheme'
@@ -63,6 +69,21 @@ interface LinkRow {
    * Never the other way round.
    */
   allocated_rsd: number
+  /**
+   * The bill is indexed to another currency: the payment date's rates, read
+   * when the row was added. The field is then what the payment pays toward
+   * the bill, and the link is settled from it (services/indexedPayment.ts).
+   */
+  indexed_rates?: PaymentRates
+  /** The bill's `remaining_index` when the row was added. */
+  remaining_index?: number
+  /** Where this row IS the bill: what the indexed arithmetic reads of it. */
+  invoice_number?: string | null
+  /** The bill's own `type` (expense or revenue). */
+  invoice_type?: string | null
+  document_type?: string | null
+  index_currency?: string | null
+  index_amount?: number | null
 }
 
 const round2 = (n: number): number => bookRound2(Number.isFinite(n) ? n : 0)
@@ -184,6 +205,15 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
    */
   const invoiceFor = (row: any) => (sourceType === 'transaction' ? row : source)
   const paymentFor = (row: any) => (sourceType === 'transaction' ? source : row)
+  /**
+   * The payment of a row as the database holds it: the source, or the
+   * candidate transaction the row was made from. A link row carries only
+   * what the list shows, not the company, bank, partner, date, statement or
+   * book rates a currency difference is booked under.
+   */
+  const paymentRowOf = (row: LinkRow): any => (sourceType === 'transaction'
+    ? source
+    : candidates.find(c => c.id === row.id) || null)
 
   /**
    * The links a payment already has, read now. With an INVOICE as the source
@@ -236,9 +266,35 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
       setSaveError(err instanceof Error ? err.message : String(err))
       return
     }
+    // ── Indexed to another currency ───────────────────────────────────────
+    //
+    // Proposed at what the bill needs at the index currency's rate on the
+    // payment's date, not at its booked remainder. A rate NBS does not have
+    // refuses the row: never guessed.
+    let indexed: { rates: PaymentRates; remaining: number; own: number } | null = null
+    if (settlesAsIndexed(invoice)) {
+      const date = payment?.transaction_date
+      let rates: PaymentRates
+      try {
+        rates = await paymentDateRates(invoice, payment?.currency, date)
+      } catch (err) {
+        setSaveError(rateRefusal(invoice, date, err))
+        return
+      }
+      const outstanding = outstandingOwn(held)
+      const remaining = remainingIndexOf(takenFromBill > 0 ? { ...invoice, remaining_index: null } : invoice, outstanding)
+      indexed = {
+        rates, remaining,
+        own: proposedPart({
+          invoice, outstanding, remainingIndex: remaining,
+          paymentLeft: Math.max(0, round2(left.own - takenFromPayment)), rates,
+        }),
+      }
+    }
+
     // Nothing to allocate is not a link: a payment that is spent, or a bill
     // that is settled, is not added, and says why.
-    if (settlement.own <= 0.005) {
+    if ((indexed ? indexed.own : settlement.own) <= 0.005) {
       setSaveError(outstandingOwn(held) > 0.005
         ? `Od ovog plaćanja nije ostalo ništa za raspodelu: iznosi ${formatMoney(Math.abs(Number(payment?.amount) || 0), payment?.currency || 'RSD')} i njegove fakture već drže sve.`
         : 'Nema šta da se rasporedi: faktura je već zatvorena.')
@@ -262,9 +318,34 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
       outstanding_own: outstandingOwn(held),
       status: candidate.calculated_status || candidate.status || candidate.type,
       pl_category: candidate.pl_category || candidate.revenue_stream,
-      allocated_own: settlement.own,
-      allocated_rsd: settlement.rsd,
+      allocated_own: indexed ? indexed.own : settlement.own,
+      allocated_rsd: indexed ? toRsd(indexed.own, invoice || {}) : settlement.rsd,
+      ...(indexed ? {
+        indexed_rates: indexed.rates, remaining_index: indexed.remaining,
+        ...(sourceType === 'transaction' ? {
+          invoice_number: invoice.invoice_number ?? null, invoice_type: invoice.type ?? null,
+          document_type: invoice.document_type ?? null,
+          index_currency: invoice.index_currency, index_amount: invoice.index_amount,
+        } : {}),
+      } : {}),
     }])
+  }
+
+  /** The bill of an indexed row, as the indexed arithmetic reads it. */
+  const indexedInvoiceOf = (l: LinkRow): any => (sourceType === 'transaction'
+    ? { ...l, id: l.id, type: l.invoice_type ?? null }
+    : source)
+  /** An indexed row's settlement at the figure on screen. */
+  const indexedPartOf = (l: LinkRow, fresh?: { outstanding: number; remaining: number }): IndexedPart | null => {
+    if (!l.indexed_rates) return null
+    const pay = paymentRowOf(l)
+    const outstanding = fresh ? fresh.outstanding : l.outstanding_own
+    return settleIndexedPart({
+      invoice: indexedInvoiceOf(l), outstanding,
+      remainingIndex: fresh ? fresh.remaining : (l.remaining_index ?? remainingIndexOf(indexedInvoiceOf(l), outstanding)),
+      paymentLeft: l.allocated_own || 0, payOwn: l.allocated_own || 0, rates: l.indexed_rates,
+      paymentBook: { exchangeRate: Number(pay?.exchange_rate), eurRate: Number(pay?.eur_rate) },
+    })
   }
 
   const removeLink = (id: string) => {
@@ -360,9 +441,13 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
     // Every link booked BEFORE anything is written: an invoice without stored
     // rates cannot be allocated, and finding that out halfway through would
     // leave half a reconciliation behind.
+    // An indexed row's link is what its figure settles at the payment
+    // date's rate (indexedPartOf), not the figure itself.
     let booked: ReturnType<typeof linkAmountsFromOwn>[]
     try {
-      booked = toSave.map(link => linkAmountsFromOwn(link.allocated_own, invoiceFor(link) || {}))
+      booked = toSave.map(link => linkAmountsFromOwn(
+        link.indexed_rates ? indexedPartOf(link)!.settlement.allocatedOwn : link.allocated_own,
+        invoiceFor(link) || {}))
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err))
       return
@@ -372,6 +457,26 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
 
     const over = await overAllocation(toSave.map((link, i) => ({ link, booked: booked[i] })))
     if (over) { setSaveError(over); setSaving(false); return }
+
+    // An indexed bill's difference is booked with the link, under the
+    // currency-difference template: without one, nothing is written.
+    const indexedRows = toSave.filter(l => l.indexed_rates)
+    let fxScript = null
+    if (indexedRows.length > 0) {
+      // A read that fails is said as such, never as a missing template.
+      const { data: scriptRows, error: scriptErr } = await supabase.from('quick_fill_scripts').select('*')
+      if (scriptErr) {
+        setSaveError(`Šabloni brze popune nisu mogli da se pročitaju, pa kursna razlika ne može da se proknjiži: ${scriptErr.message} Ništa nije sačuvano.`)
+        setSaving(false)
+        return
+      }
+      fxScript = findCurrencyDifference(sortScripts(scriptRows || []))
+    }
+    if (indexedRows.length > 0 && !fxScript) {
+      setSaveError(templateRefusal(indexedInvoiceOf(indexedRows[0])))
+      setSaving(false)
+      return
+    }
 
     // Outside the try so the catch can read it: a refusal partway through a
     // multi-link reconciliation has to say how many already landed.
@@ -394,10 +499,23 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
         // the settled/partial rule reads, and the dinars and euros are
         // derived from it at the invoice's stored rates. See
         // services/settleInvoice.ts.
+        // Indexed: settled at the payment date's rate against what the bill
+        // holds now (an earlier row of this save may have paid part of it).
+        let part: IndexedPart | null = null
+        let linkBook = booked[i]
+        if (link.indexed_rates) {
+          const { data: now, error: nowErr } = await supabase.from('v_invoice_status')
+            .select('amount, paid_amount, advance_deducted, remaining_index').eq('id', invoiceId).maybeSingle()
+          if (nowErr) throw new PostFailure('raspodela', nowErr.message)
+          const viewed = { ...indexedInvoiceOf(link), ...(now || {}) }
+          const outstanding = outstandingOwn(viewed)
+          part = indexedPartOf(link, { outstanding, remaining: remainingIndexOf(viewed, outstanding) })
+          if (part) linkBook = linkAmountsFromOwn(part.settlement.allocatedOwn, invoiceFor(link) || {})
+        }
         const { error: linkErr } = await supabase.from('invoice_transaction_links').upsert({
           invoice_id: invoiceId,
           transaction_id: transactionId,
-          ...booked[i],
+          ...linkBook,
         }, { onConflict: 'invoice_id,transaction_id' })
         if (linkErr) throw new PostFailure('raspodela', linkErr.message)
         completed.push({ label: countOf(completed.length + 1, 'raspodela', 'raspodele', 'raspodela') })
@@ -421,6 +539,27 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
           .update({ pl_impact: false, status: 'reconciled' })
           .eq('id', transactionId)
         if (txErr) throw new PostFailure('P&L oznaka transakcije', txErr.message)
+
+        // Its currency difference, after the flags above (a flag refused
+        // posts none): a loss carried by the payment in cash, or a gain
+        // linked to the bill for the rest of it, under the payment's own
+        // company, bank, partner, date and statement.
+        if (part) {
+          const pay = paymentRowOf(link)
+          if (!pay?.id || !pay.transaction_date) {
+            throw new PostFailure('kursna razlika', 'plaćanje nije učitano, pa razlika nema datum ni banku pod kojima bi se proknjižila')
+          }
+          try {
+            await postIndexedPart(supabase, {
+              paymentId: transactionId,
+              companyId: pay.company_id ?? null, bankId: pay.bank_id ?? null, partnerId: pay.partner_id ?? null,
+              date: pay.transaction_date, statementNumber: pay.statement_number ?? null, script: fxScript,
+            }, { ...indexedInvoiceOf(link), id: invoiceId }, part)
+          } catch (err: any) {
+            throw new PostFailure('kursna razlika', err?.message || String(err))
+          }
+          completed.push({ label: 'kursna razlika' })
+        }
 
         // Refresh invoice status from view
         const { data: invStatus, error: statusErr } = await supabase
@@ -722,7 +861,25 @@ export default function ReconcilePanel({ sourceType, sourceId, onClose, onReconc
                             {link.date}
                             {` · Preostali dug: ${formatMoney(link.outstanding_own || 0, cur)}`}
                           </div>
-                          {Math.abs(left) <= 0.01 ? (
+                          {link.indexed_rates ? (() => {
+                            // Indexed: what the figure settles at the payment
+                            // date's rate, and the difference booked with it.
+                            let st
+                            try { st = indexedPartOf(link)?.settlement } catch { st = null }
+                            if (!st) return null
+                            const ccy = indexedInvoiceOf(link)?.index_currency
+                            const on = srDate(paymentRowOf(link)?.transaction_date || '')
+                            const diff = st.difference
+                              ? ` — sa njom se knjiži ${st.difference.kind === 'gain' ? 'pozitivna' : 'negativna'} kursna razlika od ${formatMoney(st.difference.own, cur)}`
+                              : ''
+                            return (
+                              <div style={{ fontSize: '11px', color: st.closes ? DIALOG.accent : DIALOG.amber, marginTop: '2px' }}>
+                                {st.closes
+                                  ? `✓ Zatvara ovu fakturu, vezanu za ${ccy}, po kursu na dan ${on}${diff}`
+                                  : `Plaća deo ove fakture, vezane za ${ccy}, po kursu na dan ${on}${diff}`}
+                              </div>
+                            )
+                          })() : Math.abs(left) <= 0.01 ? (
                             <div style={{ fontSize: '11px', color: DIALOG.accent, marginTop: '2px' }}>
                               ✓ Zatvara ovu fakturu u celosti
                             </div>
