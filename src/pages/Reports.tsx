@@ -304,25 +304,29 @@ export function UnpaidInvoicesPanel({ onClose }: { onClose: () => void }) {
   const totalUnpaid = filtered.reduce((s, i) => s + (owed(i) ?? 0), 0)
   const overdueCount = filtered.filter(i => isOverdueAt(i, effectiveDate)).length
   // ── The bill as a payment line sees it ──────────────────────────────────
-  const billOf = (inv: any): PayableBill => ({
-    id: inv.id,
-    type: inv.type ?? null,
-    currency: inv.currency ?? null,
-    // Less what is already set aside for this bill elsewhere, so a line can
-    // never order more than is left once those are paid.
-    outstanding: round2(Math.max(0, (inv.outstanding_own || 0) - (ext?.reserved?.(inv.id) ?? 0))),
-    // A plan starts at what is due now, never more than may be paid.
-    ...(inv.has_plan
-      ? { prefill: round2(Math.min(inv.due_now || 0, Math.max(0, (inv.outstanding_own || 0) - (ext?.reserved?.(inv.id) ?? 0)))) }
-      : {}),
-    invoice_number: inv.invoice_number ?? null,
-    partner_name: inv.partners?.name ?? null,
-    partner_address: inv.partners?.address ?? null,
-    partner_city: inv.partners?.city ?? null,
-    beneficiary_account: invoiceAccountMap[inv.id]?.account_number || inv.account_number || null,
-    model: invoiceAccountMap[inv.id]?.model || inv.model || null,
-    reference_number: inv.reference_number ?? null,
-  })
+  const billOf = (inv: any): PayableBill => {
+    const reserved = ext?.reserved?.(inv.id) ?? 0
+    return {
+      id: inv.id,
+      type: inv.type ?? null,
+      currency: inv.currency ?? null,
+      // Less what is already set aside for this bill elsewhere, so a line can
+      // never order more than is left once those are paid.
+      outstanding: round2(Math.max(0, (inv.outstanding_own || 0) - reserved)),
+      // A plan starts at what is due now less what is set aside for it
+      // elsewhere (that pays the same instalments), never more than may be paid.
+      ...(inv.has_plan
+        ? { prefill: round2(Math.max(0, Math.min((inv.due_now || 0) - reserved, (inv.outstanding_own || 0) - reserved))) }
+        : {}),
+      invoice_number: inv.invoice_number ?? null,
+      partner_name: inv.partners?.name ?? null,
+      partner_address: inv.partners?.address ?? null,
+      partner_city: inv.partners?.city ?? null,
+      beneficiary_account: invoiceAccountMap[inv.id]?.account_number || inv.account_number || null,
+      model: invoiceAccountMap[inv.id]?.model || inv.model || null,
+      reference_number: inv.reference_number ?? null,
+    }
+  }
   const bills = new Map<string, PayableBill>(invoices.map(i => [i.id, billOf(i)]))
   const selectedLines = Object.values(lines)
 

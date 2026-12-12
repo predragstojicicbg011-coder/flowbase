@@ -106,6 +106,19 @@ describe('the unpaid-bills panel, extended', () => {
     expect((screen.getByLabelText('Iznos za plaćanje F-2') as HTMLInputElement).value).toBe('30000,00')
   })
 
+  it('starts a plan at what is due now less what is reserved, never past what is left', async () => {
+    // 100 due now of 1.200 left; 30 already set aside elsewhere: the new line
+    // starts at 70, not at 100 -- which with the 30 would order 130 of a 100.
+    mockTables.v_invoice_status = [
+      { id: 'i1', calculated_status: 'unpaid', amount: 1200, paid_amount: 0, due_now: 100, due_now_rsd: 100, next_due_date: '2026-10-30', has_plan: true },
+      mockTables.v_invoice_status[1],
+    ]
+    mockTables.invoices = [inv('i1', 'F-1', 1200, 'Beton Plus'), inv('i2', 'F-2', 50000, 'Armatura')]
+    await open({ reserved: id => (id === 'i1' ? 30 : 0) })
+    fireEvent.click(screen.getByLabelText('Plati F-1'))
+    expect((screen.getByLabelText('Iznos za plaćanje F-1') as HTMLInputElement).value).toBe('70,00')
+  })
+
   it('reports a change of bank', async () => {
     const onLineChange = jest.fn()
     await open({ presetLines: [preset], onLineChange })
