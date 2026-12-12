@@ -52,6 +52,9 @@ import {
 } from '../services/advances'
 import { linkDinars, overAllocationProblem, readHeldLinks } from '../services/paymentLeft'
 import { toleranceFor } from '../services/settleInvoice'
+import { instalmentPreview, spreadRefusal, spreadSummary, type PlanInstalment } from '../services/spreadPlan'
+import { hasPostingTag } from '../services/payroll/partnerMatch'
+import InstalmentTable from './InstalmentTable'
 
 /** Display labels for the stored tag keys; the keys stay as they are in the data. */
 const TAG_LABEL: Record<string, string> = {
@@ -283,6 +286,48 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   const [cfAccrualTo, setCfAccrualTo] = useState(invoice?.cf_accrual_to || '')
   const [cfCapexMonths, setCfCapexMonths] = useState(invoice?.cf_capex_months?.toString() || '')
   const [cfReimbursableDate, setCfReimbursableDate] = useState(invoice?.cf_reimbursable_date || '')
+
+  // ── Rasporedi trošak / Plaćanje na rate (20261212100000) ─────────────────
+  //
+  // Held here as typed, and written ONLY through set_invoice_spread and
+  // set_invoice_plan after the bill itself is saved: a plain insert or update
+  // naming one of these columns is refused (SPREAD_WRITER). A value not typed
+  // yet follows its default: the first month the invoice month, the first due
+  // date the due date (else the invoice date), the day of month the first due
+  // date's day.
+  const [spreadOn, setSpreadOn] = useState<boolean>(!!invoice?.spread_months)
+  const [spreadMonths, setSpreadMonths] = useState<string>(invoice?.spread_months ? String(invoice.spread_months) : '12')
+  const [spreadStart, setSpreadStart] = useState<string>((invoice?.spread_start || '').slice(0, 7))
+  const [spreadStartTyped, setSpreadStartTyped] = useState<boolean>(!!invoice?.spread_start)
+  const [planOn, setPlanOn] = useState<boolean>(!!invoice?.plan_count)
+  const [planCount, setPlanCount] = useState<string>(invoice?.plan_count ? String(invoice.plan_count) : '12')
+  const [planFirstDue, setPlanFirstDue] = useState<string>(invoice?.plan_first_due || '')
+  const [planFirstDueTyped, setPlanFirstDueTyped] = useState<boolean>(!!invoice?.plan_first_due)
+  const [planDay, setPlanDay] = useState<string>(invoice?.plan_day ? String(invoice.plan_day) : '')
+  const [planDayTyped, setPlanDayTyped] = useState<boolean>(!!invoice?.plan_day)
+  /** A saved bill's instalments as v_invoice_status reads them today
+   *  (20261212110000): what each is, what of it is paid, where it stands. */
+  const [savedPlan, setSavedPlan] = useState<PlanInstalment[]>([])
+  useEffect(() => {
+    setSavedPlan([])
+    // Only a bill that has a plan has instalments to read.
+    if (!invoice?.id || !invoice?.plan_count) return
+    let cancelled = false
+    const load = async () => {
+      try {
+        const { data, error } = await supabase.from('v_invoice_status')
+          .select('plan_instalments').eq('id', invoice.id).limit(1)
+        if (cancelled) return
+        if (error) { console.warn('instalment plan load error:', error.message); return }
+        const row = Array.isArray(data) ? data[0] : data
+        setSavedPlan(Array.isArray(row?.plan_instalments) ? row.plan_instalments : [])
+      } catch (e: any) {
+        if (!cancelled) console.warn('instalment plan load error:', e?.message || String(e))
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [invoice?.id, invoice?.plan_count])
 
   // ── Quick Fill Scripts ──────────────────────────────────────────────────
   interface QuickFillScript {
@@ -700,6 +745,57 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
         .filter(r => r.amount > 0)
     : []
 
+  /** Raspored i rate are offered on a supplier's own bill only: not on a
+   *  note, a proforma, an advance, a payroll row (it carries its posting's
+   *  tag, see hasPostingTag) or a row of another invoice. The database
+   *  refuses the same (SPREAD_NOT_A_BILL, SPREAD_PAYROLL and kin). */
+  const spreadPlanOffered = invType === 'expense' && docType === 'invoice' && !noPl
+    && !hasPostingTag(invoice?.note) && !invoice?.parent_invoice_id
+  const spreading = spreadPlanOffered && spreadOn
+  const planning = spreadPlanOffered && planOn
+  /** The saved bill already has a spread / a plan: a save that stops before
+   *  set_invoice_spread / set_invoice_plan leaves it as it was. */
+  const hadSpread = isEdit && !!invoice?.spread_months
+  const hadPlan = isEdit && !!invoice?.plan_count
+  /** What a save that stops before the spread and the plan did not do. A new
+   *  spread or plan was not set; one the bill already had was not changed,
+   *  and that covers turning it off. Empty when neither is touched. */
+  const spreadPlanNotSaved = (): string => {
+    const spreadNew = spreading && !hadSpread
+    const planNew = planning && !hadPlan
+    if (spreadNew && planNew) return 'Raspored troška i plan rata nisu postavljeni.'
+    return [
+      hadSpread ? 'Izmena rasporeda troška nije sačuvana.' : spreadNew ? 'Raspored troška nije postavljen.' : '',
+      hadPlan ? 'Izmena plana rata nije sačuvana.' : planNew ? 'Plan rata nije postavljen.' : '',
+    ].filter(Boolean).join(' ')
+  }
+  const spreadN = Number(spreadMonths)
+  const spreadStartMonth = spreadStartTyped ? spreadStart : (invoiceDate || '').slice(0, 7)
+  const planN = Number(planCount)
+  const planFirst = planFirstDueTyped ? planFirstDue : (dueDate || invoiceDate || '')
+  const planDayN = planDayTyped ? (planDay.trim() === '' ? NaN : Number(planDay))
+    : (planFirst.length >= 10 ? Number(planFirst.slice(8, 10)) : NaN)
+  const isCount = (n: number) => Number.isInteger(n) && n >= 2 && n <= 120
+  /** The bill's books as the save will write them: both cut like its own
+   *  amount (SPREAD_NO_BOOK / PLAN_NO_BOOK, and each book's size). */
+  const spreadBooks = { rsd: book.amounts?.amount_rsd ?? null, eur: book.amounts?.amount_eur ?? null }
+  /** Why the spread cannot be saved, or null. */
+  const spreadProblem = (): string | null => {
+    if (!spreading) return null
+    if (!isCount(spreadN)) return 'Trošak se raspoređuje na 2 do 120 meseci.'
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(spreadStartMonth)) return 'Izaberite mesec od kog počinje raspored.'
+    const a = parseFloat(amount)
+    return Number.isFinite(a) && a !== 0 ? spreadRefusal(a, spreadN, 'spread', spreadBooks) : null
+  }
+  const planProblem = (): string | null => {
+    if (!planning) return null
+    if (!isCount(planN)) return 'Plan ima 2 do 120 rata.'
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(planFirst)) return 'Izaberite datum dospeća prve rate.'
+    if (!Number.isInteger(planDayN) || planDayN < 1 || planDayN > 31) return 'Dan u mesecu je od 1 do 31.'
+    const a = parseFloat(amount)
+    return Number.isFinite(a) && a !== 0 ? spreadRefusal(a, planN, 'plan', spreadBooks) : null
+  }
+
   const runValidation = () => {
     const e: ValidationErrors = {}
     if (!companyId) e.companyId = 'Firma je obavezna'
@@ -775,12 +871,16 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
       })
       if (why) e.advance = why
     }
+    const whySpread = spreadProblem()
+    if (whySpread) e.spread = whySpread
+    const whyPlan = planProblem()
+    if (whyPlan) e.plan = whyPlan
     return e
   }
 
   useEffect(() => {
     setErrors(runValidation())
-  }, [companyId, currency, invoiceDate, partnerId, newPartnerName, showNewPartner, invType, plCatId, deptId, revStream, amount, exRate, eurRate, plImpact, linkedTxId, advanceInput, projectId, splitLines, projectAdvances, projectDeductions, docType, adjustsId, baseBills, coverage, paidProformas, priorPeriod, usage, openAdvances, usableProformas, priorAdvances, revKind, leaseId, serviceMonth, linkedTxIds, billPaid, billAdj, directTransactions]) // eslint-disable-line
+  }, [companyId, currency, invoiceDate, partnerId, newPartnerName, showNewPartner, invType, plCatId, deptId, revStream, amount, exRate, eurRate, plImpact, linkedTxId, advanceInput, projectId, splitLines, projectAdvances, projectDeductions, docType, adjustsId, baseBills, coverage, paidProformas, priorPeriod, usage, openAdvances, usableProformas, priorAdvances, revKind, leaseId, serviceMonth, linkedTxIds, billPaid, billAdj, directTransactions, dueDate, spreadOn, spreadMonths, spreadStart, spreadStartTyped, planOn, planCount, planFirstDue, planFirstDueTyped, planDay, planDayTyped]) // eslint-disable-line
 
   useEffect(() => {
     const load = async () => {
@@ -1032,7 +1132,17 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
     setAdjustsId(invoice.adjusts_invoice_id || '')
     setExRate(invoice.exchange_rate?.toString() || ''); setIsIndexed(invoice.is_indexed || false)
     setEurRate(invoice.eur_rate?.toString() || '')
-    setPlImpact(invoice.pl_impact !== false)
+    // A spread bill's own P&L was switched off BY its spread (set_invoice_spread),
+    // not by the person: its update leaves pl_impact to the database, and a
+    // duplicate of it carries its cost until its own spread is set.
+    setPlImpact(invoice.spread_months ? true : invoice.pl_impact !== false)
+    setSpreadOn(!!invoice.spread_months)
+    setSpreadMonths(invoice.spread_months ? String(invoice.spread_months) : '12')
+    setSpreadStart((invoice.spread_start || '').slice(0, 7)); setSpreadStartTyped(!!invoice.spread_start)
+    setPlanOn(!!invoice.plan_count)
+    setPlanCount(invoice.plan_count ? String(invoice.plan_count) : '12')
+    setPlanFirstDue(invoice.plan_first_due || ''); setPlanFirstDueTyped(!!invoice.plan_first_due)
+    setPlanDay(invoice.plan_day ? String(invoice.plan_day) : ''); setPlanDayTyped(!!invoice.plan_day)
     setCfType(invoice.cf_type || '')
     setCfFrequency(invoice.cf_frequency || 'monthly')
     setCfNextMonthEst(invoice.cf_next_month_est?.toString() || '')
@@ -1092,14 +1202,14 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   const touchStep = (n: number) => {
     if (n === 1) setTouched(p => ({ ...p, companyId: true, currency: true, invoiceDate: true, partnerId: true }))
     if (n === 2) setTouched(p => ({ ...p, amount: true, exRate: true }))
-    if (n === 3) setTouched(p => ({ ...p, plCat: true, dept: true, revStream: true, advance: true, classification: true }))
+    if (n === 3) setTouched(p => ({ ...p, plCat: true, dept: true, revStream: true, advance: true, classification: true, spread: true, plan: true }))
   }
 
   const stepHasError = (n: number) => {
     const stepFields: Record<number, string[]> = {
       1: ['companyId', 'currency', 'invoiceDate', 'partnerId'],
       2: ['amount', 'exRate'],
-      3: ['plCat', 'dept', 'revStream', 'advance', 'classification'],
+      3: ['plCat', 'dept', 'revStream', 'advance', 'classification', 'spread', 'plan'],
     }
     return (stepFields[n] || []).some(f => !!errors[f])
   }
@@ -1189,7 +1299,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   const stepTitles = ['Osnovni podaci', 'Iznos i valuta', 'Klasifikacija i P&L', 'Pregled i knjiženje']
 
   const handlePost = async () => {
-    setTouched({ companyId: true, currency: true, invoiceDate: true, partnerId: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true })
+    setTouched({ companyId: true, currency: true, invoiceDate: true, partnerId: true, plCat: true, dept: true, revStream: true, amount: true, exRate: true, advance: true, spread: true, plan: true })
     const e = runValidation()
     if (Object.keys(e).length > 0) { setShowValidationSummary(true); return }
     const booked = book.amounts
@@ -1252,7 +1362,10 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
       const rentLink = !invoice?.id && invType === 'revenue' && revKind === 'lease'
         ? { lease_id: leaseId, service_month: `${serviceMonth}-01` } : {}
 
-      const payload = {
+      // No spread or plan column here: the database refuses a client write
+      // that sets or changes one (SPREAD_WRITER). They are written by
+      // set_invoice_spread / set_invoice_plan below.
+      const payload: Record<string, unknown> = {
         company_id: companyId || null, partner_id: finalPartnerId || null,
         invoice_number: invoiceNumber || null, invoice_date: invoiceDate,
         due_date: dueDate || null, type: invType,
@@ -1288,6 +1401,17 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
         ...advanceDeductionBook(advanceOwn, booked),
         ...rentLink,
       }
+      // A spread bill's own P&L is the database's: set_invoice_spread switches
+      // it off (its months carry the cost), mutes a direct payment it stands
+      // on, or refuses a bill with no cost at all (SPREAD_NO_COST), and puts
+      // it back when the spread goes. So an update of a bill that IS spread
+      // leaves it out: writing true over a bill with live months is refused
+      // outright (PARENT_PL). A bill not spread yet (new, or spread for the
+      // first time now) has no months, and is sent its own P&L as on any
+      // save: off when a linked payment carries the cost. The spread call
+      // then moves it, and should that call fail the bill stands as an
+      // ordinary save leaves it, never counted beside its payment.
+      if (isEdit && invoice?.spread_months) delete payload.pl_impact
 
       // `.select('id')` is what turns a zero-row update back into an error.
       // Without it PostgREST answers 200 and an empty list whether or not it
@@ -1341,7 +1465,12 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
           noPl ? [] : splitLines)
         if (!outcome.ok) {
           setSaving(false)
-          setSaveError(outcome.message)
+          // The spread and the plan are set after this, so they were not set:
+          // said, so nobody reads the bill as spread or planned. A bill that
+          // already had one keeps it as it was, so what was not saved is the
+          // change, turning it off included.
+          const notSet = spreadPlanNotSaved()
+          setSaveError(notSet ? `${outcome.message} ${notSet}` : outcome.message)
           return
         }
       }
@@ -1405,6 +1534,48 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
           'Upareno — P&L je već proknjižen kroz direktnu transakciju')
         if (!outcome.ok) throw new Error(outcome.message)
       }
+
+      // ── The spread, then the plan, after the links ──────────────────
+      //
+      // After the links, because the spread mutes the direct payment the bill
+      // stands on and must see the links this save wrote. Called on every
+      // save of a spread bill (the database regenerates its months), and with
+      // nulls to take one off. A draft (a duplicate, a SEF bill) carrying the
+      // settings was inserted without them and gets them here, by its new id.
+      // Each call is one transaction: a refusal leaves the bill as the save
+      // above left it, with the spread or the plan it had before. A refusal
+      // comes back as `CODE: rečenica` and is shown as it is.
+      if (spreading || hadSpread) {
+        const { error: spreadErr } = await supabase.rpc('set_invoice_spread', {
+          p_invoice: invoiceId,
+          p_months: spreading ? spreadN : null,
+          p_start: spreading ? `${spreadStartMonth}-01` : null,
+        })
+        if (spreadErr) {
+          // The plan call comes after this one and is not made. A saved plan
+          // stays as it was; a new one was never set.
+          const planToo = hadPlan ? ' Izmena plana rata nije sačuvana.'
+            : planning ? ' Ni plan rata nije postavljen.'
+            : ''
+          throw new Error(hadSpread
+            ? `Faktura je sačuvana, ali izmena rasporeda troška nije sačuvana: ${spreadErr.message}${planToo}`
+            : `Faktura je sačuvana kao običan račun, ali raspored troška nije postavljen: ${spreadErr.message}${planToo}`)
+        }
+      }
+      if (planning || hadPlan) {
+        const { error: planErr } = await supabase.rpc('set_invoice_plan', {
+          p_invoice: invoiceId,
+          p_count: planning ? planN : null,
+          p_first_due: planning ? planFirst : null,
+          p_day: planning ? planDayN : null,
+        })
+        if (planErr) {
+          throw new Error(hadPlan
+            ? `Faktura je sačuvana, ali izmena plana rata nije sačuvana: ${planErr.message}`
+            : `Faktura je sačuvana, ali plan rata nije postavljen: ${planErr.message}`)
+        }
+      }
+
       // ── The document's PIB onto its partner, last ───────────────────
       //
       // Last, because it is the least of what this save does: a refusal here
@@ -1562,17 +1733,21 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
   )
 
   // ── Cash Flow Classification panel ──────────────────
+  // Razgraničenje is not offered on a new invoice: a cost over a period is
+  // now a spread („Rasporedi trošak“, below). A saved invoice that has it
+  // keeps it, and a value that is selected is never hidden (a draft carrying it).
+  const cfTiles = [
+    { id: 'recurring', label: '🔁 Ponavljajući', sub: 'Mesečno/kvart./god.' },
+    { id: 'one_time', label: '1️⃣ Jednokratni', sub: 'Ne ponavlja se' },
+    { id: 'accrual', label: '📅 Razgraničenje', sub: 'Po periodu' },
+    { id: 'capex', label: '🏗 Kap. izdatak', sub: 'Kapitalni izdatak' },
+    { id: 'reimbursable', label: '↩️ Refundacija', sub: 'Očekuje se povraćaj' },
+  ].filter(a => a.id !== 'accrual' || cfType === 'accrual' || (isEdit && invoice?.cf_type === 'accrual'))
   const cfPanel = (
     <div style={s.section}>
       <div style={s.sectionTitle}>Klasifikacija novčanog toka</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: '8px' }}>
-        {[
-          { id: 'recurring', label: '🔁 Ponavljajući', sub: 'Mesečno/kvart./god.' },
-          { id: 'one_time', label: '1️⃣ Jednokratni', sub: 'Ne ponavlja se' },
-          { id: 'accrual', label: '📅 Razgraničenje', sub: 'Po periodu' },
-          { id: 'capex', label: '🏗 Kap. izdatak', sub: 'Kapitalni izdatak' },
-          { id: 'reimbursable', label: '↩️ Refundacija', sub: 'Očekuje se povraćaj' },
-        ].map(a => (
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cfTiles.length},1fr)`, gap: '8px' }}>
+        {cfTiles.map(a => (
           <div key={a.id}
             style={{ ...s.allocBtn, ...(cfType === a.id ? { border: '2px solid ' + DIALOG.accent, background: DIALOG.accentFill } : {}) }}
             onClick={() => setCfType(cfType === a.id ? '' : a.id)}>
@@ -1656,6 +1831,129 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
       {cfType === 'one_time' && (
         <div style={{ marginTop: '8px', fontSize: '12px', color: DIALOG.dim, background: DIALOG.raised, borderRadius: '8px', padding: '10px 12px' }}>
           Jednokratni trošak — neće ući u procene za naredne mesece.
+        </div>
+      )}
+    </div>
+  )
+
+  // ── Raspored i rate panel ──────────────────────
+  // Previews only: the database cuts the months and the instalments by the
+  // same rounding (spreadPlan.ts mirrors spread_split) when the bill is saved.
+  const whySpreadNow = spreadProblem()
+  const whyPlanNow = planProblem()
+  const previewAmount = parseFloat(amount)
+  const hasPreviewAmount = Number.isFinite(previewAmount) && previewAmount !== 0
+  const spreadLine = spreading && !whySpreadNow && hasPreviewAmount
+    ? spreadSummary(previewAmount, currency || 'RSD', spreadStartMonth, spreadN)
+    : null
+  const planRows = planning && !whyPlanNow && hasPreviewAmount
+    ? instalmentPreview(previewAmount, planFirst, planN, planDayN)
+    : []
+  /** The saved plan stands as it is shown: on, and nothing it is cut from
+   *  changed in this dialog. Then its instalments are shown with what is
+   *  paid of each; once anything changes, the preview of the new plan is. */
+  const showSavedPlan = planning && !whyPlanNow && hadPlan && savedPlan.length > 0
+    && planN === Number(invoice?.plan_count)
+    && planFirst === String(invoice?.plan_first_due || '').slice(0, 10)
+    && planDayN === Number(invoice?.plan_day)
+    && hasPreviewAmount && Math.round(previewAmount * 100) === Math.round(Number(invoice?.amount) * 100)
+  const todayLocal = (() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })()
+  const savedPlanTable = showSavedPlan
+    ? <InstalmentTable rows={savedPlan} currency={currency || 'RSD'} today={todayLocal} />
+    : null
+  /** The plan's months, as a spread: as many months as instalments, from the
+   *  month the first one is due. */
+  const spreadSameWay = () => {
+    setSpreadOn(true)
+    setSpreadMonths(planCount)
+    setSpreadStart(planFirst.slice(0, 7))
+    setSpreadStartTyped(true)
+  }
+  const spreadPanel = (
+    <div style={s.section}>
+      <div style={s.sectionTitle}>Raspored i rate</div>
+
+      <label style={{ ...s.toggleRow, cursor: 'pointer' }}>
+        <input type="checkbox" checked={spreadOn} onChange={e => setSpreadOn(e.target.checked)} />
+        <span style={s.toggleLabel}>Rasporedi trošak</span>
+      </label>
+      {spreadOn && (
+        <div style={{ margin: '4px 0 12px', background: DIALOG.raised, borderRadius: '10px', padding: '14px', border: '0.5px solid ' + DIALOG.border }}>
+          <div style={s.row2}>
+            <div style={s.field}>
+              <label style={s.lbl} htmlFor="invoice-spread-months">Broj meseci</label>
+              <input id="invoice-spread-months" type="number" min="2" max="120" step="1"
+                style={{ ...s.input, ...(whySpreadNow ? s.inputError : {}) }}
+                value={spreadMonths} onChange={e => { setSpreadMonths(e.target.value); touch('spread') }} />
+            </div>
+            <div style={s.field}>
+              <label style={s.lbl} htmlFor="invoice-spread-start">Prvi mesec</label>
+              <input id="invoice-spread-start" type="month"
+                style={{ ...s.input, ...(whySpreadNow ? s.inputError : {}) }}
+                value={spreadStartMonth} onChange={e => { setSpreadStart(e.target.value); setSpreadStartTyped(true); touch('spread') }} />
+            </div>
+          </div>
+          {whySpreadNow
+            ? <div style={s.errorMsg}>{whySpreadNow}</div>
+            : spreadLine && <div style={{ fontSize: '12px', color: DIALOG.accent }}>{spreadLine}</div>}
+        </div>
+      )}
+
+      <label style={{ ...s.toggleRow, cursor: 'pointer' }}>
+        <input type="checkbox" checked={planOn} onChange={e => setPlanOn(e.target.checked)} />
+        <span style={s.toggleLabel}>Plaćanje na rate</span>
+      </label>
+      {planOn && (
+        <div style={{ marginTop: '4px', background: DIALOG.raised, borderRadius: '10px', padding: '14px', border: '0.5px solid ' + DIALOG.border }}>
+          <div style={s.row3}>
+            <div style={s.field}>
+              <label style={s.lbl} htmlFor="invoice-plan-count">Broj rata</label>
+              <input id="invoice-plan-count" type="number" min="2" max="120" step="1"
+                style={{ ...s.input, ...(whyPlanNow ? s.inputError : {}) }}
+                value={planCount} onChange={e => { setPlanCount(e.target.value); touch('plan') }} />
+            </div>
+            <div style={s.field}>
+              <label style={s.lbl} htmlFor="invoice-plan-first-due">Prva rata dospeva</label>
+              <input id="invoice-plan-first-due" type="date"
+                style={{ ...s.input, ...(whyPlanNow ? s.inputError : {}) }}
+                value={planFirst} onChange={e => { setPlanFirstDue(e.target.value); setPlanFirstDueTyped(true); touch('plan') }} />
+            </div>
+            <div style={s.field}>
+              <label style={s.lbl} htmlFor="invoice-plan-day">Dan u mesecu</label>
+              <input id="invoice-plan-day" type="number" min="1" max="31" step="1"
+                style={{ ...s.input, ...(whyPlanNow ? s.inputError : {}) }}
+                value={planDayTyped ? planDay : (Number.isFinite(planDayN) ? String(planDayN) : '')}
+                onChange={e => { setPlanDay(e.target.value); setPlanDayTyped(true); touch('plan') }} />
+            </div>
+          </div>
+          {!spreadOn && (
+            <button type="button" style={s.linkBtn} onClick={spreadSameWay}>Rasporedi trošak isto tako</button>
+          )}
+          {whyPlanNow
+            ? <div style={s.errorMsg}>{whyPlanNow}</div>
+            : savedPlanTable || (planRows.length > 0 && (
+              <table aria-label="Pregled rata" style={{ width: '100%', borderCollapse: 'collapse' as const, fontSize: '12px', marginTop: '8px' }}>
+                <thead>
+                  <tr>
+                    {['#', 'Dospeva', 'Iznos'].map(h => (
+                      <th key={h} style={{ textAlign: h === 'Iznos' ? 'right' as const : 'left' as const, color: DIALOG.dim, fontWeight: 500, padding: '4px 0', borderBottom: '0.5px solid ' + DIALOG.border }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {planRows.map(r => (
+                    <tr key={r.seq}>
+                      <td style={{ padding: '3px 0', color: DIALOG.dim }}>{r.seq}</td>
+                      <td style={{ padding: '3px 0', color: DIALOG.text }}>{r.dueDate}</td>
+                      <td style={{ padding: '3px 0', color: DIALOG.text, textAlign: 'right' as const }}>{fmtMoney(r.amount, currency || 'RSD')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ))}
         </div>
       )}
     </div>
@@ -2292,6 +2590,9 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
 
                   {/* ── Cash Flow Classification ── */}
                   {cfPanel}
+
+                  {/* ── Raspored i rate ── */}
+                  {spreadPlanOffered && spreadPanel}
                 </>
               )}
 
@@ -2406,12 +2707,22 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                 </div>
               )}
 
+              {(spreading || planning) && (
+                <div style={{ ...s.infoBox, marginBottom: '16px', ...(whySpreadNow || whyPlanNow
+                  ? { background: DIALOG.amberFill, borderColor: DIALOG.amber, color: DIALOG.amber }
+                  : {}) }}>
+                  {spreading && <div>{`Raspored: ${whySpreadNow || spreadLine || '—'}`}</div>}
+                  {planning && <div>{whyPlanNow || `Rate: ${planN}, prva ${planFirst}, zatim svakog ${planDayN}. u mesecu`}</div>}
+                  {savedPlanTable}
+                </div>
+              )}
+
               {isValid ? (
                 <div style={{ ...s.infoBox, marginBottom: '16px', display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span>✅</span>
                   <div>
                     <div style={{ fontWeight: '500', marginBottom: '2px' }}>Sva polja su ispravna — spremno za knjiženje</div>
-                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{linkedTxId ? 'Faktura će biti uparena. P&L polja se usklađuju sa direktnom transakcijom.' : noPl ? `${DOCUMENT_TYPE_LABEL[docType]} ne utiče na P&L.` : `Faktura utiče na P&L na datum ${invoiceDate}.`}</div>
+                    <div style={{ fontSize: '11px', opacity: 0.85 }}>{spreadLine ? `Faktura utiče na P&L u mesečnim delovima: ${spreadLine}.` : linkedTxId ? 'Faktura će biti uparena. P&L polja se usklađuju sa direktnom transakcijom.' : noPl ? `${DOCUMENT_TYPE_LABEL[docType]} ne utiče na P&L.` : `Faktura utiče na P&L na datum ${invoiceDate}.`}</div>
                   </div>
                 </div>
               ) : (
@@ -2431,7 +2742,7 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
                   ['Datum fakture', invoiceDate || '—'],
                   ['Datum dospeća', dueDate || '—'],
                   ['Tip', invType === 'revenue' ? 'Izlazna' : 'Ulazna'],
-                  ['Uticaj na P&L', linkedTxId ? '❌ Nema — upareno sa direktnom transakcijom' : noPl ? `❌ Nema — ${DOCUMENT_TYPE_LABEL[docType].toLowerCase()}` : '✅ Da'],
+                  ['Uticaj na P&L', spreadLine ? `✅ Da, u ${spreadN} mesečnih delova` : linkedTxId ? '❌ Nema — upareno sa direktnom transakcijom' : noPl ? `❌ Nema — ${DOCUMENT_TYPE_LABEL[docType].toLowerCase()}` : '✅ Da'],
                 ]},
                 { title: 'Iznosi', rows: [
                   ['Originalni iznos', amount ? fmtLocal(parseFloat(amount), currency) : '—'],
@@ -2500,10 +2811,10 @@ export default function InvoiceDialog({ onClose, invoice, onSaved, reviewNotes, 
             {step < 4 && <button style={s.btnPrimary} onClick={() => { touchStep(step); setStep(step + 1) }}>Dalje</button>}
             {step === 4 && (
               <button
-                style={{ ...s.btnPrimary, opacity: saving || whySplit || insertedId ? 0.55 : 1 }}
+                style={{ ...s.btnPrimary, opacity: saving || whySplit || whySpreadNow || whyPlanNow || insertedId ? 0.55 : 1 }}
                 onClick={handlePost}
-                disabled={saving || !!whySplit || !!insertedId}
-                title={whySplit || (insertedId ? 'Faktura je već sačuvana. Ponovno knjiženje bi dodalo drugu.' : undefined)}>
+                disabled={saving || !!whySplit || !!whySpreadNow || !!whyPlanNow || !!insertedId}
+                title={whySplit || whySpreadNow || whyPlanNow || (insertedId ? 'Faktura je već sačuvana. Ponovno knjiženje bi dodalo drugu.' : undefined)}>
                 {saving ? 'Čuvanje…' : isEdit ? 'Sačuvaj izmene' : 'Proknjiži fakturu'}
               </button>
             )}

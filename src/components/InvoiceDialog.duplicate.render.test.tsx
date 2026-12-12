@@ -10,6 +10,7 @@ import { draftFromInvoice } from '../services/duplicateInvoice'
 const mockState = {
   inserted: [] as { table: string; payload: any }[],
   updated: [] as { table: string; payload: any }[],
+  rpcs: [] as { name: string; args: any }[],
 }
 
 function mockQuery(table: string) {
@@ -41,7 +42,13 @@ function mockQuery(table: string) {
 }
 
 jest.mock('../supabase', () => ({
-  supabase: { from: (t: string) => mockQuery(t), rpc: () => Promise.resolve({ data: null, error: null }) },
+  supabase: {
+    from: (t: string) => mockQuery(t),
+    rpc: (name: string, args: any) => {
+      mockState.rpcs.push({ name, args })
+      return Promise.resolve({ data: null, error: null })
+    },
+  },
 }))
 jest.mock('../contexts/CompaniesContext', () => ({
   useCompanies: () => ({ companies: [{ id: 'co1', name: 'Firma', currencies: ['RSD', 'EUR', 'USD'] }], defaultCompany: { id: 'co1', name: 'Firma' }, showPicker: false }),
@@ -73,6 +80,7 @@ const getBookRates = () => (jest.requireMock('../services/bookAmounts') as { get
 beforeEach(() => {
   mockState.inserted = []
   mockState.updated = []
+  mockState.rpcs = []
   // CRA resets every mock before each test, implementations included.
   splits().loadSplits.mockResolvedValue([])
   splits().saveSplits.mockImplementation(async (_c: any, _s: string, _id: string, _p: any, lines: any[]) =>
@@ -265,5 +273,58 @@ describe('the invoice dialog, opened on a duplicate', () => {
     next()
     expect(await screen.findByDisplayValue('117.1')).toBeInTheDocument()
     expect(getBookRates()).not.toHaveBeenCalled()
+  })
+})
+
+describe('the invoice dialog, saving a duplicate of a spread or planned bill', () => {
+  const settings = ['spread_months', 'spread_start', 'spread_muted_tx_ids', 'spread_later_muted_tx_ids',
+    'spread_lifted_bills', 'spread_prior_pl', 'plan_count', 'plan_first_due', 'plan_day']
+
+  const postDraft = async (draft: Record<string, any>) => {
+    render(<InvoiceDialog invoice={draft} fetchRateOnOpen onClose={() => {}} />)
+    await screen.findByDisplayValue('Lipa Primer doo')
+    await waitFor(() => expect(getBookRates()).toHaveBeenCalled())
+    next(); next(); next()
+    await screen.findAllByText(/Korak 4 od 4/)
+    fireEvent.click(screen.getByText('Proknjiži fakturu'))
+    await waitFor(() => expect(mockState.inserted.filter(i => i.table === 'invoices')).toHaveLength(1))
+    return mockState.inserted.find(i => i.table === 'invoices')!.payload
+  }
+
+  it('saves a duplicated spread after the insert, moved to its own month', async () => {
+    const payload = await postDraft(duplicate({
+      amount: 12000, amount_rsd: 12000, amount_eur: 102.48,
+      spread_months: 12, spread_start: '2026-11-01',
+      spread_muted_tx_ids: ['t-1'], spread_later_muted_tx_ids: ['t-2'], spread_lifted_bills: ['b-1'], spread_prior_pl: true,
+    }))
+    for (const k of settings) expect(Object.keys(payload)).not.toContain(k)
+
+    await waitFor(() => expect(mockState.rpcs.some(r => r.name === 'set_invoice_spread')).toBe(true))
+    expect(mockState.rpcs).toContainEqual({
+      name: 'set_invoice_spread',
+      args: { p_invoice: 'invoices-new', p_months: 12, p_start: '2026-12-01' },
+    })
+    expect(mockState.rpcs.some(r => r.name === 'set_invoice_plan')).toBe(false)
+  })
+
+  it('saves a duplicated plan after the insert, on the moved date', async () => {
+    const payload = await postDraft(duplicate({
+      plan_first_due: '2026-11-30', plan_day: 30, plan_count: 6,
+    }))
+    for (const k of settings) expect(Object.keys(payload)).not.toContain(k)
+
+    await waitFor(() => expect(mockState.rpcs.some(r => r.name === 'set_invoice_plan')).toBe(true))
+    expect(mockState.rpcs).toContainEqual({
+      name: 'set_invoice_plan',
+      args: { p_invoice: 'invoices-new', p_count: 6, p_first_due: '2026-12-30', p_day: 30 },
+    })
+    expect(mockState.rpcs.some(r => r.name === 'set_invoice_spread')).toBe(false)
+  })
+
+  it('calls neither for a duplicate of a plain bill', async () => {
+    const payload = await postDraft(duplicate())
+    for (const k of settings) expect(Object.keys(payload)).not.toContain(k)
+    await screen.findByText('Faktura je proknjižena.')
+    expect(mockState.rpcs.filter(r => /^set_invoice_/.test(r.name))).toEqual([])
   })
 })

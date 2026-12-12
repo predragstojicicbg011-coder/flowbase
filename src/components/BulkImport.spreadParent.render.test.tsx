@@ -122,6 +122,7 @@ const importAndPost = async (statement = statementOf('1.200,00')) => {
   fireEvent.click(screen.getByText('🔎 Prepoznaj i pregledaj'))
   await screen.findByText('✓ Faktura F-1 · poziv na broj')
   fireEvent.click(screen.getByText('✓ Prihvati sve'))
+  // eslint-disable-next-line testing-library/no-node-access
   await waitFor(() => expect(screen.getByText('Prihvaćeno').previousSibling?.textContent).toBe('1'))
   fireEvent.click(screen.getByText('Proknjiži (1)'))
   await screen.findByText('Uvoz je završen.')
