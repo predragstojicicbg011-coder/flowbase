@@ -1229,6 +1229,24 @@ describe('a principal repayment typed in fresh', () => {
     ])
   })
 
+  it('holds the dialog as saved when the movement is recorded and the schedule is not, so it is not posted twice', async () => {
+    // Mintflow a624fd7 (I3): "nije proknjižena" over a live button invited a
+    // second press -- a second leg and, past the duplicate question, a second
+    // repayment. Here the leg and the movement stand, and are said to.
+    db().failInsert.credit_installments = { message: 'deadlock detected' }
+    await typeAFreshRepayment()
+
+    expect(movements()).toHaveLength(1)
+    expect(creditLegs()).toHaveLength(1)
+    expect(warning()).toMatch(/^Transakcija je proknjižena\. Linija Primer: Kretanje JE upisano — ne unosite ga ponovo\./)
+    expect(warning()).toContain('deadlock detected')
+    const button = screen.getByText('Transakcija je sačuvana') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    const before = db().writes.length
+    await act(async () => { button.click() })
+    expect(db().writes.length).toBe(before)
+  })
+
   it('writes no movement when the leg cannot be written', async () => {
     db().failInsert.transactions = { message: 'veza je prekinuta' }
     await typeAFreshRepayment()

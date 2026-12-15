@@ -21,7 +21,7 @@ import { useCreditPayment, type OwnPayment, type CreditInstallment } from './use
 import { chooseAccount, carriedAccountOf, defaultAccount, accountSuffix } from '../services/partnerAccountChoice'
 import { DIALOG, chrome } from './dialogTheme'
 import SearchableSelect from './SearchableSelect'
-import { REVENUE_STREAMS } from '../services/revenueStreams'
+import { REVENUE_STREAM, REVENUE_STREAMS } from '../services/revenueStreams'
 import { linkAmountsFromOwn } from '../services/invoiceLinks'
 import { outstandingOwn, settlementFor } from '../services/settleInvoice'
 import { planLinkChanges, describeChanges, shrinkingFirst } from '../services/linkPlan'
@@ -49,8 +49,13 @@ import SystemCategoryNotice from './SystemCategoryNotice'
 import { creditLegBooker, checkCreditCurrency, payableInCreditCurrency } from '../services/creditPayment'
 import { recordCreditMovement, sayWhatTheScheduleDid, sayWhatTheScheduleWrote } from '../services/recordCreditMovement'
 import {
-  refuseMovement, refuseUnopenedLine, identicalMovements, type CreditMovement,
+  refuseMovement, refuseUnopenedLine, identicalMovements, revolvingLineLabel, type CreditMovement,
 } from '../services/creditMovements'
+import {
+  isDrawdownShape, drawdownAmount, planDrawdown, refuseTakingOff, removalQuestion, removedNote,
+  savedBeforeTheRow, notRecordedAfterRemoval, notRemoved as drawdownNotRemoved, keptAsOpened, carriedUnread, NOT_AN_ACTIVE_LINE,
+  DRAWDOWN_ON_A_MOVE, LINE_NOT_FOUND, type CarriedDraw, type DrawdownPlan, type WantedDraw,
+} from '../services/drawdownEdit'
 import { closeCreditIfSettled } from '../services/closeCreditIfSettled'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import { fmtDate } from './RevolvingCredits'
@@ -60,7 +65,7 @@ import {
 } from '../services/transactionMove'
 import { deleteTransactionSafely, softDeleteRow, linkedPaymentRemovesText } from '../services/writeOrder'
 import {
-  NOT_LINKED, removeCreditPayment, readCreditPayment, type CreditPaymentRead,
+  NOT_LINKED, removeCreditPayment, readCreditPayment, repriceAndSay, type CreditPaymentRead,
 } from '../services/creditPaymentRemoval'
 import { postCreditPayment } from '../services/creditPosting'
 import { readRowForEdit } from '../services/editRow'
@@ -129,6 +134,15 @@ interface Props {
    * read as not linked, a credit payment's type cannot be changed here.
    */
   creditPayment?: CreditPaymentRead
+  /**
+   * A NEW drawdown on this revolving line, asked for from Krediti: the dialog
+   * opens as Direktna, Prihod, on the loan stream, with this line chosen and
+   * the date every new transaction defaults to. The bank account, the amount
+   * and the note are still the person's to enter -- a drawdown is money
+   * arriving in an account, and stays a real transaction. Ignored when
+   * `transaction` is given.
+   */
+  drawdownOn?: string
 }
 
 // ─── A linked credit payment changed here: what is said ─────────────────────
@@ -287,7 +301,7 @@ const PAIR_COLUMNS = 'id, company_id, direction, status, pair_id, transaction_da
   + 'currency, amount, amount_rsd, partners(name), banks(name)'
 
 export default function TransactionDialog({
-  onClose, transaction, sourceTable = 'transactions', onSaved, lockAccount, creditPayment,
+  onClose, transaction, sourceTable = 'transactions', onSaved, lockAccount, creditPayment, drawdownOn,
 }: Props) {
   // Ruling C1: removing a credit payment's rows is a delete, which only an
   // administrator or an owner may do; `user` signs the take-back.
@@ -646,6 +660,114 @@ export default function TransactionDialog({
   const [deptSplit, setDeptSplit] = useState('none')
   const [note, setNote] = useState('')
   const [tags, setTags] = useState<string[]>([])
+
+  // ── A drawdown on a revolving line ─────────────────────────────────────
+  //
+  // Booked as Bank statement and Bulk import book one: a direct revenue row on
+  // the loan stream, with a `draw` movement recorded BESIDE it that carries the
+  // row's id. The row is left exactly as it is; the movement is what raises
+  // the line's debt (Mintflow b037eea).
+
+  /** The line chosen in "Povlačenje sa revolving linije"; '' is Nije povlačenje. */
+  const [drawdownCreditId, setDrawdownCreditId] = useState('')
+  /** The drawdown this saved row carried when it was opened. The save reads it again. */
+  const [carriedOnOpen, setCarriedOnOpen] = useState<CarriedDraw | null>(null)
+  /**
+   * Why the drawdown this saved row carries could not be read on opening, or
+   * ''. The form would then read Nije povlačenje, and a save would offer to
+   * take a real drawdown off: so the row is not saved here until reopened.
+   */
+  const [carriedUnreadWhy, setCarriedUnreadWhy] = useState('')
+  /** That drawdown's line, read by id: it may no longer be in the active list. */
+  const [carriedLineRow, setCarriedLineRow] = useState<any | null>(null)
+  /** Each revolving line's movements, for the "raspoloživo" in the list. A label only. */
+  const [lineMovements, setLineMovements] = useState<Record<string, CreditMovement[]>>({})
+  /** The removal the owner has already been asked about, so pressing again removes it. */
+  const acknowledgedRemoval = useRef('')
+
+  const drawdownShape = isDrawdownShape(txType, directSubtype, revStream)
+  /** The line this row draws on as the form now reads, or ''. */
+  const drawsOn = drawdownShape ? drawdownCreditId : ''
+  /** The revolving lines, which are the only ones a drawdown can be on. */
+  const revolvingLines = useMemo(() => {
+    const list: any[] = credits.filter(c => c.kind === 'revolving')
+    return carriedLineRow && carriedLineRow.kind === 'revolving' && !list.some(c => c.id === carriedLineRow.id)
+      ? [...list, { ...carriedLineRow, currency: carriedLineRow.currency || 'RSD' }]
+      : list
+  }, [credits, carriedLineRow])
+  const lineName = (creditId: string) => revolvingLines.find(c => c.id === creditId)?.name || 'linija'
+
+  // Opened from Krediti: a new drawdown on that line, on the date any new
+  // transaction defaults to -- the UTC day, as the movement's own "after
+  // today" check counts it (`refuseMovement`).
+  //
+  // The line is read first. The address can name anything, so a line that is
+  // not there, not revolving or not active prefills nothing, and says so.
+  useEffect(() => {
+    if (transaction || !drawdownOn) return
+    let cancelled = false
+    const load = async () => {
+      const { data: line, error } = await supabase.from('credits')
+        .select('id, kind, status').eq('id', drawdownOn).maybeSingle()
+      if (cancelled) return
+      if (error || !line || line.kind !== 'revolving' || line.status !== 'active') {
+        setPostError(LINE_NOT_FOUND)
+        return
+      }
+      setTxType('direct')
+      setDirectSubtype('revenue')
+      setRevStream(REVENUE_STREAM.loans)
+      setDrawdownCreditId(line.id)
+    }
+    load()
+    return () => { cancelled = true }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A saved row opens on the drawdown it carries, if it carries exactly one.
+  useEffect(() => {
+    if (!rowId || rowTable !== 'transactions') return
+    let cancelled = false
+    const load = async () => {
+      const { data, error } = await supabase.from('credit_movements')
+        .select('id, credit_id, moved_on, kind, amount')
+        .eq('transaction_id', rowId).eq('kind', 'draw')
+      if (cancelled) return
+      if (error || !data) {
+        const why = error?.message || 'baza nije vratila odgovor'
+        setCarriedUnreadWhy(why)
+        setPostError(carriedUnread(why))
+        return
+      }
+      if (data.length !== 1) return
+      const held = data[0] as CarriedDraw
+      setCarriedOnOpen(held)
+      setDrawdownCreditId(held.credit_id)
+      const { data: line } = await supabase.from('credits')
+        .select('id, name, bank, rate_description, currency, kind, status, disbursement_date, maturity_date, principal_amount, credit_limit')
+        .eq('id', held.credit_id).maybeSingle()
+      if (!cancelled && line) setCarriedLineRow(line)
+    }
+    load()
+    return () => { cancelled = true }
+  }, [rowId, rowTable])
+
+  // What each line has drawn, read when the list is on screen.
+  const revolvingKey = revolvingLines.map(c => c.id).join(',')
+  useEffect(() => {
+    if (!drawdownShape || revolvingLines.length === 0) return
+    let cancelled = false
+    const load = async () => {
+      const by: Record<string, CreditMovement[]> = {}
+      for (const c of revolvingLines) {
+        // A label only: a line whose read fails prints its limit unreduced,
+        // and the save weighs the drawdown against the ledger read afresh.
+        try { by[c.id] = await movementsOf(c.id) } catch { by[c.id] = [] }
+      }
+      if (!cancelled) setLineMovements(by)
+    }
+    load()
+    return () => { cancelled = true }
+  }, [drawdownShape, revolvingKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cash Flow Classification
   const [cfType, setCfType] = useState(transaction?.cf_type || '')
@@ -2008,6 +2130,193 @@ export default function TransactionDialog({
       }
     }
 
+    // ── The drawdown this row records, carries, or lets go of ──────────────
+    //
+    // Weighed before any write, as the repayment above is and as Bulk import
+    // weighs a drawdown: the line read afresh (a limit lowered on Krediti since
+    // the dialog opened is what the database will weigh it against), the
+    // amount in the line's own money by the row's book figure, the same
+    // `refuseMovement` with the limit, and the same duplicate question.
+    // `recordCreditMovement` asks again when it writes, and stays the only
+    // write path for a movement.
+    //
+    // A saved row's drawdown is read again here, not taken from when the dialog
+    // opened: a save that stopped after its movement was written finds it, and
+    // the next press saves only the row.
+    let drawdownPlan: DrawdownPlan = { kind: 'none' }
+    /** The line a drawdown is recorded on, as read now. */
+    let drawLine: any = null
+    /** The line the carried drawdown is on, as read now. */
+    let carriedLine: any = null
+    if (carriedUnreadWhy) {
+      setPostError(carriedUnread(carriedUnreadWhy))
+      return
+    }
+    /**
+     * Whether this save is one the drawdown step handles: a row inserted or
+     * updated in `transactions` that neither is nor was a credit payment. A
+     * line chosen on any other save -- a move between tables, a credit payment
+     * made another type, an empty credit-payment stavka izvoda (ruling T8a)
+     * saved as Direktna -- is refused rather than saved without its drawdown
+     * (Mintflow a624fd7, I1). A drawdown row made a pass-through or a credit
+     * payment is refused by `planSave` (its movement is counted).
+     */
+    const drawdownHandled = (plan.kind === 'insert' || plan.kind === 'update') && rowTable !== 'passthrough'
+      && txType !== 'passthrough' && txType !== 'credit_payment' && rowType !== 'credit_payment'
+    if (drawsOn && !drawdownHandled) {
+      setPostError(DRAWDOWN_ON_A_MOVE)
+      return
+    }
+    if (drawdownHandled) {
+      let carried: CarriedDraw[] = []
+      try {
+        if (plan.kind === 'update' && rowId) {
+          const { data, error } = await supabase.from('credit_movements')
+            .select('id, credit_id, moved_on, kind, amount')
+            .eq('transaction_id', rowId).eq('kind', 'draw')
+          if (error) throw error
+          carried = (data || []) as CarriedDraw[]
+        }
+        if (drawsOn) {
+          const { data: line, error: lineErr } = await supabase.from('credits')
+            // `principal_amount`: whether a line with no movement owes one.
+            .select('id, name, bank, currency, kind, status, credit_limit, disbursement_date, maturity_date, principal_amount')
+            .eq('id', drawsOn).maybeSingle()
+          if (lineErr) throw lineErr
+          // A missing currency reads as RSD, as everywhere a credit is listed.
+          drawLine = line ? { ...line, currency: line.currency || 'RSD' } : null
+        }
+      } catch (err: any) {
+        setPostError(`Kretanja linije nisu mogla da se pročitaju, pa ništa nije sačuvano: ${err?.message || err}`)
+        return
+      }
+      // A line that is not there, or not revolving, cannot be drawn on. One
+      // that is no longer active is refused below only if this save would
+      // RECORD on it: a row whose drawdown on it is unchanged is still saved.
+      if (drawsOn && (!drawLine || drawLine.kind !== 'revolving')) {
+        setPostError(NOT_AN_ACTIVE_LINE)
+        return
+      }
+
+      // Nothing about the drawdown changed since the dialog opened: it is the
+      // movement on file, kept as it is -- not weighed again.
+      let wanted: WantedDraw | null = drawsOn ? keptAsOpened(carriedOnOpen, transaction ?? null, {
+        creditId: drawsOn, date: txDate, amount, currency, exchangeRate: exRate, eurRate,
+      }) : null
+      if (drawsOn && !wanted) {
+        // What the line moves by, in ITS OWN money: Bulk import's rule, the
+        // row's dinar book figure for a dinar line and its euro one for a
+        // euro line.
+        try {
+          wanted = { credit_id: drawsOn, moved_on: txDate, amount: drawdownAmount(drawLine, booked) }
+        } catch (err: any) {
+          setPostError(`${bare(err?.message || String(err))}. Ništa nije sačuvano.`)
+          return
+        }
+      }
+
+      drawdownPlan = planDrawdown(carried, wanted)
+      if (drawdownPlan.kind === 'refuse') { setPostError(`${drawdownPlan.reason} Ništa nije sačuvano.`); return }
+      if ((drawdownPlan.kind === 'record' || drawdownPlan.kind === 'replace')
+        && drawLine.status && drawLine.status !== 'active') {
+        setPostError(NOT_AN_ACTIVE_LINE)
+        return
+      }
+
+      const taken = drawdownPlan.kind === 'remove' || drawdownPlan.kind === 'replace' ? drawdownPlan.carried : null
+      try {
+        if (taken) {
+          if (drawLine && drawLine.id === taken.credit_id) carriedLine = drawLine
+          else {
+            const { data: line, error: lineErr } = await supabase.from('credits')
+              .select('id, name, currency').eq('id', taken.credit_id).maybeSingle()
+            if (lineErr) throw lineErr
+            carriedLine = line ? { ...line, currency: line.currency || 'RSD' } : { id: taken.credit_id, name: 'Linija', currency: 'RSD' }
+          }
+        }
+        /** Each line's ledger, read once: the one the movement is weighed against. */
+        const ledgers: Record<string, CreditMovement[]> = {}
+        const ledgerOf = async (creditId: string) => {
+          if (!ledgers[creditId]) ledgers[creditId] = await movementsOf(creditId)
+          return ledgers[creditId]
+        }
+
+        // ── Taking it off must not leave a later repayment below zero ─────
+        if (taken) {
+          const before = await ledgerOf(taken.credit_id)
+          const without = before.filter(m => m.id !== taken.id)
+          const after: CreditMovement[] = drawdownPlan.kind === 'replace' && drawdownPlan.wanted.credit_id === taken.credit_id
+            ? [...without, { moved_on: drawdownPlan.wanted.moved_on, kind: 'draw', amount: drawdownPlan.wanted.amount }]
+            : without
+          const off = refuseTakingOff(after, taken, carriedLine, drawdownPlan.kind === 'remove' ? 'removed' : 'changed', before)
+          if (off) { setPostError(off); return }
+        }
+
+        if (drawdownPlan.kind === 'record' || drawdownPlan.kind === 'replace') {
+          const w = drawdownPlan.wanted
+          const full = await ledgerOf(w.credit_id)
+          // A principal with no movement behind it, asked of the ledger as
+          // read: the mirror would overwrite it with this drawdown, unsaid.
+          const unopened = refuseUnopenedLine(drawLine, full)
+          if (unopened) { setPostError(`${unopened} Ništa nije sačuvano.`); return }
+          // Without the drawdown this save takes off, or it is counted
+          // against the limit beside its own replacement.
+          const ledger = taken ? full.filter(m => m.id !== taken.id) : full
+          const draw: CreditMovement & { credit_id: string } = {
+            credit_id: w.credit_id, moved_on: w.moved_on, kind: 'draw', amount: w.amount,
+          }
+          const refused = refuseMovement(draw, ledger, {
+            drawnOn: drawLine.disbursement_date,
+            maturity: drawLine.maturity_date,
+            today: new Date().toISOString().slice(0, 10),
+            limit: drawLine.credit_limit == null ? null : Number(drawLine.credit_limit),
+            name: drawLine.name ?? undefined,
+            currency: drawLine.currency ?? undefined,
+          })
+          if (refused) { setPostError(`${drawLine.name}: ${refused} Ništa nije sačuvano.`); return }
+
+          // ── A duplicate is a QUESTION, not a refusal ──────────────────
+          //
+          // A line may legitimately be drawn twice for the same sum on one
+          // day. Asked before anything is written, as the repayment is.
+          const same = identicalMovements(draw, ledger)
+          const signature = JSON.stringify(draw)
+          if (same.length > 0 && acknowledgedDuplicate.current !== signature) {
+            acknowledgedDuplicate.current = signature
+            setPostError(
+              `${drawLine.name} već ima `
+              + `${same.length === 1 ? 'kretanje' : `${same.length} kretanja`} od `
+              + `${fmtMoney(w.amount, drawLine.currency)} (povlačenje) na dan ${fmtDate(w.moved_on)} `
+              + 'Ništa nije sačuvano — pritisnite '
+              + `${transaction ? '„Sačuvaj izmene“' : '„Proknjiži transakciju“'} ponovo da ga ipak upišete.`)
+            return
+          }
+        }
+
+        // ── Taking a drawdown off is asked first ──────────────────────────
+        //
+        // The row is no longer a drawdown -- another type, subtype or stream,
+        // or Nije povlačenje chosen -- so its movement comes off the line and
+        // the schedule is repriced. Said with the line and the amount before
+        // anything is written; pressing again is the answer.
+        if (drawdownPlan.kind === 'remove' && acknowledgedRemoval.current !== drawdownPlan.carried.id) {
+          acknowledgedRemoval.current = drawdownPlan.carried.id
+          setPostError(removalQuestion(carriedLine.name, drawdownPlan.carried, carriedLine.currency))
+          return
+        }
+      } catch (err: any) {
+        setPostError(`Kretanja linije nisu mogla da se pročitaju, pa ništa nije sačuvano: ${err?.message || err}`)
+        return
+      }
+    }
+    /**
+     * What the drawdown step said that a later failure must not lose: the
+     * removal's reprice sentences, a recorded drawdown's schedule notes, and
+     * that the movement changed before the row could be saved.
+     */
+    const drawdownNotes: string[] = []
+    let drawdownFact = ''
+
     /** What a recorded movement left standing, or kept at its old price. */
     const creditNotes: string[] = []
     /**
@@ -2972,6 +3281,63 @@ export default function TransactionDialog({
           await takeOver('transactions', made.id)
           savedRow = { table: 'transactions', id: made.id }
         } else if (plan.kind === 'update') {
+          // ── The drawdown, before the row ─────────────────────────────────
+          //
+          // ON A POSTED ROW THE MOVEMENT IS WRITTEN FIRST, as the principal
+          // repayment's is: it is the write that can still be refused, and a
+          // refusal after the row was saved would leave the row reading one
+          // thing and the line another. A movement is never updated (UPDATE is
+          // granted to nobody): a changed amount, date or line is the old one
+          // removed and the new one recorded, each exactly as its own path does
+          // it -- the removal repriced as a deleted row's movement is
+          // (`repriceAndSay`), the recording through `recordCreditMovement`.
+          //
+          // The row's save after it can still fail. The save reads what the row
+          // carries again on the next press, finds the movement as the form
+          // asks for it, and saves only the row; `drawdownFact` says so.
+          if (drawdownPlan.kind === 'remove' || drawdownPlan.kind === 'replace') {
+            const taken = drawdownPlan.carried
+            const oldName = carriedLine?.name || 'Linija'
+            const oldCcy = carriedLine?.currency || 'RSD'
+            const { data: gone, error: delErr } = await supabase.from('credit_movements')
+              .delete().eq('id', taken.id).eq('transaction_id', rowId).select('id')
+            if (delErr || !gone || gone.length === 0) {
+              throw new Error(drawdownNotRemoved(oldName, taken, oldCcy, delErr?.message || 'nije pronađeno'))
+            }
+            drawdownNotes.push(...await repriceAndSay(supabase,
+              [{ creditId: taken.credit_id, fromMonth: taken.moved_on.slice(0, 7) }], 'drawdown'))
+            if (drawdownPlan.kind === 'remove') {
+              scheduleWrote.push(removedNote(oldName, taken, oldCcy))
+              drawdownFact = savedBeforeTheRow(oldName, 'removed', taken, oldCcy)
+            }
+          }
+          if (drawdownPlan.kind === 'record' || drawdownPlan.kind === 'replace') {
+            const w = drawdownPlan.wanted
+            const name = drawLine?.name || 'Linija'
+            const done = await recordCreditMovement(supabase, {
+              credit_id: w.credit_id, moved_on: w.moved_on, kind: 'draw', amount: w.amount, transaction_id: rowId,
+            })
+            if (!done.ok && !done.recorded) {
+              if (drawdownPlan.kind === 'replace') {
+                // The old one is gone and the new one is not on file: the row
+                // carries none, so the next press records it.
+                throw new Said([notRecordedAfterRemoval(carriedLine?.name || 'Linija', drawdownPlan.carried,
+                  carriedLine?.currency || 'RSD', name, done.message), ...drawdownNotes].join(' '), false)
+              }
+              throw new Error(`${name}: ${done.message}`)
+            }
+            // RECORDED, with only the schedule rewrite failed: the money moved
+            // and the movement says so, so the row is saved too -- as the
+            // principal repayment's posted row is (Ruling R11) -- and the
+            // sentence holds the dialog with its button off.
+            if (!done.ok) drawdownNotes.push(`${name}: ${done.message}`)
+            else {
+              sayWhatTheScheduleDid(drawdownNotes, name, done)
+              sayWhatTheScheduleWrote(scheduleWrote, name, done)
+            }
+            drawdownFact = savedBeforeTheRow(name, drawdownPlan.kind === 'replace' ? 'changed' : 'recorded', w, drawLine?.currency)
+          }
+
           // ── A payment that is no longer an invoice payment ──────────────
           //
           // It closes nothing any more, so the invoices it closed are
@@ -3022,6 +3388,10 @@ export default function TransactionDialog({
           }
           txId = rowId as string
           savedRow = { table: 'transactions', id: txId }
+          // The row is saved: the drawdown and the row agree again.
+          drawdownFact = ''
+          creditNotes.push(...drawdownNotes)
+          drawdownNotes.length = 0
 
           if (releasedLinks && releasedLinks.links.length > 0) {
             const refreshErr = await refreshInvoiceStatuses(
@@ -3032,6 +3402,43 @@ export default function TransactionDialog({
           const { data: newTx, error: insErr } = await supabase.from('transactions').insert(payload).select('id').single()
           if (insErr) throw insErr
           txId = newTx.id
+
+          // ── A drawdown typed in fresh: the row first, the movement beside it
+          //
+          // The movement points at the row, so the row has to exist first --
+          // and a movement that belongs to no row is one no delete can remove.
+          // Not recorded, the row is taken back the way the owner would delete
+          // it (`delete_transaction_cascade`, which also removes a movement
+          // that may have landed while its answer did not), exactly as a
+          // principal repayment typed in fresh takes back its leg.
+          if (drawdownPlan.kind === 'record') {
+            const w = drawdownPlan.wanted
+            const name = drawLine?.name || 'Linija'
+            const done = await recordCreditMovement(supabase, {
+              credit_id: w.credit_id, moved_on: w.moved_on, kind: 'draw', amount: w.amount, transaction_id: txId,
+            })
+            if (!done.ok && !done.recorded) {
+              const back = await deleteTransactionSafely(supabase, { transactionId: txId })
+              if (back.ok) throw new Error(`${name}: ${done.message}`)
+              throw new Error(`${name}: ${bare(done.message)}. `
+                + `Red prihoda od ${fmtMoney(parseFloat(amount) || 0, currency)} JE upisan, a nije mogao da se povuče: `
+                + `${bare(back.message)}. Obrišite ga u Glavnoj knjizi.`)
+            }
+            // The row and the movement belong together and both stand: what
+            // fails from here is said as SAVED, with the button off. "Nije
+            // proknjižena" over a live button invited a second press, which
+            // is a second row and, past the duplicate question, a second
+            // drawdown (Mintflow a624fd7, I3).
+            savedRow = { table: 'transactions', id: txId }
+            // RECORDED, with only the schedule rewrite failed: said as the
+            // principal repayment typed in fresh says it, a note that holds
+            // the dialog open with its button off.
+            if (!done.ok) creditNotes.push(`${name}: ${done.message}`)
+            else {
+              sayWhatTheScheduleDid(creditNotes, name, done)
+              sayWhatTheScheduleWrote(scheduleWrote, name, done)
+            }
+          }
         }
         // ── The split, after the row itself ───────────────────────────
         //
@@ -3389,10 +3796,13 @@ export default function TransactionDialog({
         // payment a second time (Mintflow 4cc380e). `onSaved` reports it below.
         // What the removal's reprice said is still true, and nowhere else.
         const head = `Stavka je sačuvana, ali čuvanje nije završeno: ${err?.message || err}`
-        setPostError(removalNotes.length > 0 ? [`${bare(head)}.`, ...removalNotes].join(' ') : head)
+        const more = [...removalNotes, ...drawdownNotes]
+        setPostError(more.length > 0 ? [`${bare(head)}.`, ...more].join(' ') : head)
         setHeldOpen(true)
       } else {
-        setPostError(`Transakcija nije proknjižena: ${err?.message || err}`)
+        // A drawdown changed before the row could be saved is said with it.
+        setPostError([`Transakcija nije proknjižena: ${err?.message || err}`, drawdownFact, ...drawdownNotes]
+          .filter(Boolean).join(' '))
       }
     }
     setSaving(false)
@@ -4490,6 +4900,34 @@ export default function TransactionDialog({
                         </select>
                         {fieldErr('revStream') && <span style={s.errorMsg}>{fieldErr('revStream')}</span>}
                       </div>
+                      {/* ── Is this a drawdown, and on which line? ──
+                        *
+                        * Asked as Bulk import asks it, on the loan stream
+                        * alone (its `drawdownOf`). Only revolving lines -- an
+                        * annuity is drawn once, by its schedule, and has no
+                        * movements. Each shows what it has available on the
+                        * row's date, this row's own drawdown not counted
+                        * against it. */}
+                      {revStream === REVENUE_STREAM.loans && revolvingLines.length > 0 && (
+                        <div style={{ ...s.field, marginTop: '12px' }}>
+                          <label style={s.lbl}>Povlačenje sa revolving linije</label>
+                          <select style={s.select} value={drawdownCreditId}
+                            onChange={e => setDrawdownCreditId(e.target.value)}>
+                            <option value="">Nije povlačenje</option>
+                            {revolvingLines.map(c => (
+                              <option key={c.id} value={c.id}>{revolvingLineLabel(
+                                { ...c, currency: c.currency || 'RSD' },
+                                (lineMovements[c.id] || []).filter(m => !carriedOnOpen || m.id !== carriedOnOpen.id),
+                                txDate)}</option>
+                            ))}
+                          </select>
+                          <div style={{ fontSize: '11px', color: DIALOG.dim, marginTop: '6px' }}>
+                            {drawdownCreditId
+                              ? 'Prihod se knjiži tačno kao i do sada; povlačenje se upisuje pored njega i povećava dug linije.'
+                              : 'Izaberite liniju samo ako je novac povučen sa revolving linije.'}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     {projectPanel}
                     </>
@@ -4520,6 +4958,21 @@ export default function TransactionDialog({
                 * beside it cannot be written in instalments. Saying "Zatvara
                 * se 0 rata" about the one payment that is not closing any is
                 * a confident wrong sentence. */}
+              {/* A drawdown is recorded BESIDE the revenue row, and said so here
+                * as the repayment beside it is. */}
+              {drawsOn && (
+                <div style={{ ...s.infoBox, background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
+                  <span>🏦</span>
+                  <div>
+                    <div style={{ fontWeight: '500', marginBottom: '2px' }}>
+                      Povlačenje sa linije: {lineName(drawsOn)}
+                    </div>
+                    <div style={{ fontSize: '11px', fontFamily: "'DM Mono',monospace" }}>
+                      Upisuje jedno povlačenje na liniji, pored ovog prihoda.
+                    </div>
+                  </div>
+                </div>
+              )}
               {paysPrincipal ? (
                 <div style={{ ...s.infoBox, background: DIALOG.blueFill, borderColor: DIALOG.blue, color: DIALOG.blue, marginBottom: '14px', display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span>🏦</span>

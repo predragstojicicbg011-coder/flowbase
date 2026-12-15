@@ -223,6 +223,15 @@ export function notRecordedAfterRemoval(
     + 'pritisnite „Sačuvaj izmene“ ponovo da ga upišete; od starog povlačenja nije ostalo ništa što bi trebalo poništiti.'
 }
 
+/**
+ * A drawdown that could not be taken off its line, which is the first write of
+ * the save: nothing else was written.
+ */
+export function notRemoved(name: string, carried: CarriedDraw, currency: string | null | undefined, why: string): string {
+  return `${name}: povlačenje od ${amt(carried.amount, currency)} na dan ${srDate(carried.moved_on)} nije moglo `
+    + `da se ukloni (${bare(why)}). Ništa nije sačuvano.`
+}
+
 /** A rate as the form holds it ('' when empty) or as the row was read (null), as a number or null. */
 const rateOf = (r: number | string | null | undefined): number | null => {
   if (r === null || r === undefined || String(r).trim() === '') return null

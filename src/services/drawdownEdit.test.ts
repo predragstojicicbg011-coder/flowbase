@@ -1,7 +1,7 @@
 import {
   isDrawdownShape, drawdownAmount, planDrawdown, refuseTakingOff, removalQuestion,
   removedNote, MANY_DRAWS, NOT_AN_ACTIVE_LINE, DRAWDOWN_ON_A_MOVE, savedBeforeTheRow,
-  notRecordedAfterRemoval, keptAsOpened, LINE_NOT_FOUND, carriedUnread, type CarriedDraw,
+  notRecordedAfterRemoval, notRemoved, keptAsOpened, LINE_NOT_FOUND, carriedUnread, type CarriedDraw,
 } from './drawdownEdit'
 import { REVENUE_STREAM } from './revenueStreams'
 import type { CreditMovement } from './creditMovements'
@@ -179,6 +179,11 @@ describe('what is said when a save stops around its drawdown', () => {
     expect(savedBeforeTheRow('Linija Jug', 'changed', { moved_on: '2026-05-05', amount: 12.5 }, 'EUR')).toBe(
       'Linija Jug: povlačenje JE izmenjeno na 12,50 EUR na dan 05.05.2026 pre nego što je stavka mogla da se '
       + 'sačuva — pritisnite „Sačuvaj izmene“ ponovo da se sačuva stavka; povlačenje se neće upisati dvaput.')
+  })
+
+  it('says a drawdown that could not be taken off, with nothing saved', () => {
+    expect(notRemoved('Linija Sever', carried(), 'RSD', 'nije dozvoljeno.')).toBe('Linija Sever: povlačenje od '
+      + '250.000,00 RSD na dan 04.05.2026 nije moglo da se ukloni (nije dozvoljeno). Ništa nije sačuvano.')
   })
 
   it('says the old drawdown is gone when the new one stopped', () => {
