@@ -8,6 +8,8 @@ import { useDataRefresh } from '../contexts/DataRefreshContext'
 import { fetchAllPages } from '../utils/fetchAllPages'
 import InvoiceDialog from '../components/InvoiceDialog'
 import TransactionDialog from '../components/TransactionDialog'
+import { useAddressGo, useAddressSearch } from '../navigation'
+import { readDrawdownAddress, withoutDrawdown } from '../services/drawdownAddress'
 import { readRowForEdit } from '../services/editRow'
 import type { TxTable } from '../services/transactionMove'
 import ReconcilePanel from '../components/ReconcilePanel'
@@ -110,7 +112,22 @@ export default function Transactions() {
   const [showMenu, setShowMenu] = useState<string | null>(null)
 
   const [showInvoiceDialog, setShowInvoiceDialog] = useState(false)
-  const [showTransactionDialog, setShowTransactionDialog] = useState(false)
+  // ── A drawdown asked for on Krediti ─────────────────────────────────────
+  //
+  // „Evidentiraj povlačenje“ lands here on `?drawdown=<line>`: the new-
+  // transaction dialog opens as a drawdown on that line, which the dialog reads
+  // and checks itself (an address can name anything). Read once, at mount;
+  // outside a router (the page render tests) the address is empty.
+  const addressSearch = useAddressSearch()
+  const goToAddress = useAddressGo()
+  const [drawdownOn, setDrawdownOn] = useState<string | null>(() => readDrawdownAddress(addressSearch))
+  const [showTransactionDialog, setShowTransactionDialog] = useState(() => readDrawdownAddress(addressSearch) !== null)
+  // Used, the line comes off the address -- replaced, not pushed -- so a
+  // reload or a Back does not open it a second time (Mintflow bd3da68).
+  useEffect(() => {
+    const rest = withoutDrawdown(addressSearch)
+    if (rest !== null && goToAddress) goToAddress(rest, { replace: true })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [showBulkImport, setShowBulkImport] = useState(false)
   const [showSefInbox, setShowSefInbox] = useState(false)
   const [showBankStatement, setShowBankStatement] = useState(false)
@@ -1125,7 +1142,8 @@ export default function Transactions() {
           initialSplits={duplicate?.splits} fetchRateOnOpen={!!duplicate} />
       )}
       {(showTransactionDialog || editTransaction) && (
-        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} creditPayment={editTransaction ? editCreditPayment : undefined}
+        <TransactionDialog onClose={() => { setShowTransactionDialog(false); setEditTransaction(null); setDrawdownOn(null); refresh(); invalidate('credits') }} transaction={editTransaction} sourceTable={editSource} creditPayment={editTransaction ? editCreditPayment : undefined}
+          drawdownOn={editTransaction ? undefined : drawdownOn ?? undefined}
           // A row the dialog reports as gone -- removed to be posted again,
           // nothing posted in its place -- is read away at once, not when the
           // dialog closes (Mintflow ruling T8b).
