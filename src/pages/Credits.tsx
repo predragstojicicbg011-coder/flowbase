@@ -19,6 +19,8 @@ import { countOf, plural } from '../utils/plural'
 import { useDisplayCurrency } from '../contexts/DisplayCurrencyContext'
 import { getBookRates, bookAmounts, type BookRates } from '../services/bookAmounts'
 import { useAuth } from '../contexts/AuthContext'
+import { useAddressGo } from '../navigation'
+import { drawdownHref } from '../services/drawdownAddress'
 import { withAlpha } from '../services/themeColor'
 import SefLinkChips from '../components/SefLinkChips'
 import { loadCreditSefLinks, linksByInstalment, type CreditSefLink } from '../services/sef/creditSefLinks'
@@ -464,6 +466,7 @@ export default function Credits() {
   const { defaultCompany } = useCompanies()
   const { versions } = useDataRefresh()
   const { currency: shown } = useDisplayCurrency()
+  const goToAddress = useAddressGo()
 
   /**
    * Today's NBS rates, for the overview only.
@@ -949,7 +952,11 @@ export default function Credits() {
             // The tranche hands back its own narrowed shape, so the full row
             // is looked up again here — the dialog edits every column, and
             // half of them are not on `RevolvingCredit`.
-            onEdit={c => setEditing(credits.find(x => x.id === c.id) || null)} />
+            onEdit={c => setEditing(credits.find(x => x.id === c.id) || null)}
+            // A drawdown is entered on Transakcije, as a real transaction --
+            // only inside a router, where there is somewhere to go (Mintflow
+            // 77b6464). The section offers it on an active line only.
+            onRecordDrawdown={goToAddress ? c => goToAddress(drawdownHref(c.id)) : undefined} />
         )
       ) : filtered.length === 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '300px', color: 'var(--text-2)', background: 'var(--surface)', borderRadius: '12px', border: '1px solid var(--ink-a06)', gap: '10px' }}>

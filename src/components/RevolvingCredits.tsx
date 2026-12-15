@@ -195,7 +195,7 @@ export function summarise(
 
 // ═══ The section ═════════════════════════════════════════════════════════════
 
-export default function RevolvingCredits({ credits, movements, sefLinks, onRefresh, onEdit }: {
+export default function RevolvingCredits({ credits, movements, sefLinks, onRefresh, onEdit, onRecordDrawdown }: {
   credits: RevolvingCredit[]
   /**
    * What each line has drawn and repaid, read ONCE by the page.
@@ -218,6 +218,14 @@ export default function RevolvingCredits({ credits, movements, sefLinks, onRefre
    * and the maturity are here, the annuity fields are not.
    */
   onEdit?: (credit: RevolvingCredit) => void
+  /**
+   * Record a drawdown on this line. A drawdown is money arriving in an
+   * account, so it is entered as a real transaction: the page sends it to
+   * Transakcije, and this section imports no dialog of its own (Mintflow
+   * 77b6464). Absent, the button is not offered -- outside a router there is
+   * nowhere to send it.
+   */
+  onRecordDrawdown?: (credit: RevolvingCredit) => void
 }) {
   const [resets, setResets] = useState<Record<string, RateReset[]>>({})
   const [openId, setOpenId] = useState<string | null>(null)
@@ -282,6 +290,7 @@ export default function RevolvingCredits({ credits, movements, sefLinks, onRefre
           onExtend={() => setExtending(c)}
           onPrice={() => setPricing(c)}
           onEdit={onEdit ? () => onEdit(c) : undefined}
+          onRecordDrawdown={onRecordDrawdown ? () => onRecordDrawdown(c) : undefined}
           onRefresh={() => { onRefresh(); loadResets() }}
         />
       ))}
@@ -302,7 +311,7 @@ export default function RevolvingCredits({ credits, movements, sefLinks, onRefre
 
 // ── One tranche ─────────────────────────────────────────────────────────────
 
-function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend, onPrice, onEdit, onRefresh }: {
+function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend, onPrice, onEdit, onRecordDrawdown, onRefresh }: {
   credit: RevolvingCredit
   resets: RateReset[]
   movements: CreditMovement[]
@@ -312,6 +321,7 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
   onExtend: () => void
   onPrice: () => void
   onEdit?: () => void
+  onRecordDrawdown?: () => void
   onRefresh: () => void
 }) {
   const [history, setHistory] = useState<any[]>([])
@@ -443,6 +453,13 @@ function Tranche({ credit, resets, movements, sefLinks, open, onToggle, onExtend
               {rate === null ? 'Unesi referentnu stopu' : 'Unesi promenu kamatne stope'}
             </button>
             <button onClick={onExtend} style={btn('var(--periwinkle)')}>Produži dospeće</button>
+            {/* A closed line can no longer be drawn on: the dialog would refuse it. */}
+            {onRecordDrawdown && credit.status === 'active' && (
+              <button onClick={onRecordDrawdown} style={btn('var(--blue)')}
+                title="Otvara novu transakciju u Glavnoj knjizi kao povlačenje sa ove linije">
+                Evidentiraj povlačenje
+              </button>
+            )}
             {/* The tranche itself: principal, margin, benchmark name, dates.
                 A reset prices a period; this corrects what the line IS. */}
             {onEdit && (

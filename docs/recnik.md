@@ -233,6 +233,11 @@ fajl.
 | Bank margin | Marža |
 | Disbursement date | Datum isplate kredita |
 | Drawn on | Datum povlačenja |
+| Drawdown (on a revolving line) | Povlačenje |
+| Record a drawdown | Evidentiraj povlačenje |
+| Drawdown on a revolving line | Povlačenje sa revolving linije |
+| Not a drawdown | Nije povlačenje |
+| Available (on a line) | Raspoloživo |
 | Total obligation | Ukupna obaveza |
 | Generate the schedule | Napravi plan otplate |
 | Debt balance | Stanje duga |
