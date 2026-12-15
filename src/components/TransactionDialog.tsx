@@ -238,7 +238,11 @@ class Said extends Error {
  * opened row and adds this one; a row is replaced only when its removal is
  * known done.
  */
-export interface SavedRow { table: TxTable; id: string; creditPayment?: true; removed?: true; alongside?: true }
+export interface SavedRow {
+  table: TxTable; id: string; creditPayment?: true; removed?: true; alongside?: true
+  /** A drawdown this save recorded, changed or took off: its line moved, and Krediti reads it again. */
+  movedLine?: true
+}
 
 interface LinkedInvoice {
   invoice_id: string
@@ -2223,6 +2227,39 @@ export default function TransactionDialog({
         return
       }
 
+      // ── A closed month: refused before the line is touched ─────────────
+      //
+      // On a saved row the movement is written BEFORE the row, and
+      // `credit_movements` carries no period lock: a row in a closed month,
+      // or one moved into one, would have its drawdown removed or replaced
+      // and the line repriced, and only then be refused by the row's own
+      // trigger -- every press, for good. So the months of both dates are
+      // weighed first, as the statement editor weighs its rows. A courtesy
+      // check: if it cannot be read, the trigger still holds the row.
+      if (plan.kind === 'update' && drawdownPlan.kind !== 'none' && drawdownPlan.kind !== 'keep') {
+        try {
+          const oldDate = String(transaction?.transaction_date || '').slice(0, 10)
+          const months = Array.from(new Set([oldDate, txDate].filter(Boolean).map(d => d.slice(0, 7))))
+          const companies = Array.from(new Set([transaction?.company_id, companyId].filter(Boolean) as string[]))
+          const { data: flag } = await supabase.from('feature_flags')
+            .select('enabled').eq('name', 'period_lock').maybeSingle()
+          if (flag?.enabled !== false && months.length > 0 && companies.length > 0) {
+            const { data: closed, error: closedErr } = await supabase.from('closed_periods')
+              .select('company_id, period').in('company_id', companies)
+              .in('period', months.map(m => `${m}-01`))
+            if (!closedErr && closed && closed.length > 0) {
+              const list = Array.from(new Set(closed.map((c: any) => String(c.period).slice(0, 7)))).sort()
+                .map(m => `${m.slice(5, 7)}.${m.slice(0, 4)}.`).join(', ')
+              setPostError(`Period ${list} je zaključan za ovu firmu — ništa nije promenjeno. `
+                + 'Otključajte ga u Podešavanjima i pokušajte ponovo.')
+              return
+            }
+          }
+        } catch {
+          // The pre-check is a courtesy. If it cannot run, the trigger still holds.
+        }
+      }
+
       const taken = drawdownPlan.kind === 'remove' || drawdownPlan.kind === 'replace' ? drawdownPlan.carried : null
       try {
         if (taken) {
@@ -2691,9 +2728,13 @@ export default function TransactionDialog({
             throw new Error(`${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}), `
               + 'pa je povučen. Ništa nije proknjiženo.')
           }
-          throw new Error(`${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}). `
+          const stands = `${creditName}: red ${what} nije mogao da se poveže sa svojim plaćanjem (${why}). `
             + `Red ${what} od ${fmtMoney(amountCcy, legs.currency)} JE upisan, a nije mogao da se povuče: `
-            + `${back.message.replace(/\.+$/, '')}. Obrišite ga u Glavnoj knjizi ili zamolite administratora da to uradi.`)
+            + `${back.message.replace(/\.+$/, '')}. Obrišite ga u Glavnoj knjizi ili zamolite administratora da to uradi.`
+          // A re-post says this as its own partial post, and decides there.
+          if (recreditPending) throw new Error(stands)
+          // The leg stands: held, so a second press writes no second one.
+          throw new Said(stands, true)
         }
 
         // ── A principal repayment on a revolving line ────────────────────
@@ -2914,9 +2955,13 @@ export default function TransactionDialog({
               // Taken back: nothing of the new payment stands, its anchor neither.
               if (back.ok) { fresh.anchorId = null; fresh.rows = 0 }
               if (back.ok) throw new Error(`${creditName}: ${done.message}`)
-              throw new Error(`${creditName}: ${done.message.replace(/\.+$/, '')}. `
+              const stands = `${creditName}: ${done.message.replace(/\.+$/, '')}. `
                 + `Red glavnice od ${fmtMoney(legs.payable, legs.currency)} JE upisan, a nije mogao da se povuče: `
-                + `${back.message} Obrišite ga u Glavnoj knjizi.`)
+                + `${back.message} Obrišite ga u Glavnoj knjizi.`
+              // A re-post says this as its own partial post, and decides there.
+              if (recreditPending) throw new Error(stands)
+              // The leg stands: held, so a second press writes no second one.
+              throw new Said(stands, true)
             }
             sayRecorded(done)
           }
@@ -3305,7 +3350,8 @@ export default function TransactionDialog({
               throw new Error(drawdownNotRemoved(oldName, taken, oldCcy, delErr?.message || 'nije pronađeno'))
             }
             drawdownNotes.push(...await repriceAndSay(supabase,
-              [{ creditId: taken.credit_id, fromMonth: taken.moved_on.slice(0, 7) }], 'drawdown'))
+              [{ creditId: taken.credit_id, fromMonth: taken.moved_on.slice(0, 7) }],
+              drawdownPlan.kind === 'remove' ? 'drawdownRemoved' : 'drawdown'))
             if (drawdownPlan.kind === 'remove') {
               scheduleWrote.push(removedNote(oldName, taken, oldCcy))
               drawdownFact = savedBeforeTheRow(oldName, 'removed', taken, oldCcy)
@@ -3358,8 +3404,10 @@ export default function TransactionDialog({
               { releaseLinks: true, clearHash: false })
             if (!rel.ok) {
               const back = await restoreSource(supabase, sourceRowOf('transactions', transaction), rel.released)
+              // A drawdown changed above is not "nothing": `drawdownFact`,
+              // added by the catch, says it was.
               throw new Error(back.ok
-                ? `${rel.message} Ništa nije promenjeno.`
+                ? `${rel.message}${drawdownFact ? '' : ' Ništa nije promenjeno.'}`
                 : `${rel.message} Nije sve moglo da se vrati: ${back.message}.`)
             }
             releasedLinks = rel.released
@@ -3387,7 +3435,9 @@ export default function TransactionDialog({
             throw new Error(why)
           }
           txId = rowId as string
-          savedRow = { table: 'transactions', id: txId }
+          savedRow = drawdownPlan.kind === 'none' || drawdownPlan.kind === 'keep'
+            ? { table: 'transactions', id: txId }
+            : { table: 'transactions', id: txId, movedLine: true }
           // The row is saved: the drawdown and the row agree again.
           drawdownFact = ''
           creditNotes.push(...drawdownNotes)
@@ -3420,9 +3470,11 @@ export default function TransactionDialog({
             if (!done.ok && !done.recorded) {
               const back = await deleteTransactionSafely(supabase, { transactionId: txId })
               if (back.ok) throw new Error(`${name}: ${done.message}`)
-              throw new Error(`${name}: ${bare(done.message)}. `
+              // The row stands and could not be taken back: said as written,
+              // with the button off -- a second press is a second row.
+              throw new Said(`${name}: ${bare(done.message)}. `
                 + `Red prihoda od ${fmtMoney(parseFloat(amount) || 0, currency)} JE upisan, a nije mogao da se povuče: `
-                + `${bare(back.message)}. Obrišite ga u Glavnoj knjizi.`)
+                + `${bare(back.message)}. Obrišite ga u Glavnoj knjizi.`, true)
             }
             // The row and the movement belong together and both stand: what
             // fails from here is said as SAVED, with the button off. "Nije
@@ -3460,7 +3512,11 @@ export default function TransactionDialog({
               : refundSplitLines(splitLines, bookAsRefund ? -1 : 1))
           if (!outcome.ok) {
             setSaving(false)
-            setPostError(outcome.message)
+            // What the movement step said is not lost under the split's
+            // sentence. A new drawdown stands with its movement, so the dialog
+            // is held: a second press is a second row and a second drawdown.
+            setPostError([outcome.message, ...creditNotes].join(' '))
+            if (creditNotes.length > 0 || (plan.kind === 'insert' && drawdownPlan.kind === 'record')) setHeldOpen(true)
             reportSaved()
             return
           }

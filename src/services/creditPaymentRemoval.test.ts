@@ -740,6 +740,7 @@ describe('repricing what another delete moved, in the removal’s words', () => 
       ['row', 'Red je obrisan'],
       ['edit', 'Otplata je izmenjena'],
       ['drawdown', 'Povlačenje je izmenjeno'],
+      ['drawdownRemoved', 'Povlačenje je uklonjeno'],
     ] as const) {
       const db = seed()
       db.fail('credit_installments', 'insert', 'disk full', r => r.credit_id === 'cr-r')
@@ -755,6 +756,7 @@ describe('repricing what another delete moved, in the removal’s words', () => 
       ['removal', 'otplata je uklonjena', 'uklanjanja ove otplate'],
       ['edit', 'otplata je izmenjena', 'izmene ove otplate'],
       ['drawdown', 'povlačenje je izmenjeno', 'izmene ovog povlačenja'],
+      ['drawdownRemoved', 'povlačenje je uklonjeno', 'uklanjanja ovog povlačenja'],
     ] as const) {
       const db = seed()
       db.rows.credit_installments.push({

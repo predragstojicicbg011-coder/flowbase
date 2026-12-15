@@ -1247,6 +1247,21 @@ describe('a principal repayment typed in fresh', () => {
     expect(db().writes.length).toBe(before)
   })
 
+  it('holds the dialog when the movement is refused and the leg cannot be taken back', async () => {
+    db().failInsert.credit_movements = { message: 'odbijeno u bazi' }
+    db().failRpc.delete_transaction_cascade = { message: 'Samo administrator ili vlasnik može da obriše transakciju.' }
+    await typeAFreshRepayment()
+
+    expect(warning()).toMatch(/Red glavnice od .* JE upisan, a nije mogao da se povuče: /)
+    expect(warning()).toContain('Obrišite ga u Glavnoj knjizi.')
+    expect(warning()).not.toContain('Transakcija nije proknjižena')
+    const button = screen.getByText('Transakcija je sačuvana') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    const before = db().writes.length
+    await act(async () => { button.click() })
+    expect(db().writes.length).toBe(before)
+  })
+
   it('writes no movement when the leg cannot be written', async () => {
     db().failInsert.transactions = { message: 'veza je prekinuta' }
     await typeAFreshRepayment()
@@ -1444,6 +1459,8 @@ describe('every row names its payment', () => {
     expect(warning()).toContain('Samo administrator ili vlasnik može da obriše transakciju.')
     expect(warning()).toContain('Obrišite ga u Glavnoj knjizi ili zamolite administratora da to uradi.')
     expect(wrote('credit_installments', 'update')).toHaveLength(0)
+    // The leg stands: a second press would be a second leg.
+    expect((screen.getByText('Transakcija je sačuvana') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('a principal repayment typed in fresh: its leg names itself before the movement is written', async () => {

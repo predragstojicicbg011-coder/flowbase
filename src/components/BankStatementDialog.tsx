@@ -4979,9 +4979,10 @@ export default function BankStatementDialog({ onClose, onImported, editLog }: Pr
         onClose={() => setDialogRow(null)}
         onSaved={saved => {
           // A credit payment written or undone moves its credit's
-          // instalments: Krediti reads them again, as after the Transactions
-          // page's dialog.
-          if (saved.creditPayment || dialogRow.row?.type === 'credit_payment') invalidate('credits')
+          // instalments, and a drawdown recorded, changed or taken off moves
+          // its line: Krediti reads them again, as after the Transactions
+          // page's dialog. A plain correction leaves Krediti alone.
+          if (saved.creditPayment || saved.movedLine || dialogRow.row?.type === 'credit_payment') invalidate('credits')
           replaceSavedRow(dialogRow.gridId, saved, dialogRow)
         }} />
     )}

@@ -534,6 +534,22 @@ describe('a saved statement row opens in the entry dialog', () => {
     await waitFor(() => expect(screen.getByTestId('credits-version').textContent).toBe('1'))
   })
 
+  it('a drawdown changed in the entry dialog has Krediti read again (drawdown port, review m8)', async () => {
+    const Probe = () => <span data-testid="credits-version">{String(useDataRefresh().versions.credits)}</span>
+    render(
+      <DataRefreshProvider>
+        <BankStatementDialog onClose={() => {}} onImported={() => {}} editLog={LOG} />
+        <Probe />
+      </DataRefreshProvider>,
+    )
+    await waitFor(() => expect(cell('Opis', 0).value).toBe('Sacuvana stavka'))
+    clickRowSummary(0)
+    await screen.findByTestId('transaction-dialog')
+    ;(globalThis as any).__nextSave = { table: 'transactions', id: 'tx-1', movedLine: true }
+    fireEvent.click(screen.getByText('stub-save'))
+    await waitFor(() => expect(screen.getByTestId('credits-version').textContent).toBe('1'))
+  })
+
   it('a partner that cannot be read back is said, not shown as a blank partner', async () => {
     db().rows.passthrough[0].partner_id = 'p-new'
     await openEditor()

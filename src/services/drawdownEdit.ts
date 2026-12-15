@@ -106,6 +106,8 @@ export function planDrawdown(carried: CarriedDraw[], wanted: WantedDraw | null):
 }
 
 const amt = (n: number | string, currency: string | null | undefined) => fmtMoney(Number(n), currency || 'RSD')
+/** A date as the glossary writes one, with its closing period: „08.10.2026.“ */
+const day = (iso: string) => `${srDate(iso)}.`
 
 /**
  * Why a drawdown may not be taken off its line, or null when it may.
@@ -138,9 +140,9 @@ export function refuseTakingOff(
   const was = before ? balanceSeries(before, dates) : null
   const broken = balances.findIndex((b, i) => cents(b) < 0 && (!was || cents(b) < cents(was[i])))
   if (broken < 0) return null
-  return `${line.name}: dug linije bi na dan ${srDate(dates[broken])} bio ${amt(balances[broken], line.currency)} `
+  return `${line.name}: stanje duga linije bi na dan ${day(dates[broken])} bilo ${amt(balances[broken], line.currency)} `
     + `kada se ${how === 'removed' ? 'ukloni' : 'izmeni'} povlačenje od ${amt(taken.amount, line.currency)} `
-    + `od ${srDate(taken.moved_on)}: povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.`
+    + `od ${day(taken.moved_on)} Povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.`
 }
 
 /**
@@ -149,14 +151,14 @@ export function refuseTakingOff(
  */
 export function removalQuestion(name: string, carried: CarriedDraw, currency: string | null | undefined): string {
   return `${name}: ova transakcija nosi povlačenje od ${amt(carried.amount, currency)} na dan `
-    + `${srDate(carried.moved_on)}, a kako sada glasi više nije povlačenje. Čuvanjem se to povlačenje uklanja `
+    + `${day(carried.moved_on)}, a kako sada glasi više nije povlačenje. Čuvanjem se to povlačenje uklanja `
     + 'sa linije i plan otplate kamate linije se ponovo obračunava. Ništa nije sačuvano — pritisnite '
     + '„Sačuvaj izmene“ ponovo da ga uklonite.'
 }
 
 /** What a removal did, for the success screen. */
 export function removedNote(name: string, carried: CarriedDraw, currency: string | null | undefined): string {
-  return `${name}: povlačenje od ${amt(carried.amount, currency)} na dan ${srDate(carried.moved_on)} je uklonjeno.`
+  return `${name}: povlačenje od ${amt(carried.amount, currency)} na dan ${day(carried.moved_on)} je uklonjeno.`
 }
 
 export const NOT_AN_ACTIVE_LINE = 'Linija sa koje ova stavka povlači nije aktivna revolving linija. Ništa nije sačuvano.'
@@ -168,8 +170,8 @@ export const NOT_AN_ACTIVE_LINE = 'Linija sa koje ova stavka povlači nije aktiv
  * paths of their own, and a movement recorded in the middle of one would have
  * none.
  */
-export const DRAWDOWN_ON_A_MOVE = 'Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njenu '
-  + 'stavku izvoda pretvara u drugi tip, pa se povlačenje ne može upisati u istom čuvanju. Prvo je sačuvajte '
+export const DRAWDOWN_ON_A_MOVE = 'Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njen '
+  + 'red izvoda pretvara u drugi tip, pa se povlačenje ne može upisati u istom čuvanju. Prvo je sačuvajte '
   + 'sa „Nije povlačenje“, pa je otvorite ponovo i izaberite liniju. Ništa nije sačuvano.'
 
 /** A line asked for from Krediti that is not an active revolving line, or not there at all. */
@@ -202,10 +204,10 @@ export function savedBeforeTheRow(
   const again = 'pre nego što je stavka mogla da se sačuva — pritisnite „Sačuvaj izmene“ ponovo da se sačuva stavka'
   const once = '; povlačenje se neće upisati dvaput'
   if (what === 'changed') {
-    return `${name}: povlačenje JE izmenjeno na ${amt(draw.amount, currency)} na dan ${srDate(draw.moved_on)} `
+    return `${name}: povlačenje JE izmenjeno na ${amt(draw.amount, currency)} na dan ${day(draw.moved_on)} `
       + `${again}${once}.`
   }
-  return `${name}: povlačenje od ${amt(draw.amount, currency)} na dan ${srDate(draw.moved_on)} JE `
+  return `${name}: povlačenje od ${amt(draw.amount, currency)} na dan ${day(draw.moved_on)} JE `
     + `${what === 'recorded' ? 'upisano' : 'uklonjeno'} ${again}${what === 'recorded' ? once : ''}.`
 }
 
@@ -218,7 +220,15 @@ export function notRecordedAfterRemoval(
   oldName: string, carried: CarriedDraw, oldCurrency: string | null | undefined,
   newName: string, why: string,
 ): string {
-  return `${oldName}: povlačenje od ${amt(carried.amount, oldCurrency)} na dan ${srDate(carried.moved_on)} je `
+  // The insert was in flight when it failed: the movement may be on file. Not
+  // said as missing -- the next press reads what the row carries, and finds
+  // it if it landed.
+  if (/ne zna se da li je kretanje upisano/.test(why)) {
+    return `${oldName}: povlačenje od ${amt(carried.amount, oldCurrency)} na dan ${day(carried.moved_on)} je `
+      + `uklonjeno, a za novo povlačenje (${newName}): ${bare(why)}. Ništa drugo nije sačuvano — pritisnite `
+      + '„Sačuvaj izmene“ ponovo: čuvanje ponovo čita povlačenje ove stavke, pa ga neće upisati dvaput.'
+  }
+  return `${oldName}: povlačenje od ${amt(carried.amount, oldCurrency)} na dan ${day(carried.moved_on)} je `
     + `uklonjeno, a novo povlačenje (${newName}) nije upisano: ${bare(why)}. Ništa drugo nije sačuvano — `
     + 'pritisnite „Sačuvaj izmene“ ponovo da ga upišete; od starog povlačenja nije ostalo ništa što bi trebalo poništiti.'
 }
@@ -228,7 +238,7 @@ export function notRecordedAfterRemoval(
  * the save: nothing else was written.
  */
 export function notRemoved(name: string, carried: CarriedDraw, currency: string | null | undefined, why: string): string {
-  return `${name}: povlačenje od ${amt(carried.amount, currency)} na dan ${srDate(carried.moved_on)} nije moglo `
+  return `${name}: povlačenje od ${amt(carried.amount, currency)} na dan ${day(carried.moved_on)} nije moglo `
     + `da se ukloni (${bare(why)}). Ništa nije sačuvano.`
 }
 

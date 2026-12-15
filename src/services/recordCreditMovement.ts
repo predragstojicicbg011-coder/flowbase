@@ -500,24 +500,27 @@ export async function repriceRevolving(
  * `'statement'` and `'row'` with a deleted statement or a deleted ledger row
  * (`creditPaymentRemoval.repriceAndSay`); `'edit'` with a payment changed in
  * the entry dialog -- made another type, or posted again. The default is the
- * movement, word for word as before. `'drawdown'` with a drawdown changed or
- * taken off in the entry dialog, which is no payment.
+ * movement, word for word as before. `'drawdown'` with a drawdown changed in
+ * the entry dialog, `'drawdownRemoved'` with one taken off there: neither is a
+ * payment.
  */
 export function sayWhatTheScheduleDid(
   into: string[],
   name: string,
   done: { scheduleRewritten: boolean; monthsHeld: string[] },
-  by: 'movement' | 'removal' | 'statement' | 'row' | 'edit' | 'drawdown' = 'movement',
+  by: 'movement' | 'removal' | 'statement' | 'row' | 'edit' | 'drawdown' | 'drawdownRemoved' = 'movement',
 ): string[] {
   const happened = by === 'removal' ? 'otplata je uklonjena'
     : by === 'edit' ? 'otplata je izmenjena'
     : by === 'drawdown' ? 'povlačenje je izmenjeno'
+    : by === 'drawdownRemoved' ? 'povlačenje je uklonjeno'
       : by === 'statement' ? 'izvod je obrisan'
         : by === 'row' ? 'red je obrisan'
           : 'kretanje je upisano'
   const since = by === 'removal' ? 'uklanjanja ove otplate'
     : by === 'edit' ? 'izmene ove otplate'
     : by === 'drawdown' ? 'izmene ovog povlačenja'
+    : by === 'drawdownRemoved' ? 'uklanjanja ovog povlačenja'
       : by === 'statement' ? 'brisanja izvoda'
         : by === 'row' ? 'brisanja reda'
           : 'ovog kretanja'

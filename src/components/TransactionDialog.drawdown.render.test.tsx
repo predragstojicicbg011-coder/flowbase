@@ -32,6 +32,7 @@ jest.mock('../supabase', () => {
     failUpdate: {} as Record<string, { message: string } | undefined>,
     failDelete: {} as Record<string, { message: string } | undefined>,
     failSelect: {} as Record<string, { message: string } | undefined>,
+    failRpc: {} as Record<string, { message: string } | undefined>,
     rpcs: [] as { fn: string; args: any }[],
     seq: 0,
   }
@@ -40,8 +41,10 @@ jest.mock('../supabase', () => {
     const st: any = {
       op: 'select', payload: null, filters: [] as [string, any][],
       single: false, head: false, cols: '', order: [] as string[], range: null,
+      ins: [] as [string, any[]][],
     }
     const matches = (r: any) => st.filters.every((f: [string, any]) => r[f[0]] === f[1])
+      && st.ins.every((f: [string, any[]]) => f[1].includes(r[f[0]]))
     const project = (row: any) => {
       const cols = String(st.cols || '').trim()
       if (!cols || cols.includes('*') || cols.includes('(')) return row
@@ -102,7 +105,8 @@ jest.mock('../supabase', () => {
     }
     c.range = (from: number, to: number) => { st.range = [from, to]; return c }
     c.order = (col: string) => { st.order.push(col); return c }
-    ;['in', 'neq', 'gt', 'gte', 'lt', 'lte', 'is', 'not', 'or', 'filter', 'limit', 'ilike']
+    c.in = (col: string, vals: any[]) => { st.ins.push([col, vals]); return c }
+    ;['neq', 'gt', 'gte', 'lt', 'lte', 'is', 'not', 'or', 'filter', 'limit', 'ilike']
       .forEach(m => { c[m] = () => c })
     c.then = (ok: any, err: any) => {
       const out: any = settle()
@@ -114,6 +118,7 @@ jest.mock('../supabase', () => {
 
   const rpc = (fn: string, args: any) => {
     db.rpcs.push({ fn, args })
+    if (db.failRpc[fn]) return Promise.resolve({ data: null, error: db.failRpc[fn] })
     if (fn === 'delete_transaction_cascade') {
       const id = args?.p_transaction_id
       db.rows.transactions = (db.rows.transactions || []).filter((r: any) => r.id !== id)
@@ -203,6 +208,7 @@ beforeEach(() => {
   d.failUpdate = {}
   d.failDelete = {}
   d.failSelect = {}
+  d.failRpc = {}
   d.rpcs = []
   d.rows = {
     banks: [{ id: 'b1', name: 'Izmišljena Banka RSD', company_id: 'co', currency: 'RSD' }],
@@ -220,6 +226,9 @@ beforeEach(() => {
       { credit_id: 'line-b', effective_from: DRAWN_ON, reference_rate: '3.00' },
     ],
     credit_installments: [],
+    // The period lock is on, as it ships; no month is closed unless a test closes one.
+    feature_flags: [{ name: 'period_lock', enabled: true }],
+    closed_periods: [],
   }
 })
 
@@ -414,6 +423,40 @@ describe('a new drawdown', () => {
     expect(db().writes.length).toBe(before)
   })
 
+  it('holds the dialog as saved when the movement is refused and the row cannot be taken back', async () => {
+    db().failInsert.credit_movements = { message: 'linija je zaključana' }
+    db().failRpc.delete_transaction_cascade = { message: 'Samo administrator ili vlasnik može da obriše transakciju.' }
+    await openNew('1000')
+    asLoanRevenue()
+    await chooseLine('line-a')
+    await save()
+    expect(warning()).toContain('Linija Sever: Upis kretanja nije uspeo: linija je zaključana. Red prihoda od '
+      + '1.000,00 RSD JE upisan, a nije mogao da se povuče: ')
+    expect(warning()).toContain('Samo administrator ili vlasnik može da obriše transakciju.')
+    expect(warning()).toMatch(/Obrišite ga u Glavnoj knjizi\.$/)
+    expect(warning()).not.toContain('Transakcija nije proknjižena')
+    // The row stands: a second press would be a second row.
+    const button = screen.getByText('Transakcija je sačuvana') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    const before = db().writes.length
+    await act(async () => { button.click() })
+    expect(db().writes.length).toBe(before)
+  })
+
+  it('holds the dialog, and keeps the schedule’s sentence, when the split fails after a recorded drawdown', async () => {
+    db().failDelete.pl_splits = { message: 'podela je zaključana' }
+    db().failInsert.credit_installments = { message: 'deadlock detected' }
+    await openNew('150000')
+    asLoanRevenue()
+    await chooseLine('line-a')
+    await save()
+    expect(warning()).toContain('podela je zaključana')
+    expect(warning()).toContain('Linija Sever: Kretanje JE upisano — ne unosite ga ponovo.')
+    expect(movementsWritten()).toHaveLength(1)
+    const button = screen.getByText('Transakcija je sačuvana') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+  })
+
   it('takes the row back when the movement is not recorded', async () => {
     db().failInsert.credit_movements = { message: 'linija je zaključana' }
     await openNew('1000')
@@ -527,6 +570,126 @@ describe('a saved row that carries a drawdown', () => {
     expect(movementsWritten()).toEqual([])
   })
 
+  it('tells its caller the line moved, so Krediti is read again, and only then', async () => {
+    const onSaved = jest.fn()
+    render(<TransactionDialog onClose={jest.fn()} transaction={drawRow()} onSaved={onSaved} />)
+    await screen.findByText('Izmena transakcije')
+    await settle()
+    goTo('Tip i klasifikacija')
+    await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+    goTo('Iznos i valuta')
+    fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
+    await save()
+    expect(onSaved.mock.calls).toEqual([[{ table: 'transactions', id: ROW_ID, movedLine: true }]])
+    cleanup()
+
+    const unchanged = jest.fn()
+    render(<TransactionDialog onClose={jest.fn()} transaction={drawRow({ amount: 175000, amount_rsd: 175000 })} onSaved={unchanged} />)
+    await screen.findByText('Izmena transakcije')
+    await settle()
+    await save()
+    expect(unchanged.mock.calls).toEqual([[{ table: 'transactions', id: ROW_ID }]])
+  })
+
+  it('says a removal whose reprice failed as a removal', async () => {
+    await openPosted()
+    await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+    fireEvent.change(drawdownSelect(), { target: { value: '' } })
+    await save()
+    db().failInsert.credit_installments = { message: 'deadlock detected' }
+    await save()
+    expect(warning()).toMatch(/^Transakcija je izmenjena\. /)
+    expect(warning()).toContain('Povlačenje je uklonjeno, ali plan otplate kamate za Linija Sever nije mogao ponovo da se obračuna')
+    expect(warning()).not.toContain('Povlačenje je izmenjeno')
+  })
+
+  describe('on a row in a closed month', () => {
+    /** The first of the month `iso` is in, as `closed_periods` keeps it. */
+    const firstOf = (iso: string) => `${iso.slice(0, 7)}-01`
+    const locked = (iso: string) => `Period ${iso.slice(5, 7)}.${iso.slice(0, 4)}. je zaključan za ovu firmu — ništa `
+      + 'nije promenjeno. Otključajte ga u Podešavanjima i pokušajte ponovo.'
+    const MOVED = day(-200)
+
+    it('refuses a changed drawdown before anything is written', async () => {
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(EARLIER) }]
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      goTo('Iznos i valuta')
+      fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
+      await save()
+      expect(warning()).toContain(locked(EARLIER))
+      expect(db().writes).toEqual([])
+    })
+
+    it('refuses taking it off, before the question is asked', async () => {
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(EARLIER) }]
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      fireEvent.change(drawdownSelect(), { target: { value: '' } })
+      await save()
+      expect(warning()).toContain(locked(EARLIER))
+      expect(warning()).not.toContain('ova transakcija nosi povlačenje')
+      expect(db().writes).toEqual([])
+    })
+
+    it('refuses a drawdown moved into a closed month', async () => {
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(MOVED) }]
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      goTo('Osnovni podaci')
+      fireEvent.change(underLabel('Datum transakcije', 'input'), { target: { value: MOVED } })
+      await save()
+      expect(warning()).toContain(locked(MOVED))
+      expect(db().writes).toEqual([])
+    })
+
+    it('refuses a row made a drawdown there', async () => {
+      // A row that carried none.
+      db().rows.credit_movements = [opening]
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(EARLIER) }]
+      await openPosted({ revenue_stream: 'Ostalo' })
+      fireEvent.change(underLabel('Vrsta prihoda'), { target: { value: 'Krediti' } })
+      await chooseLine('line-a')
+      await save()
+      expect(warning()).toContain(locked(EARLIER))
+      expect(db().writes).toEqual([])
+    })
+
+    it('leaves a save that keeps the drawdown to the database', async () => {
+      // Nothing of the line is written, so nothing can be left behind.
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(EARLIER) }]
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      fireEvent.change(screen.getByPlaceholderText('Dodatne napomene…'), { target: { value: 'Ispravljena napomena' } })
+      await save()
+      expect(warning()).not.toContain('je zaključan')
+      expect(wrote('credit_movements', 'delete')).toEqual([])
+      expect(movementsWritten()).toEqual([])
+    })
+
+    it('is not asked when the period lock is off', async () => {
+      db().rows.feature_flags = [{ name: 'period_lock', enabled: false }]
+      db().rows.closed_periods = [{ company_id: 'co', period: firstOf(EARLIER) }]
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      goTo('Iznos i valuta')
+      fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
+      await save()
+      expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+      expect(movementsWritten()).toEqual([expect.objectContaining({ amount: 175000 })])
+    })
+
+    it('lets the save go on when the lock cannot be read: the database still holds it', async () => {
+      db().failSelect.closed_periods = { message: 'mreža ne odgovara' }
+      await openPosted()
+      await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
+      goTo('Iznos i valuta')
+      fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
+      await save()
+      expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+    })
+  })
+
   it('a changed amount removes the movement and records it again, before the row', async () => {
     await openPosted()
     await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
@@ -565,14 +728,14 @@ describe('a saved row that carries a drawdown', () => {
     fireEvent.change(underLabel('Vrsta prihoda'), { target: { value: 'Ostalo' } })
     await save()
 
-    expect(warning()).toContain(`Linija Sever: ova transakcija nosi povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)}, `
+    expect(warning()).toContain(`Linija Sever: ova transakcija nosi povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)}., `
       + 'a kako sada glasi više nije povlačenje. Čuvanjem se to povlačenje uklanja sa linije i plan otplate kamate '
       + 'linije se ponovo obračunava. Ništa nije sačuvano — pritisnite „Sačuvaj izmene“ ponovo da ga uklonite.')
     expect(db().writes).toEqual([])
 
     await save()
     expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
-    expect(screen.getByText(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)} je uklonjeno.`, { exact: false })).toBeTruthy()
+    expect(screen.getByText(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)}. je uklonjeno.`, { exact: false })).toBeTruthy()
     expect(db().rows.credit_movements.some((m: any) => m.id === 'mv-row')).toBe(false)
     expect(wrote('transactions', 'update')[0].payload).toMatchObject({ revenue_stream: 'Ostalo' })
   })
@@ -599,8 +762,8 @@ describe('a saved row that carries a drawdown', () => {
     await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
     fireEvent.change(drawdownSelect(), { target: { value: '' } })
     await save()
-    expect(warning()).toContain(`Linija Sever: dug linije bi na dan ${sr(day(-5))} bio -100.000,00 RSD kada se ukloni `
-      + `povlačenje od 150.000,00 RSD od ${sr(EARLIER)}: povraćaj upisan posle njega troši novac koji je ono povuklo. `
+    expect(warning()).toContain(`Linija Sever: stanje duga linije bi na dan ${sr(day(-5))}. bilo -100.000,00 RSD kada se ukloni `
+      + `povlačenje od 150.000,00 RSD od ${sr(EARLIER)}. Povraćaj upisan posle njega troši novac koji je ono povuklo. `
       + 'Ništa nije sačuvano.')
     expect(db().writes).toEqual([])
   })
@@ -612,7 +775,7 @@ describe('a saved row that carries a drawdown', () => {
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
     db().failInsert.credit_movements = { message: 'greška' }
     await save()
-    expect(warning()).toContain(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)} je uklonjeno, a novo `
+    expect(warning()).toContain(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)}. je uklonjeno, a novo `
       + 'povlačenje (Linija Sever) nije upisano: Upis kretanja nije uspeo: greška. Ništa drugo nije sačuvano — '
       + 'pritisnite „Sačuvaj izmene“ ponovo da ga upišete; od starog povlačenja nije ostalo ništa što bi trebalo poništiti.')
     expect(wrote('transactions', 'update')).toEqual([])
@@ -632,7 +795,7 @@ describe('a saved row that carries a drawdown', () => {
     db().failUpdate.transactions = { message: 'red je zaključan' }
     await save()
     expect(warning()).toContain('Transakcija nije proknjižena: red je zaključan Linija Sever: povlačenje JE izmenjeno na '
-      + `175.000,00 RSD na dan ${sr(EARLIER)} pre nego što je stavka mogla da se sačuva — pritisnite „Sačuvaj izmene“ `
+      + `175.000,00 RSD na dan ${sr(EARLIER)}. pre nego što je stavka mogla da se sačuva — pritisnite „Sačuvaj izmene“ `
       + 'ponovo da se sačuva stavka; povlačenje se neće upisati dvaput.')
 
     db().failUpdate.transactions = undefined
@@ -649,7 +812,7 @@ describe('a saved row that carries a drawdown', () => {
     goTo('Iznos i valuta')
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
     await save()
-    expect(warning()).toContain(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)} nije moglo da se ukloni `
+    expect(warning()).toContain(`Linija Sever: povlačenje od 150.000,00 RSD na dan ${sr(EARLIER)}. nije moglo da se ukloni `
       + '(nije dozvoljeno). Ništa nije sačuvano.')
     expect(movementsWritten()).toEqual([])
     expect(wrote('transactions', 'update')).toEqual([])
@@ -669,7 +832,7 @@ describe('a row that becomes a drawdown when it is corrected', () => {
   })
 })
 
-const ON_A_MOVE = 'Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njenu stavku izvoda pretvara '
+const ON_A_MOVE = 'Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njen red izvoda pretvara '
   + 'u drugi tip, pa se povlačenje ne može upisati u istom čuvanju. Prvo je sačuvajte sa „Nije povlačenje“, pa je '
   + 'otvorite ponovo i izaberite liniju. Ništa nije sačuvano.'
 

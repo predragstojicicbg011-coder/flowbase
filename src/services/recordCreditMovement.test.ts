@@ -1017,6 +1017,7 @@ describe('the two silences, said for a movement and for a removal', () => {
     ['row', 'red je obrisan', 'brisanja reda'],
     ['edit', 'otplata je izmenjena', 'izmene ove otplate'],
     ['drawdown', 'povlačenje je izmenjeno', 'izmene ovog povlačenja'],
+    ['drawdownRemoved', 'povlačenje je uklonjeno', 'uklanjanja ovog povlačenja'],
   ] as const)('says a %s in the same sentences, with what happened in place of the movement', (by, happened, since) => {
     expect(sayWhatTheScheduleDid([], 'Linija Primer', silent, by)).toEqual([
       `Linija Primer: ${happened}${UNPRICED}`,

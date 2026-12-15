@@ -92,14 +92,14 @@ describe('a drawdown taken off a line that a later repayment needs', () => {
   it('is refused at the first date the line would owe less than nothing', () => {
     const after = [m('2026-01-01', 'draw', 50000), m('2026-04-01', 'repay', 80000), m('2026-05-01', 'repay', 10000)]
     expect(refuseTakingOff(after, taken, line, 'removed')).toBe(
-      'Linija Sever: dug linije bi na dan 01.04.2026 bio -30.000,00 RSD kada se ukloni povlačenje od '
-      + '100.000,00 RSD od 01.03.2026: povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
+      'Linija Sever: stanje duga linije bi na dan 01.04.2026. bilo -30.000,00 RSD kada se ukloni povlačenje od '
+      + '100.000,00 RSD od 01.03.2026. Povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
   })
 
   it('says changed for a drawdown that is replaced', () => {
     expect(refuseTakingOff([m('2026-04-01', 'repay', 1)], taken, line, 'changed')).toBe(
-      'Linija Sever: dug linije bi na dan 01.04.2026 bio -1,00 RSD kada se izmeni povlačenje od '
-      + '100.000,00 RSD od 01.03.2026: povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
+      'Linija Sever: stanje duga linije bi na dan 01.04.2026. bilo -1,00 RSD kada se izmeni povlačenje od '
+      + '100.000,00 RSD od 01.03.2026. Povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
   })
 
   it('does not hold a date before the drawdown against it', () => {
@@ -110,8 +110,8 @@ describe('a drawdown taken off a line that a later repayment needs', () => {
 
   it('holds the drawdown’s own date against it', () => {
     expect(refuseTakingOff([m('2026-02-01', 'draw', 10), m('2026-03-01', 'repay', 15)], taken, line, 'removed'))
-      .toBe('Linija Sever: dug linije bi na dan 01.03.2026 bio -5,00 RSD kada se ukloni povlačenje od '
-        + '100.000,00 RSD od 01.03.2026: povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
+      .toBe('Linija Sever: stanje duga linije bi na dan 01.03.2026. bilo -5,00 RSD kada se ukloni povlačenje od '
+        + '100.000,00 RSD od 01.03.2026. Povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
   })
 })
 
@@ -130,22 +130,22 @@ describe('a line that already owed less than nothing', () => {
   it('is refused a change that lowers it further, naming the date', () => {
     const lowered = [m('2026-01-01', 'draw', 50000), m('2026-03-01', 'draw', 90000), m('2026-04-01', 'repay', 200000)]
     expect(refuseTakingOff(lowered, taken, line, 'changed', before)).toBe(
-      'Linija Sever: dug linije bi na dan 01.04.2026 bio -60.000,00 RSD kada se izmeni povlačenje od '
-      + '100.000,00 RSD od 01.03.2026: povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
+      'Linija Sever: stanje duga linije bi na dan 01.04.2026. bilo -60.000,00 RSD kada se izmeni povlačenje od '
+      + '100.000,00 RSD od 01.03.2026. Povraćaj upisan posle njega troši novac koji je ono povuklo. Ništa nije sačuvano.')
   })
 })
 
 describe('the question asked before a drawdown is taken off', () => {
   it('names the line, the amount and the date, and how to go on', () => {
     expect(removalQuestion('Linija Sever', carried(), 'RSD')).toBe(
-      'Linija Sever: ova transakcija nosi povlačenje od 250.000,00 RSD na dan 04.05.2026, a kako sada glasi '
+      'Linija Sever: ova transakcija nosi povlačenje od 250.000,00 RSD na dan 04.05.2026., a kako sada glasi '
       + 'više nije povlačenje. Čuvanjem se to povlačenje uklanja sa linije i plan otplate kamate linije se '
       + 'ponovo obračunava. Ništa nije sačuvano — pritisnite „Sačuvaj izmene“ ponovo da ga uklonite.')
   })
 
   it('says what was removed, for the success screen', () => {
     expect(removedNote('Linija Sever', carried(), 'EUR'))
-      .toBe('Linija Sever: povlačenje od 250.000,00 EUR na dan 04.05.2026 je uklonjeno.')
+      .toBe('Linija Sever: povlačenje od 250.000,00 EUR na dan 04.05.2026. je uklonjeno.')
   })
 })
 
@@ -155,8 +155,8 @@ describe('what is said when a save stops around its drawdown', () => {
   })
 
   it('refuses a drawdown in a save that moves the row or replaces a credit payment', () => {
-    expect(DRAWDOWN_ON_A_MOVE).toBe('Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njenu '
-      + 'stavku izvoda pretvara u drugi tip, pa se povlačenje ne može upisati u istom čuvanju. Prvo je sačuvajte '
+    expect(DRAWDOWN_ON_A_MOVE).toBe('Ovo čuvanje premešta stavku u drugu tabelu, ili otplatu kredita ili njen '
+      + 'red izvoda pretvara u drugi tip, pa se povlačenje ne može upisati u istom čuvanju. Prvo je sačuvajte '
       + 'sa „Nije povlačenje“, pa je otvorite ponovo i izaberite liniju. Ništa nije sačuvano.')
   })
 
@@ -171,26 +171,36 @@ describe('what is said when a save stops around its drawdown', () => {
 
   it('says the movement was written when the row then was not', () => {
     expect(savedBeforeTheRow('Linija Sever', 'recorded', { moved_on: '2026-05-04', amount: 1500 }, 'RSD')).toBe(
-      'Linija Sever: povlačenje od 1.500,00 RSD na dan 04.05.2026 JE upisano pre nego što je stavka mogla da se '
+      'Linija Sever: povlačenje od 1.500,00 RSD na dan 04.05.2026. JE upisano pre nego što je stavka mogla da se '
       + 'sačuva — pritisnite „Sačuvaj izmene“ ponovo da se sačuva stavka; povlačenje se neće upisati dvaput.')
     expect(savedBeforeTheRow('Linija Sever', 'removed', { moved_on: '2026-05-04', amount: '1500.00' }, 'RSD')).toBe(
-      'Linija Sever: povlačenje od 1.500,00 RSD na dan 04.05.2026 JE uklonjeno pre nego što je stavka mogla da se '
+      'Linija Sever: povlačenje od 1.500,00 RSD na dan 04.05.2026. JE uklonjeno pre nego što je stavka mogla da se '
       + 'sačuva — pritisnite „Sačuvaj izmene“ ponovo da se sačuva stavka.')
     expect(savedBeforeTheRow('Linija Jug', 'changed', { moved_on: '2026-05-05', amount: 12.5 }, 'EUR')).toBe(
-      'Linija Jug: povlačenje JE izmenjeno na 12,50 EUR na dan 05.05.2026 pre nego što je stavka mogla da se '
+      'Linija Jug: povlačenje JE izmenjeno na 12,50 EUR na dan 05.05.2026. pre nego što je stavka mogla da se '
       + 'sačuva — pritisnite „Sačuvaj izmene“ ponovo da se sačuva stavka; povlačenje se neće upisati dvaput.')
   })
 
   it('says a drawdown that could not be taken off, with nothing saved', () => {
     expect(notRemoved('Linija Sever', carried(), 'RSD', 'nije dozvoljeno.')).toBe('Linija Sever: povlačenje od '
-      + '250.000,00 RSD na dan 04.05.2026 nije moglo da se ukloni (nije dozvoljeno). Ništa nije sačuvano.')
+      + '250.000,00 RSD na dan 04.05.2026. nije moglo da se ukloni (nije dozvoljeno). Ništa nije sačuvano.')
   })
 
   it('says the old drawdown is gone when the new one stopped', () => {
     expect(notRecordedAfterRemoval('Linija Sever', carried(), 'RSD', 'Linija Jug', 'Upis kretanja nije uspeo: greška.'))
-      .toBe('Linija Sever: povlačenje od 250.000,00 RSD na dan 04.05.2026 je uklonjeno, a novo povlačenje '
+      .toBe('Linija Sever: povlačenje od 250.000,00 RSD na dan 04.05.2026. je uklonjeno, a novo povlačenje '
         + '(Linija Jug) nije upisano: Upis kretanja nije uspeo: greška. Ništa drugo nije sačuvano — pritisnite '
         + '„Sačuvaj izmene“ ponovo da ga upišete; od starog povlačenja nije ostalo ništa što bi trebalo poništiti.')
+  })
+
+  it('does not say the new one is not on file when nobody knows', () => {
+    const why = 'Upis kretanja nije uspeo: veza je prekinuta — ne zna se da li je kretanje upisano. '
+      + 'Pogledajte kretanja na liniji pre nego što ga unesete ponovo.'
+    expect(notRecordedAfterRemoval('Linija Sever', carried(), 'RSD', 'Linija Jug', why))
+      .toBe('Linija Sever: povlačenje od 250.000,00 RSD na dan 04.05.2026. je uklonjeno, a za novo povlačenje '
+        + '(Linija Jug): Upis kretanja nije uspeo: veza je prekinuta — ne zna se da li je kretanje upisano. '
+        + 'Pogledajte kretanja na liniji pre nego što ga unesete ponovo. Ništa drugo nije sačuvano — '
+        + 'pritisnite „Sačuvaj izmene“ ponovo: čuvanje ponovo čita povlačenje ove stavke, pa ga neće upisati dvaput.')
   })
 })
 

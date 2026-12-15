@@ -351,9 +351,10 @@ const monthSaid = (ym: string) => (/^\d{4}-\d{2}/.test(ym) ? srMonth(ym) : ym)
  * What a reprice follows: a removed payment, a deleted statement, one deleted
  * row, or a payment changed in the entry dialog -- made another type, or
  * posted again -- where "removed" would not be what the owner did. `drawdown`
- * is a drawdown changed or taken off in the entry dialog: it is no payment.
+ * is a drawdown changed in the entry dialog, `drawdownRemoved` one taken off
+ * there: neither is a payment.
  */
-export type RepriceAfter = 'removal' | 'statement' | 'row' | 'edit' | 'drawdown'
+export type RepriceAfter = 'removal' | 'statement' | 'row' | 'edit' | 'drawdown' | 'drawdownRemoved'
 
 const DONE: Record<RepriceAfter, string> = {
   removal: 'Otplata je uklonjena',
@@ -361,6 +362,7 @@ const DONE: Record<RepriceAfter, string> = {
   row: 'Red je obrisan',
   edit: 'Otplata je izmenjena',
   drawdown: 'Povlačenje je izmenjeno',
+  drawdownRemoved: 'Povlačenje je uklonjeno',
 }
 
 const repriceNote = (credit: string, fromMonth: string, reason: string, by: RepriceAfter) =>
