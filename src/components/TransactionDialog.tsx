@@ -2234,20 +2234,28 @@ export default function TransactionDialog({
       // or one moved into one, would have its drawdown removed or replaced
       // and the line repriced, and only then be refused by the row's own
       // trigger -- every press, for good. So the months of both dates are
-      // weighed first, as the statement editor weighs its rows. A courtesy
-      // check: if it cannot be read, the trigger still holds the row.
+      // weighed first, as the statement editor weighs its rows.
+      //
+      // Unlike the statement editor's courtesy check this one FAILS CLOSED,
+      // as Mintflow's does: the trigger would only stop the row after the
+      // line had moved, so a lock that cannot be read refuses the save. A
+      // lock switched off lets it through.
       if (plan.kind === 'update' && drawdownPlan.kind !== 'none' && drawdownPlan.kind !== 'keep') {
+        const unread = (why: string) => setPostError(`Zaključani periodi nisu mogli da se pročitaju (${bare(why)}), `
+          + 'pa povlačenje nije promenjeno i ništa nije sačuvano.')
         try {
           const oldDate = String(transaction?.transaction_date || '').slice(0, 10)
           const months = Array.from(new Set([oldDate, txDate].filter(Boolean).map(d => d.slice(0, 7))))
           const companies = Array.from(new Set([transaction?.company_id, companyId].filter(Boolean) as string[]))
-          const { data: flag } = await supabase.from('feature_flags')
+          const { data: flag, error: flagErr } = await supabase.from('feature_flags')
             .select('enabled').eq('name', 'period_lock').maybeSingle()
+          if (flagErr) { unread(flagErr.message); return }
           if (flag?.enabled !== false && months.length > 0 && companies.length > 0) {
             const { data: closed, error: closedErr } = await supabase.from('closed_periods')
               .select('company_id, period').in('company_id', companies)
               .in('period', months.map(m => `${m}-01`))
-            if (!closedErr && closed && closed.length > 0) {
+            if (closedErr || !closed) { unread(closedErr?.message || 'baza nije vratila odgovor'); return }
+            if (closed.length > 0) {
               const list = Array.from(new Set(closed.map((c: any) => String(c.period).slice(0, 7)))).sort()
                 .map(m => `${m.slice(5, 7)}.${m.slice(0, 4)}.`).join(', ')
               setPostError(`Period ${list} je zaključan za ovu firmu — ništa nije promenjeno. `
@@ -2255,8 +2263,9 @@ export default function TransactionDialog({
               return
             }
           }
-        } catch {
-          // The pre-check is a courtesy. If it cannot run, the trigger still holds.
+        } catch (err: any) {
+          unread(err?.message || String(err))
+          return
         }
       }
 

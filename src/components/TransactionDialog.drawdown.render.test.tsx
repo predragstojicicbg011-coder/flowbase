@@ -679,14 +679,21 @@ describe('a saved row that carries a drawdown', () => {
       expect(movementsWritten()).toEqual([expect.objectContaining({ amount: 175000 })])
     })
 
-    it('lets the save go on when the lock cannot be read: the database still holds it', async () => {
-      db().failSelect.closed_periods = { message: 'mreža ne odgovara' }
+    // Fails closed, as Mintflow does: the line changes before the row's own
+    // trigger could refuse it, so a lock nobody could read is no lock passed.
+    it.each([
+      ['closed_periods', 'mreža ne odgovara'],
+      ['feature_flags', 'veza je prekinuta'],
+    ])('refuses with nothing written when %s cannot be read', async (table, why) => {
+      db().failSelect[table] = { message: why }
       await openPosted()
       await waitFor(() => expect(drawdownSelect().value).toBe('line-a'))
       goTo('Iznos i valuta')
       fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '175000' } })
       await save()
-      expect(screen.getByText('Transakcija je izmenjena.')).toBeTruthy()
+      expect(warning()).toContain(`Zaključani periodi nisu mogli da se pročitaju (${why}), pa povlačenje nije `
+        + 'promenjeno i ništa nije sačuvano.')
+      expect(db().writes).toEqual([])
     })
   })
 
